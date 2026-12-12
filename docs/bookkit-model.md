@@ -6,7 +6,7 @@ Sources (2026-12-12): the uuBookKit application model book
 dtoIn of commands whose pages only point to uuAppModelKit) and the plugin skills `uu-bookkit-managecontent` and
 `uu-bookkit-manageattachments`.
 
-Open points are marked **TODO (0.2)**: they are checked on the reference book and **TODO (0.3)** on the test book.
+Open points are marked **TODO (0.3)**: they need a write to the test book. The 0.2 points were checked on the reference book (section „What a real book looks like“).
 
 ## Addresses
 
@@ -70,8 +70,14 @@ in section order, plus `desc` (a section of its own: `{ content, code, lock, sys
 
 Four values: `active` (published), `test`, `underConstruction` (default of a new page), `closed`. Readers see
 pages by their profile and the page state (`hidePagesAccordingToProfile` on the book). The model describes a future
-`pageState` schema and a move to feature branches (bid); the studio reads the state set from the book and keeps
-`bid` optional in the client. **TODO (0.2)** check which states the reference book uses and whether `bid` is set.
+`pageState` schema and a move to feature branches (bid); the studio keeps `bid` optional in the client.
+
+Verified on the reference book: the state set and its names/icons come with `sys/uuAppWorkspace/load` in
+`territoryData.data.appTypeData.stateList` (`code`, `name` as Lsi uu5string, `type` ACTIVE | FINAL, `icon`
+`uubml-state-*`) — the studio shows states with these names and icons. The book also carries the texts readers see on
+a page in a given state (`textPageTested`, `textPageUnderConstruction`, `textPageClosed`, `textPageNotFound`). No `bid`
+on pages. Profiles of the book: Authorities, Executives, Reviewers, TestReaders, Readers, Guests
+(`sysData.profileData.uuIdentityProfileList` = the signed-in user's profiles; the studio uses it to enable writing).
 
 ## Section
 
@@ -93,6 +99,33 @@ time; a `rev` mismatch means the section changed in uuBookKit since the pull →
 
 ## Content (uu5string)
 
+### What a real book looks like (reference book „Backend Systems“, 2026-12-12)
+
+`https://uuapp.plus4u.net/uu-bookkit-maing01/8962d5830fac414698f0d1ade5b2ca2c` — 76 pages (all `active`, indent 0–1,
+all visible), `languages: ["en"]`, `primaryLanguage: "en"`, 58 binaries, empty dictionary, no `CommentPoint` on the
+pages read. Pages 56486211, 85417830, 68416411, 49289762, 31400904, 16564478 and 52541361 were read.
+
+- **Every section is wrapped in `UU5.Bricks.Lsi` with one `en` item**, even in a one-language book. The studio keeps
+  this wrapper on save, and adding a language means adding an `Lsi.Item` next to the existing one.
+- **One section may hold several `<uu5string/>` blocks one after another** (page 52541361: one section with five
+  Lsi blocks, 23 revisions, ~12 kB). The parser must accept repeated prefixes; the text projection treats each block
+  as a paragraph group.
+- **Old and new components mixed on one page:** `UU5.RichText.Block uu5string="…"`, `UU5.Bricks.Div/P/Ul/Li/Span`,
+  `UuContentKit.Bricks.BlockSuccess/BlockInfo/BlockHelp/BlockDefault`, `UuApp.DesignKit.EmbeddedText` / `BulletList`
+  next to `Uu5Bricks.Section/InfoBlock/Layout`, `Uu5RichTextBricks.Block uu5String="…"`, `Uu5TilesBricks.Table`,
+  `Uu5CodeKitBricks.Code`, `Uu5ImagingBricks.Image`. The renderer must load both generations (uu5g04 + uu5g05 bricks).
+- **Text lives in attributes, often nested and escaped:** `uu5string="<uu5string/>…"` (two or three levels deep, with
+  `\"` and `\\\"`), `header="…"`, Caption `content="…"`, table cells inside `data='<uu5json/>[…]'`, bullet texts
+  inside `UuApp.DesignKit.BulletList data` JSON, code inside `value="…"` (not to be translated). The text projection for
+  annotations, the language check and translation must walk these attributes (the vendored parser gives the AST), and
+  must skip code (`Uu5CodeKitBricks.Code`, `EmbeddedText`, `Uu5RichText.Code`).
+- **Page `desc`** (the perex under the title) is its own section-like object `{ content, code, sys.rev, lock }` with the
+  same Lsi wrapper; it is edited and translated like a section.
+- **Authorship per section:** each section has `uuIdentity` / `uuIdentityName` of the last writer — the studio shows it
+  and uses it in conflict messages.
+- **Book `intro`** (the home page block) is another uu5string on the book (`intro.content`, `sys.rev`).
+
+
 - Prefix `<uu5string/>`, JSON values prefixed `<uu5json/>`, single-quoted attributes for JSON (Pattern A), literal UTF-8.
 - Current components (trusted set of the plugin): `Uu5RichTextBricks.Block` (rich text in `uu5String` prop),
   `Uu5Bricks.Section`, `Uu5Bricks.Layout(.Item)`, `Uu5Bricks.Card`, `Uu5Bricks.Link`, `Uu5Bricks.Code`,
@@ -101,10 +134,18 @@ time; a `rev` mismatch means the section changed in uuBookKit since the pull →
   render and preserve them, and the agent should not rewrite them unless asked.
 - **Languages inside a section:** `<UU5.Bricks.Lsi><UU5.Bricks.Lsi.Item language="cs">…</…></…>` or `Uu5Bricks.Lsi`;
   a section may hold several Lsi blocks and text outside them. `pickLsi()` (bookDownload.mjs) already picks a language.
-- **Pictures:** `Uu5ImagingBricks.Image src=… alt=…`. **TODO (0.2)** how `src` points to a book binary
-  (`<base>/getBinaryData?code=…` vs. a `UuBookKit…` brick); legacy `UuBmlDraw.Imaging.Image code=…` also occurs.
+- **Pictures** (verified on the reference book): `Uu5ImagingBricks.Image src="<base>/getBinaryData?code=<binaryCode>"
+  thumbnailSrc="<base>/getBinaryData?code=<binaryCode>&contentDisposition=attachment" alt=… width="75%"`. uuBookKit keeps
+  a generated thumbnail as a separate binary `<code>_th` (JPEG) — the studio ignores `_th` binaries in lists and never
+  uploads them. The base URI in `src` is absolute, so a copy into another book must rewrite it (`copyToBook.mjs`).
+  Legacy `UuBmlDraw.Imaging.Image code=…` also occurs (app model book).
+- **Captions:** `<UuBookKit.References.Caption type="figure|diagram|table" content="<text>" code="<hexa32>"/>` right after
+  the picture or table; `UuBookKit.References.CaptionIndex type=…` builds the indexes, `UuBookKit.Bricks.Contents` the
+  table of contents. Caption `content` is translatable text in an attribute.
 - **Diagrams:** `UuBml.Draw.Diagram` with uu5json data (vendor uubml generator from uuCourseKit Studio).
-- **Links between pages:** **TODO (0.2)** the brick used (needed by `idRemap` when new pages get their codes).
+- **Links:** external links as `UuContentKit.Links.Link code="<url>"` (legacy) or `Uu5Bricks.Link`. A link to another
+  page of the book was not found in the reference book; **TODO (0.3)** create one in the test book to see its form
+  (needed by `idRemap` when new pages get their codes).
 - **Comment anchor:** `<UuBookKit.Review.CommentPoint code="<hexa32 or hexa64>"/>` placed in the section (often its own
   section at the top of a page, or inside an Lsi item). Some pages use `UuForum.Comments.CommentPoint`.
 

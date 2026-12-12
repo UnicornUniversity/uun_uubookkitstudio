@@ -125,7 +125,7 @@ uuBookKit umí jen bodovou kotvu (`CommentPoint` = značka v uu5stringu, bez roz
 
 ## Fáze
 
-**0 – Spiky** (dodá uživatel: odkaz na referenční knihu uuBookKit a testovací knihu pro zápis):
+**0 – Spiky** (referenční kniha: https://uuapp.plus4u.net/uu-bookkit-maing01/8962d5830fac414698f0d1ade5b2ca2c — „Backend Systems“; testovací knihu pro zápis dodá uživatel):
 0.1 dočíst model (dtoIn/out výše) → `docs/bookkit-model.md` + zod; 0.2 pull referenční knihy přes `bookKitClient` s Plus4U tokenem, vykreslení sekcí (Uu5String + UuBml + obrázky binárek) v Electronu; 0.3 zápis na testovací knihu: lock → updatePageSection → unlock, vložení CommentPoint + createCommentThread, ověření v uuBookKit UI; 0.4 ověřit, zda `Uu5RichTextForms.Editor` zachová `UuBookKit.Review.CommentPoint` a Lsi (jinak editovat Lsi item zvlášť).
 **1 – Sdílené balíčky:** přesun generických main modulů do core, založení `@uun/uustudio-ui` (chat, plán, editory, nastavení, nápověda, CSS); testy core + ui; Course Studio dál na kopii (přechod jako samostatný krok).
 **2 – Shell + data:** okno (app://, uu5loader), přihlášení, nástěnka, propojení knihy, pull, lokální model, snapshoty, historie, undo.
