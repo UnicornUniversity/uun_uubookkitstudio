@@ -18,9 +18,15 @@ app.setName(APP_NAME);
 
 let win = null;
 
-function serveRenderer() {
-  protocol.handle("app", (req) => {
+function serveRenderer(binary) {
+  protocol.handle("app", async (req) => {
     const url = new URL(req.url);
+    // a picture of a linked book: through the main process (it has the token), cached in the project
+    const bin = /^\/book-binary\/((?:\d+-)?[0-9a-f]{32})\/([\w.-]+)$/i.exec(url.pathname);
+    if (bin) {
+      try { const r = await binary(bin[1], bin[2]); return new Response(r.data, { headers: { "Content-Type": r.type, "Cache-Control": "max-age=3600" } }); }
+      catch (e) { if (process.env.STUDIO_DEBUG) console.error("[binary]", e.message); return new Response("Not found", { status: 404 }); }
+    }
     const file = path.normalize(path.join(RENDERER, decodeURIComponent(url.pathname)));
     if (!file.startsWith(RENDERER + path.sep) || !existsSync(file)) return new Response("Not found", { status: 404 });
     return net.fetch(pathToFileURL(file).toString());
@@ -56,7 +62,6 @@ function createWindow() {
 
 app.whenReady().then(async () => {
   configureCore();
-  serveRenderer();
   buildMenu();
   const auth = createPlus4uAuth({
     appName: APP_NAME,
@@ -75,7 +80,9 @@ app.whenReady().then(async () => {
     reveal: (p) => shell.openPath(p),
     appInfo: () => ({ version: app.getVersion(), packaged: app.isPackaged, platform: process.platform }),
   });
+  serveRenderer(api._binary);
   for (const [channel, fn] of Object.entries(api)) {
+    if (channel.startsWith("_")) continue;
     ipcMain.handle(channel, async (_e, ...args) => {
       try { return { ok: true, data: await fn(...args) }; } catch (e) {
         if (process.env.STUDIO_DEBUG) console.error(`[ipc] ${channel}:`, e);

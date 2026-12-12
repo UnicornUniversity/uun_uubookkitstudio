@@ -41,11 +41,12 @@ export function createBookChanges({ whoAmI = async () => ({ name: null, uuIdenti
       const was = Object.fromEntries(touched.map((k) => [k, prev[k] ?? null])), now = Object.fromEntries(touched.map((k) => [k, after[k] ?? null]));
       await writeAll(dir, now);
       const label = LABELS[op] ?? op;
-      const state = history.record(dir, label, was, now);
+      // typing in one section joins into one undo step
+      const state = history.record(dir, label, was, now, op === "updateSection" ? { merge: { key: `section:${args[0]}/${args[1]}`, within: 4000 } } : {});
       // typing in an editor saves often: the same author editing the same items within two minutes is one entry of the journal
       if (touched.length) { const me = await whoAmI(); await journal(dir, { source: "edit", label, by: me, before: was, after: now, group: `edit:${me.uuIdentity ?? "-"}:${[...touched].sort().join(",")}`, mergeWithin: MERGE_WITHIN }); }
       const issues = Object.fromEntries(changed.map((k) => [k, validateEntity(parseKey(k).kind, after[k])]).filter(([, v]) => !v.ok).map(([k, v]) => [k, v.issues]));
-      if (touched.length) onChanged({ dir, keys: touched });
+      if (touched.length) onChanged({ dir, keys: touched, origin: "edit" });
       return { result, changed, removed, issues, ...state };
     },
     /** Undo (`which` "undo") or redo. */

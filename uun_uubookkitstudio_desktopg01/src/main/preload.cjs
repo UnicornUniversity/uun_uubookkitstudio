@@ -6,7 +6,7 @@ const CHANNELS = new Set([
   "account:status", "account:login", "account:logout", "account:cancelLogin", "account:reopenLogin", "account:photo",
   "projects:list", "projects:order", "projects:reveal", "projects:peek", "projects:create",
   "book:open", "book:page", "book:pull", "book:mutate", "book:undo", "book:redo", "book:history", "book:entities",
-  "journal:list", "snapshots:list",
+  "uu5:check", "journal:list", "snapshots:list",
 ]);
 const EVENTS = new Set(["auth:signing", "auth:browser", "account:changed", "pull:progress", "book:changed", "menu:action"]);
 

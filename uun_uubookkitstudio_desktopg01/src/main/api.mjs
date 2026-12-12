@@ -10,6 +10,8 @@ import { readModel, readProject, readRemote } from "./bookStore.mjs";
 import { entityMap, keyOf, normalizeWorkspace } from "./bookModel/normalize.mjs";
 import { pull, localChanges } from "./sync/pull.mjs";
 import { createBookChanges } from "./bookChanges.mjs";
+import { bookImage } from "./bookImages.mjs";
+import { checkEdit } from "./uu5String.mjs";
 import { listProjects, createProject, linkedBook, projectsRoot, setProjectOrder } from "./projects.mjs";
 
 /**
@@ -36,7 +38,15 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     return d;
   }
 
+  /** A picture of the linked book `awid` for the window (app://studio/book-binary/<awid>/<code>), not an IPC channel. */
+  async function binary(awid, code) {
+    const p = (await listProjects(root)).find((x) => x.book?.awid === awid);
+    if (!p) throw new Error(`No linked book ${awid}.`);
+    return bookImage(p.dir, code, (c) => client(p.book.baseUri).getBinaryData(c));
+  }
+
   return {
+    _binary: binary,
     "app:info": () => ({ ...appInfo(), root }),
     "account:status": () => auth.status(),
     "account:login": async () => { await auth.login(); return auth.status(); },
@@ -89,11 +99,26 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
         return r;
       } finally { busy.delete(dir); }
     },
-    "book:mutate": async (dir, op, ...args) => changes.mutate(await inRoot(dir), op, ...args),
+    "book:mutate": async (dir, op, ...args) => {
+      dir = await inRoot(dir);
+      // a section is saved only when the edit broke nothing (what the section had from uuBookKit does not stop it)
+      if (op === "updateSection" || op === "addSection") {
+        const [page, code, content] = op === "updateSection" ? args : [args[0], null, args[1]?.content];
+        if (content != null) {
+          const before = code ? (await readModel(dir)).section[`${page}/${code}`]?.content ?? "" : "";
+          const r = checkEdit(before, content);
+          if (!r.ok) throw Object.assign(new Error(`uu5string: ${r.errors.map((e) => e.message.split("\n")[0]).join("; ")}`), { code: "invalidUu5", errors: r.errors });
+        }
+      }
+      return changes.mutate(dir, op, ...args);
+    },
     "book:undo": async (dir) => changes.travel(await inRoot(dir), "undo"),
     "book:redo": async (dir) => changes.travel(await inRoot(dir), "redo"),
     "book:history": async (dir) => changes.history.state(await inRoot(dir)),
     "book:entities": async (dir) => Object.keys(entityMap(await readModel(await inRoot(dir)))).length,
+
+    /** Checks a section before it is saved: only errors the edit added stop it (uu5String.mjs). */
+    "uu5:check": (before, after) => checkEdit(before, after),
 
     "journal:list": async (dir, opts = {}) => readJournal(await inRoot(dir), opts),
     "snapshots:list": async (dir) => listSnapshots(await inRoot(dir)),

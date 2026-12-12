@@ -2004,3 +2004,32 @@ button.ip-slot:disabled{opacity:1;cursor:default}
 .ct-row.mute .ct-label { opacity: .55; }
 .bk-fallback { border-left: 3px solid #e0a030; padding-left: 10px; }
 .bk-fallback .bk-src { max-height: 320px; overflow: auto; }
+/* page editing (phase 3) */
+.bk-name { font: inherit; color: inherit; background: none; border: 0; border-bottom: 1px dashed transparent; padding: 0; flex: 1; min-width: 0; outline: none; }
+.bk-name:hover, .bk-name:focus { border-bottom-color: var(--line); }
+.bk-title { display: flex; align-items: center; gap: 10px; }
+.bk-click { cursor: text; }
+.bk-section { position: relative; }
+.bk-section-bar { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; opacity: .35; transition: opacity .15s; }
+.bk-section:hover .bk-section-bar, .bk-section.bk-edit .bk-section-bar, .bk-section.bk-source .bk-section-bar, .bk-section-bar:focus-within { opacity: 1; }
+.bk-section-bar .bk-section-meta { margin: 0; }
+.bk-section-bar .icon { width: 28px; height: 28px; }
+.bk-add { display: flex; justify-content: center; margin: 4px 0 10px; opacity: 0; transition: opacity .15s; }
+.bk-add:hover, .bk-add:focus-within, .bk-page > .bk-add:only-of-type { opacity: 1; }
+.bk-add .link { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+.bk-parts { display: flex; flex-direction: column; gap: 12px; }
+.bk-path { font-size: 12px; margin-bottom: 4px; }
+.bk-header { width: 100%; font: inherit; font-weight: 600; font-size: 17px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; }
+.bk-src-edit { width: 100%; font: 12.5px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; resize: vertical; }
+.bk-errs { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: rgba(220, 60, 60, .12); color: #e06060; font-size: 13px; }
+.bk-note { font-size: 13px; margin: 4px 0; }
+.bk-noparts { padding: 10px 0; }
+.bk-done { display: flex; justify-content: flex-end; margin-top: 6px; }
+/* the tree: selection, drag & drop */
+.ct-row { position: relative; }
+.ct-row.sel { background: color-mix(in srgb, var(--accent, #6b8cff) 18%, transparent); }
+.ct-row.dragging { opacity: .45; }
+.ct-drop { position: absolute; right: 6px; height: 2px; background: var(--accent, #6b8cff); border-radius: 2px; pointer-events: none; }
+.ct-drop::before { content: ""; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; border: 2px solid var(--accent, #6b8cff); background: var(--bg); }
+.ct-drop.before { top: -1px; } .ct-drop.after { bottom: -1px; }
+.ct-selbar { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-top: 1px solid var(--line); font-size: 13px; }

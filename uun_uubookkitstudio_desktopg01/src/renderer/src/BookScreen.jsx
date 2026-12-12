@@ -1,13 +1,14 @@
 // The screen of one book (the layout of uuCourseKit Studio): the header with the book and ↓ Stáhnout, the tree of pages on the left
 // (states, indent, hidden pages, right click = state), the page in the middle: its sections one under another as uuBookKit shows them.
-// Editing sections (WYSIWYG / source), drag and drop in the tree and the agent come in phases 3 and 4.
+// The page and its sections: PageView.jsx.
 import React from "react";
-import { useState, useEffect, useCallback, useMemo, Utils } from "uu5g05";
+import { useState, useEffect, useCallback, useMemo, useRef } from "uu5g05";
 import { call, on, lsiText, formatTs } from "./api.js";
 import { Ico, useToast } from "@uun/uustudio-ui/ui.jsx";
 import { StateDot, StateMenu, stateLabel } from "@uun/uustudio-ui/states.jsx";
 import AccountButton from "@uun/uustudio-ui/AccountButton.jsx";
 import { t } from "@uun/uustudio-ui/i18n.js";
+import PageView from "./PageView.jsx";
 
 const STEP = { book: t("kniha", "book"), structure: t("struktura", "structure"), pages: t("stránky", "pages"), write: t("ukládám", "saving"), done: t("hotovo", "done") };
 
@@ -23,7 +24,8 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
 
   const load = useCallback(() => call("book:open", dir).then((b) => { setBook(b); setCurrent((c) => c ?? b.pages[0]?.code ?? null); }, (e) => toast(e.message, { err: true })), [dir, toast]);
   useEffect(() => { load(); }, [load]);
-  useEffect(() => on("book:changed", (e) => { if (e.dir === dir) { load(); setRev((r) => r + 1); call("book:history", dir).then(setHist, () => {}); } }), [dir, load]);
+  // an edit made in this window only refreshes the tree (the open editors keep their state); undo, a pull or the agent re-open the page
+  useEffect(() => on("book:changed", (e) => { if (e.dir === dir) { load(); if (e.origin !== "edit") setRev((r) => r + 1); call("book:history", dir).then(setHist, () => {}); } }), [dir, load]);
   useEffect(() => on("pull:progress", (p) => { if (p.dir === dir) setPulling(p.step === "done" ? null : p); }), [dir]);
 
   const pull = useCallback(async () => {
@@ -53,6 +55,33 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
   const changes = book?.localChanges?.length ?? 0;
   const pageOf = useMemo(() => Object.fromEntries((book?.pages ?? []).map((p) => [p.code, p])), [book]);
 
+  // selection (⌘ click adds, ⇧ click a range) and drag & drop: the upper / lower half of a row says where the page goes, moving the
+  // mouse left or right while dragging how deep; it takes the pages under it along
+  const [sel, setSel] = useState(new Set());
+  const anchor = useRef(null);
+  useEffect(() => { if (current && !sel.has(current)) setSel(new Set([current])); }, [current]);
+  const pick = (code, j, e) => {
+    if (e.metaKey || e.ctrlKey) { setSel((x) => { const n = new Set(x); n.has(code) ? n.delete(code) : n.add(code); return n; }); anchor.current = j; return; }
+    if (e.shiftKey && anchor.current != null) { const [a, b] = [Math.min(anchor.current, j), Math.max(anchor.current, j)]; setSel(new Set(book.pages.slice(a, b + 1).map((p) => p.code))); return; }
+    anchor.current = j; setSel(new Set([code])); setCurrent(code);
+  };
+  const [drag, setDrag] = useState(null);
+  const [drop, setDrop] = useState(null);
+  const subtreeEnd = (j) => { const ps = book.pages; let k = j + 1; while (k < ps.length && ps[k].indent > ps[j].indent) k++; return k; };
+  const dropAt = (e, j) => {
+    const ps = book.pages, from = drag.from, end = subtreeEnd(from);
+    const r = e.currentTarget.getBoundingClientRect(), after = e.clientY > r.top + r.height / 2;
+    let pos = after ? j + 1 : j; // a position in the whole list
+    if (pos > from && pos < end) return null; // into itself
+    const prev = ps[pos - 1 >= from && pos - 1 < end ? from - 1 : pos - 1];
+    // the depth: as it was, moved by how far the mouse went left or right since the drag started
+    const indent = Math.max(0, Math.min(ps[from].indent + Math.round((e.clientX - drag.x) / 20), prev ? prev.indent + 1 : 0, 5));
+    const index = pos > from ? pos - (end - from) : pos;
+    if (index === from && indent === ps[from].indent) return null;
+    return { row: j, after, index, indent };
+  };
+  const selected = [...sel].filter((c) => pageOf[c]);
+
   return (
     <div id="dash" className="cs with-tree">
       <section id="dash-pane">
@@ -80,12 +109,18 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
               {pulled && <button type="button" className="icon" title={t("Přidat stránku za vybranou", "Add a page after the selected one")} onClick={async () => { const r = await mutate("addPage", { after: current, lang }); if (r) setCurrent(r.result); }}><Ico name="plus" /></button>}
             </div>
             <div id="course-tree" role="tree">
-              {!book ? <p className="mute" style={{ padding: "4px 10px" }}>{t("Načítám…", "Loading…")}</p> : !pulled ? <p className="mute" style={{ padding: "4px 10px" }}>{t("Strom se zobrazí po stažení knihy.", "The tree appears once the book is downloaded.")}</p> : book.pages.map((p) => (
-                <button key={p.code} type="button" role="treeitem" aria-selected={p.code === current} className={`ct-row${p.code === current ? " on" : ""}${p.visible ? "" : " mute"}`} style={{ paddingLeft: 10 + p.indent * 14 }}
+              {!book ? <p className="mute" style={{ padding: "4px 10px" }}>{t("Načítám…", "Loading…")}</p> : !pulled ? <p className="mute" style={{ padding: "4px 10px" }}>{t("Strom se zobrazí po stažení knihy.", "The tree appears once the book is downloaded.")}</p> : book.pages.map((p, j) => (
+                <button key={p.code} type="button" role="treeitem" aria-selected={sel.has(p.code)} draggable
+                  className={`ct-row${p.code === current ? " on" : ""}${sel.has(p.code) && sel.size > 1 ? " sel" : ""}${p.visible ? "" : " mute"}${drag?.code === p.code ? " dragging" : ""}`} style={{ paddingLeft: 10 + p.indent * 14 }}
                   title={`${p.code} · ${stateLabel(p.state)}${p.visible ? "" : t(" · skrytá", " · hidden")}`}
-                  onClick={() => setCurrent(p.code)}
-                  onContextMenu={(e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, key: p.code, state: p.state, name: lsiText(p.name, lang), count: 0 }); }}
+                  onClick={(e) => pick(p.code, j, e)}
+                  onContextMenu={(e) => { e.preventDefault(); const codes = sel.has(p.code) ? [...sel] : [p.code]; if (!sel.has(p.code)) setSel(new Set([p.code])); setMenu({ x: e.clientX, y: e.clientY, key: p.code, codes, state: p.state, name: codes.length > 1 ? t(`${codes.length} stránek`, `${codes.length} pages`) : lsiText(p.name, lang), count: codes.length > 1 ? codes.length : 0 }); }}
+                  onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", p.code); setDrag({ code: p.code, from: j, x: e.clientX }); }}
+                  onDragEnd={() => { setDrag(null); setDrop(null); }}
+                  onDragOver={(e) => { if (!drag) return; const d = dropAt(e, j); if (d) { e.preventDefault(); setDrop(d); } else setDrop(null); }}
+                  onDrop={(e) => { e.preventDefault(); const d = drop; setDrag(null); setDrop(null); if (d) mutate("movePage", drag.code, { index: d.index, indent: d.indent }); }}
                   onKeyDown={(e) => { if (e.altKey && (e.key === "ArrowRight" || e.key === "ArrowLeft")) { e.preventDefault(); mutate("indentPage", p.code, e.key === "ArrowRight" ? 1 : -1); } }}>
+                  {drop?.row === j && <span className={`ct-drop ${drop.after ? "after" : "before"}`} style={{ left: 10 + drop.indent * 14 }} />}
                   <StateDot state={p.state} />
                   <span className="ct-label">{lsiText(p.name, lang) || p.code}</span>
                   {!p.visible && <Ico name="hidden" />}
@@ -93,6 +128,16 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
                 </button>
               ))}
             </div>
+            {selected.length > 1 && (
+              <div className="ct-selbar" role="toolbar" aria-label={t("Vybrané stránky", "Selected pages")}>
+                <span>{t(`${selected.length} stránek`, `${selected.length} pages`)}</span>
+                <span className="grow" />
+                <button type="button" className="link" title={t("Stav vybraných stránek", "State of the selected pages")} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.top - 8, key: selected[0], codes: selected, state: pageOf[selected[0]].state, name: t(`${selected.length} stránek`, `${selected.length} pages`), count: selected.length }); }}>{t("Stav…", "State…")}</button>
+                <button type="button" className="link" onClick={() => mutate("setVisible", selected, false)}>{t("Skrýt", "Hide")}</button>
+                <button type="button" className="link" onClick={() => mutate("setVisible", selected, true)}>{t("Zobrazit", "Show")}</button>
+                <button type="button" className="icon" title={t("Zrušit výběr", "Clear the selection")} onClick={() => setSel(new Set(current ? [current] : []))}><Ico name="cross" /></button>
+              </div>
+            )}
           </aside>
           <div id="dash-scroll"><div className="cv-main">
             <div className="cv-sub cv-row"><span className="grow">
@@ -100,61 +145,11 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
               {" · "}<a className="link" href={book?.project?.book?.url} target="_blank" rel="noreferrer">{t("otevřít v uuBookKit ↗", "open in uuBookKit ↗")}</a>
             </span></div>
             {pulling && <div className="cv-progress"><span className="st run" />{STEP[pulling.step] ?? pulling.step}{pulling.total ? ` ${pulling.done}/${pulling.total}` : ""}…</div>}
-            {pulled && current && pageOf[current] && <PageView key={`${current}:${rev}`} dir={dir} code={current} lang={lang} />}
+            {pulled && current && pageOf[current] && <PageView key={`${current}:${rev}`} dir={dir} code={current} lang={lang} book={book} mutate={mutate} />}
           </div></div>
         </div>
       </section>
-      {menu && <StateMenu at={menu} onClose={() => setMenu(null)} onPick={(state) => { setMenu(null); mutate("setStates", [menu.key], state); }} />}
+      {menu && <StateMenu at={menu} onClose={() => setMenu(null)} onPick={(state) => { setMenu(null); mutate("setStates", menu.codes ?? [menu.key], state); }} />}
     </div>
   );
-}
-
-/** The page as uuBookKit shows it: the name, the perex, the sections; each section rendered from its uu5string, with who wrote it last. */
-function PageView({ dir, code, lang }) {
-  const [data, setData] = useState(null);
-  const [err, setErr] = useState("");
-  useEffect(() => { call("book:page", dir, code).then(setData, (e) => setErr(e.message)); }, [dir, code]);
-  if (err) return <div className="cv-card cv-warn">{err}</div>;
-  if (!data) return <p className="mute">{t("Načítám stránku…", "Loading the page…")}</p>;
-  const { page, sections } = data;
-  return (
-    <article className="bk-page">
-      <h2 className="bk-title"><StateDot state={page.state} size={10} /> {lsiText(page.name, lang) || page.code}</h2>
-      {page.desc && page.desc.replace(/<uu5string\s*\/>/g, "").trim() && <div className="bk-desc"><Uu5 text={page.desc} /></div>}
-      {sections.length === 0 && <p className="mute">{t("Stránka nemá žádné sekce.", "The page has no sections.")}</p>}
-      {sections.map((s) => (
-        <section key={s.code} className="bk-section" data-code={s.code}>
-          <div className="bk-section-meta mute">{s.meta?.uuIdentityName ? t(`naposledy ${s.meta.uuIdentityName}`, `last by ${s.meta.uuIdentityName}`) : ""}{s.meta?.rev != null ? ` · rev ${s.meta.rev}` : ""}{s.meta?.locked ? t(` · zamknuto (${s.meta.locked.by})`, ` · locked (${s.meta.locked.by})`) : ""}</div>
-          <Uu5 text={s.content} />
-        </section>
-      ))}
-    </article>
-  );
-}
-
-/**
- * A uu5string rendered by uu5g05 (the components are loaded by the uu5 loader). A component that fails (a parse error, or a uuBookKit
- * brick that needs the context of the book app, e.g. UuBookKit.References.Caption) shows the source of its section instead, and never
- * takes the window down.
- */
-function Uu5({ text }) {
-  let children;
-  try { children = new Utils.Uu5String(text).toChildren(); } catch (e) { return <Source text={text} error={e} />; }
-  return <SectionBoundary text={text}><div className="bk-uu5">{children}</div></SectionBoundary>;
-}
-
-function Source({ text, error }) {
-  return (
-    <div className="bk-fallback">
-      <div className="mute">{t("Sekci se nepodařilo vykreslit, zobrazuji zdroj", "The section could not be rendered, showing its source")}: {String(error?.message ?? error)}</div>
-      <pre className="bk-src">{text}</pre>
-    </div>
-  );
-}
-
-class SectionBoundary extends React.Component {
-  constructor(props) { super(props); this.state = { error: null }; }
-  static getDerivedStateFromError(error) { return { error }; }
-  componentDidCatch(error) { console.warn("[section]", error?.message ?? error); }
-  render() { return this.state.error ? <Source text={this.props.text} error={this.state.error} /> : this.props.children; }
 }

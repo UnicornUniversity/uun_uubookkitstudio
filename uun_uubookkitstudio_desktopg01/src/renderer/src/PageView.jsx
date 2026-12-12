@@ -1,0 +1,218 @@
+// The page as uuBookKit shows it, and its editing: the name and the perex, then the sections one under another. Each section has three
+// views: Náhled (rendered by uu5), Upravit (the texts and headers of the section, each in the rich-text editor, in the language of the
+// book being edited; the components around them stay as they are) and Zdroj (the uu5string, checked before it is saved).
+// Every change is saved into the project at once (undo ⌘Z); nothing goes to uuBookKit until Publikovat.
+import React from "react";
+import { useState, useEffect, useRef, useMemo, useCallback, Utils } from "uu5g05";
+import { call, lsiText } from "./api.js";
+import { Ico, useToast } from "@uun/uustudio-ui/ui.jsx";
+import { StateDot } from "@uun/uustudio-ui/states.jsx";
+import { RichEditor } from "@uun/uustudio-ui/RichEditor.jsx";
+import { t } from "@uun/uustudio-ui/i18n.js";
+import { forDisplay } from "./display.js";
+import { useBookImages } from "./useBookImages.js";
+import { textParts, setPart, plainText } from "./textBlocks.js";
+import { emptySection, languagesOf } from "./lsi.js";
+
+const MODES = [["view", t("Náhled", "Preview")], ["edit", t("Upravit", "Edit")], ["source", t("Zdroj", "Source")]];
+
+/** Saves the last value after `ms` of quiet (and when the component goes away). */
+function useDebouncedSave(save, ms = 600) {
+  const timer = useRef(null), pending = useRef(null);
+  const flush = useCallback(() => { clearTimeout(timer.current); if (pending.current != null) { const v = pending.current; pending.current = null; save(v); } }, [save]);
+  const push = useCallback((v) => { pending.current = v; clearTimeout(timer.current); timer.current = setTimeout(flush, ms); }, [flush, ms]);
+  useEffect(() => () => flush(), [flush]);
+  return push;
+}
+
+export default function PageView({ dir, code, lang, book, mutate }) {
+  const [data, setData] = useState(null);
+  const [err, setErr] = useState("");
+  const [modes, setModes] = useState({}); // section code → mode
+  const toast = useToast();
+  const reload = useCallback(() => call("book:page", dir, code).then(setData, (e) => setErr(e.message)), [dir, code]);
+  useEffect(() => { reload(); }, [reload]);
+  const ref = book?.project?.book ?? {};
+  const img = { baseUri: ref.baseUri, awid: ref.awid };
+
+  if (err) return <div className="cv-card cv-warn">{err}</div>;
+  if (!data) return <p className="mute">{t("Načítám stránku…", "Loading the page…")}</p>;
+  const { page, sections } = data;
+
+  const addSection = async (index) => {
+    const r = await mutate("addSection", code, { content: emptySection(lang), index });
+    if (r) { await reload(); setModes((m) => ({ ...m, [r.result]: "edit" })); }
+  };
+  const moveSection = async (s, delta) => {
+    const i = page.sectionOrderList.indexOf(s.code), to = i + delta;
+    if (to < 0 || to >= page.sectionOrderList.length) return;
+    if (await mutate("moveSection", code, s.code, to)) reload();
+  };
+  const removeSection = async (s) => {
+    const words = plainText(s.content).split(" ").filter(Boolean).length;
+    if (words > 3 && !window.confirm(t(`Odstranit sekci (${words} slov)? Jde to vrátit přes Zpět (⌘Z).`, `Remove the section (${words} words)? Undo (⌘Z) brings it back.`))) return;
+    if (await mutate("removeSection", code, s.code)) reload();
+  };
+
+  return (
+    <article className="bk-page">
+      <h2 className="bk-title">
+        <StateDot state={page.state} size={10} />
+        <PageName key={page.code} value={lsiText(page.name, lang) || ""} placeholder={page.code} onSave={(name) => mutate("updatePage", code, { name, lang })} />
+      </h2>
+      <Desc value={page.desc ?? ""} img={img} lang={lang} onSave={(desc) => mutate("updatePage", code, { desc })} />
+      {sections.length === 0 && <p className="mute">{t("Stránka nemá žádné sekce.", "The page has no sections.")}</p>}
+      {sections.map((s, i) => (
+        <React.Fragment key={s.code}>
+          <SectionView page={code} section={s} lang={lang} img={img} mode={modes[s.code] ?? "view"} setMode={(m) => setModes((x) => ({ ...x, [s.code]: m }))}
+            first={i === 0} last={i === sections.length - 1} onMove={(d) => moveSection(s, d)} onRemove={() => removeSection(s)}
+            onSave={async (content) => { const r = await mutate("updateSection", code, s.code, content); if (r) s.content = content; return r; }} toast={toast} />
+          <div className="bk-add"><button type="button" className="link" onClick={() => addSection(i + 1)}><Ico name="plus" /> {t("Sekce", "Section")}</button></div>
+        </React.Fragment>
+      ))}
+      {sections.length === 0 && <div className="bk-add"><button type="button" className="link" onClick={() => addSection(0)}><Ico name="plus" /> {t("Sekce", "Section")}</button></div>}
+    </article>
+  );
+}
+
+function PageName({ value, placeholder, onSave }) {
+  const [v, setV] = useState(value);
+  useEffect(() => setV(value), [value]);
+  const done = () => { const x = v.trim(); if (x && x !== value) onSave(x); else setV(value); };
+  return <input className="bk-name" value={v} placeholder={placeholder} aria-label={t("Název stránky", "Page name")} onChange={(e) => setV(e.target.value)} onBlur={done} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { setV(value); e.currentTarget.blur(); } }} />;
+}
+
+/** The perex of the page: shown as uuBookKit shows it, a click opens it in the editor. */
+function Desc({ value, img, lang, onSave }) {
+  const [edit, setEdit] = useState(false);
+  const save = useDebouncedSave(onSave);
+  const empty = !value.replace(/<uu5string\s*\/>/g, "").trim();
+  if (!edit) return empty
+    ? <div className="bk-desc"><button type="button" className="link mute" onClick={() => setEdit(true)}>{t("+ Perex stránky", "+ Page perex")}</button></div>
+    : <div className="bk-desc bk-click" title={t("Upravit perex", "Edit the perex")} onClick={() => setEdit(true)}><Shown text={value} img={img} lang={lang} /></div>;
+  return (
+    <div className="bk-desc">
+      <BookEditor value={value} img={img} onChange={save} placeholder={t("Perex stránky", "Page perex")} autoFocus />
+      <div className="bk-done"><button type="button" className="btn" onClick={() => setEdit(false)}>{t("Hotovo", "Done")}</button></div>
+    </div>
+  );
+}
+
+function SectionView({ page, section, lang, img, mode, setMode, first, last, onMove, onRemove, onSave, toast }) {
+  const [content, setContent] = useState(section.content ?? "");
+  const latest = useRef(content);
+  useEffect(() => { latest.current = section.content ?? ""; setContent(section.content ?? ""); }, [section.content]);
+  const save = useDebouncedSave(useCallback(async (text) => {
+    const r = await onSave(text);
+    if (!r) { latest.current = section.content ?? ""; setContent(latest.current); }
+  }, [onSave]));
+  const change = (text) => { latest.current = text; setContent(text); save(text); };
+  const m = section.meta;
+  const langs = useMemo(() => languagesOf(content), [content]);
+
+  return (
+    <section className={`bk-section bk-${mode}`} data-code={section.code}>
+      <div className="bk-section-bar">
+        <div className="seg" role="tablist" aria-label={t("Zobrazení sekce", "Section view")}>
+          {MODES.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={mode === k} className={mode === k ? "on" : ""} onClick={() => setMode(k)}>{label}</button>)}
+        </div>
+        <span className="bk-section-meta mute">{m?.uuIdentityName ? t(`naposledy ${m.uuIdentityName}`, `last by ${m.uuIdentityName}`) : t("nová sekce", "new section")}{m?.rev != null ? ` · rev ${m.rev}` : ""}{m?.locked ? t(` · zamknuto (${m.locked.by})`, ` · locked (${m.locked.by})`) : ""}{langs.length > 1 ? ` · ${langs.join(", ")}` : ""}</span>
+        <span className="grow" />
+        <button type="button" className="icon" disabled={first} title={t("Posunout výš", "Move up")} onClick={() => onMove(-1)}><Ico name="chevU" /></button>
+        <button type="button" className="icon" disabled={last} title={t("Posunout níž", "Move down")} onClick={() => onMove(1)}><Ico name="chevD" /></button>
+        <button type="button" className="icon" title={t("Odstranit sekci", "Remove the section")} onClick={onRemove}><Ico name="trash" /></button>
+      </div>
+      {mode === "view" && <div className="bk-click" onDoubleClick={() => setMode("edit")}><Shown text={content} img={img} lang={lang} /></div>}
+      {mode === "edit" && <PartsEditor content={content} latest={latest} lang={lang} img={img} onChange={change} toEdit={() => setMode("source")} />}
+      {mode === "source" && <SourceEditor original={section.content ?? ""} content={content} onChange={change} toast={toast} />}
+    </section>
+  );
+}
+
+/** The texts and headers of the section in `lang` (or of no language), each with the components it sits in. */
+function PartsEditor({ content, latest, lang, img, onChange, toEdit }) {
+  const all = textParts(content);
+  const langs = [...new Set(all.map((p) => p.lang).filter(Boolean))];
+  const shownLang = langs.includes(lang) ? lang : langs[0] ?? null;
+  const idx = all.map((p, i) => [p, i]).filter(([p]) => !p.lang || p.lang === shownLang);
+  // positions move as the text changes: a part is found again by its index in the latest text
+  const set = (i, value) => { const p = textParts(latest.current)[i]; if (p) onChange(setPart(latest.current, p, value)); };
+  if (!idx.length) return (
+    <div className="bk-noparts mute">{t("Sekce nemá text, který jde upravit tady (obsah, rejstřík, seznam z komponent). Upravte ji ve zdroji.", "The section has no text to edit here (contents, an index, a list made of components). Edit it in the source.")} <button type="button" className="link" onClick={toEdit}>{t("Zdroj", "Source")}</button></div>
+  );
+  return (
+    <div className="bk-parts">
+      {shownLang && shownLang !== lang && <div className="bk-note mute">{t(`Sekce nemá jazyk ${lang}, zobrazuji ${shownLang}.`, `The section has no ${lang}, showing ${shownLang}.`)}</div>}
+      {idx.map(([p, i]) => (
+        <div key={i} className={`bk-part bk-part-${p.kind}`}>
+          {p.path.length > 0 && <div className="bk-path mute">{p.path.join(" › ")}</div>}
+          {p.kind === "header"
+            ? <input className="bk-header" value={p.value} aria-label={t("Nadpis", "Header")} onChange={(e) => set(i, e.target.value)} />
+            : <BookEditor value={p.value} img={img} onChange={(v) => set(i, v)} />}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The uu5string of the section; saved only when the check finds nothing the edit broke. */
+function SourceEditor({ original, content, onChange }) {
+  const [text, setText] = useState(content);
+  const [check, setCheck] = useState(null);
+  const seq = useRef(0);
+  useEffect(() => { setText(content); }, []); // the source is the author's while it is open
+  const edit = async (v) => {
+    setText(v);
+    const n = ++seq.current;
+    const r = await call("uu5:check", original, v).catch((e) => ({ ok: false, errors: [{ message: e.message }] }));
+    if (n !== seq.current) return;
+    setCheck(r);
+    if (r.ok) onChange(v);
+  };
+  return (
+    <div className="bk-source">
+      <textarea className="bk-src-edit" spellCheck={false} value={text} onChange={(e) => edit(e.target.value)} rows={Math.min(30, Math.max(6, text.split("\n").length + 1))} aria-label={t("Zdroj sekce (uu5string)", "Section source (uu5string)")} />
+      {check && !check.ok && <div className="bk-errs" role="alert"><strong>{t("Neuloženo — ", "Not saved — ")}</strong>{check.errors.map((e, i) => <div key={i}>{String(e.message).split("\n")[0]}</div>)}</div>}
+      {check?.ok && check.known?.length > 0 && <div className="bk-note mute">{t(`Sekce má z uuBookKit ${check.known.length} známých nesrovnalostí, uložení nebrání.`, `The section has ${check.known.length} known issues from uuBookKit; they do not stop saving.`)}</div>}
+    </div>
+  );
+}
+
+/** A text of the book as uuBookKit shows it: its pictures loaded, captions and indexes as text (display.js). */
+function Shown({ text, img, lang }) {
+  const { shown } = useBookImages(text, img);
+  return <Uu5 text={forDisplay(shown, { lang })} />;
+}
+
+/** The rich-text editor over a text of the book: its pictures shown, what it gives out with the addresses of uuBookKit. */
+function BookEditor({ value, img, onChange, ...rest }) {
+  const { shown, back } = useBookImages(value, img);
+  return <RichEditor value={shown} onChange={(v) => onChange(back(v))} {...rest} />;
+}
+
+/**
+ * A uu5string rendered by uu5g05 (the components are loaded by the uu5 loader). A component that fails shows the source of its
+ * section instead, and never takes the window down.
+ */
+export function Uu5({ text }) {
+  let children;
+  try { children = new Utils.Uu5String(text).toChildren(); } catch (e) { return <Source text={text} error={e} />; }
+  return <SectionBoundary text={text}><div className="bk-uu5">{children}</div></SectionBoundary>;
+}
+
+function Source({ text, error }) {
+  return (
+    <div className="bk-fallback">
+      <div className="mute">{t("Sekci se nepodařilo vykreslit, zobrazuji zdroj", "The section could not be rendered, showing its source")}: {String(error?.message ?? error)}</div>
+      <pre className="bk-src">{text}</pre>
+    </div>
+  );
+}
+
+class SectionBoundary extends React.Component {
+  constructor(props) { super(props); this.state = { error: null }; }
+  static getDerivedStateFromError(error) { return { error }; }
+  componentDidCatch(error) { console.warn("[section]", error?.message ?? error); }
+  componentDidUpdate(prev) { if (prev.text !== this.props.text && this.state.error) this.setState({ error: null }); }
+  render() { return this.state.error ? <Source text={this.props.text} error={this.state.error} /> : this.props.children; }
+}
