@@ -6,7 +6,7 @@ Sources (2026-12-12): the uuBookKit application model book
 dtoIn of commands whose pages only point to uuAppModelKit) and the plugin skills `uu-bookkit-managecontent` and
 `uu-bookkit-manageattachments`.
 
-Open points are marked **TODO (0.3)**: they need a write to the test book. The 0.2 points were checked on the reference book (section „What a real book looks like“).
+Open points are marked **TODO (phase N)**. Findings from the reference book are in „What a real book looks like“, from writes to the test book in „Verified by writing (0.3)“.
 
 ## Addresses
 
@@ -40,7 +40,8 @@ Adding a language to the book (`languages`) is the first step of an in-page (Lsi
   (an omitted page drops out of the navigation); `previous` of the first and `next` of the last page are `""`;
   values `{ state, previous, next, indent, label, visible }` are all required. Optimistic lock on `sys.rev`.
   The plugin notes a limitation of its proxy (empty strings do not reach the server); the studio calls the uuCmd
-  directly, **TODO (0.3)** verify that a direct call with `""` passes.
+  directly; **TODO (phase 6)** verify on an empty book that a direct call with `""` passes — not tried on the test
+  book (a 288-page live app model, where a wrong itemMap would break the navigation of everyone).
 - Moving one page without rewriting the structure: `updatePage { code, previous, next, indent, moveBranch, sys }`
   (`moveBranch` moves the page with its children). The studio publishes moves as one `updateBookStructure`
   (one round trip, atomic order); `updatePage` is the fallback for a single move.
@@ -143,9 +144,11 @@ pages read. Pages 56486211, 85417830, 68416411, 49289762, 31400904, 16564478 and
   the picture or table; `UuBookKit.References.CaptionIndex type=…` builds the indexes, `UuBookKit.Bricks.Contents` the
   table of contents. Caption `content` is translatable text in an attribute.
 - **Diagrams:** `UuBml.Draw.Diagram` with uu5json data (vendor uubml generator from uuCourseKit Studio).
-- **Links:** external links as `UuContentKit.Links.Link code="<url>"` (legacy) or `Uu5Bricks.Link`. A link to another
-  page of the book was not found in the reference book; **TODO (0.3)** create one in the test book to see its form
-  (needed by `idRemap` when new pages get their codes).
+- **Links:** `UuContentKit.Links.Link` is what the uuBookKit editor writes, for external links (`code="<url>"`) and for
+  pages: `src="<base>/book/page?code=<pageCode>" target="_self|_blank" [rel="noopener"] [code="<same url>"]`, or the
+  short form `src="<pageCode>"` for a page of the same book (both seen in the model books; the short form was written to
+  the test book and accepted). `idRemap` rewrites both forms when a new page gets its code, and `copyToBook` rewrites
+  full URLs of the source book. `Uu5Bricks.Link href=…` also occurs in newer content.
 - **Comment anchor:** `<UuBookKit.Review.CommentPoint code="<hexa32 or hexa64>"/>` placed in the section (often its own
   section at the top of a page, or inside an Lsi item). Some pages use `UuForum.Comments.CommentPoint`.
 
@@ -187,8 +190,9 @@ Limits: 100 comments per thread (`commentThreadFull`), 10 000 threads per book.
 | `updateCommentThread`, `closeCommentThread` | thread id | close = resolved |
 | `listCommentThreads` | filters by page / commentPoint / active / type / personal, pageInfo | DAO indexes exist for page and commentPoint |
 
-**TODO (0.3)** exact key names of the thread id in `addComment`/`closeCommentThread` and the filters of
-`listCommentThreads` (pages `69887515`, `29258831`, `08269327` of the model book).
+**TODO (phase 2)** exact key names of the thread id in `addComment`/`closeCommentThread` and the filters of
+`listCommentThreads` (pages `69887515`, `29258831`, `08269327` of the model book). The `uubookkit` plugin has no tools
+for comment threads, so they are first called by the studio's own client with the user's Plus4U token.
 
 How the studio uses this (plan, section Anotace): threads are only **imported** at pull; annotations live in the studio;
 sending to uuBookKit is a separate, optional step that inserts a `CommentPoint` and calls `createCommentThread`.
@@ -203,3 +207,23 @@ sending to uuBookKit is a separate, optional step that inserts a `CommentPoint` 
 
 PDF export (`pdfConversion/*`, later), fulltext groups, binary migrations, uuBt plug-in, import/clone of books,
 templates (under construction in the model).
+
+## Verified by writing (0.3, 2026-12-12)
+
+Test book `https://uuapp.plus4u.net/uu-bookkit-maing01/83e4c207e1834160b8a446dae3d35d5c` (the uuUniversityKit app model,
+288 pages, structure rev ~1207). One hidden test page `03993287` „uuBookKit Studio test (to be deleted)“ was added at the
+end, changed and moved to the trash; the structure was checked to be back to 288 pages with the last `next` = `""`.
+
+| What | Result |
+|---|---|
+| `addPage { name, state: underConstruction, visible: false, indent: 0, previous: <last page> }` | page created and linked as the last page (`next: ""`); **uuBookKit adds one empty section `<uu5string/>` by itself** (in `sectionOrderList`) — the studio must not create a duplicate first section, it fills or removes this one |
+| `addPageSection { page, order: 1, content }` | returns the section with `code`, `sys.rev: 0`, `uuIdentity`; **raises the page `sys.rev`** (0 → 2 after one added section), so a page rev read before adding sections is stale |
+| `updatePage { code, indent, sys.rev }` | moved; structure `itemMap` reflects it at once; **`sys.rev` of the page is not enforced** — a call with rev 0 on a page at rev 3 succeeded. The studio must compare the page rev itself (load before write) to detect conflicts on page name, state, indent and section order |
+| `updatePage { state: "test" }` | state changed; visible in `getBookStructure` |
+| book structure `sys.rev` | grows with every page change (addPage + 3 × updatePage = +4, trash +1): read it right before `updateBookStructure` |
+| `lockPageSection` | returns `lock { uuIdentity, uuIdentityName, cts, expTs }`, **the lock expires after 60 s** — the publish holds a lock only for one write, or calls `extendPageSectionLock` |
+| `updatePageSection` with the right rev | ok, rev 0 → 1, the lock stays until unlock |
+| `updatePageSection` with a stale rev | **rejected**: `uu-bookkit-main/updatePageSection/invalidRevision` („Entered value does not match value in database.“) → conflict in the studio |
+| `UuBookKit.Review.CommentPoint code="<hexa32>"` inside an `Lsi.Item` | accepted and kept as written |
+| `UuContentKit.Links.Link src='<pageCode>'` inside `Uu5RichTextBricks.Block uu5String` | accepted and kept |
+| `trashPage { code }` | the page leaves the structure, neighbours are relinked (`next` of the previous page back to `""`) |
