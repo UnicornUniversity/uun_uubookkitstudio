@@ -12,6 +12,7 @@
     "dev": "STUDIO_DEBUG=1 npm start"
   },
   "dependencies": {
+    "@anthropic-ai/claude-agent-sdk": "^0.3.346",
     "@uun/uustudio-core": "file:../../Misc/uun_uustudio/uun_uustudio_coreg01",
     "@uun/uustudio-ui": "file:../../Misc/uun_uustudio/uun_uustudio_uig01",
     "zod": "^4.6.7"

@@ -11,6 +11,9 @@ configureUi({
     "chat.placeholder": ["Co má agent udělat s knihou…", "What should the agent do with the book…"],
     "chat.rulesProject": ["tato kniha", "this book"],
     "chat.rulesGlobal": ["všechny knihy", "all books"],
+    "chat.hello": ["Popište, co má agent udělat. Například:\n„Z přiložené prezentace napiš kapitolu Bezpečnost.“\n„Zreviduj jazyk stránky Microservices.“\n„Navrhni strukturu knihy podle podkladů.“", "Describe what the agent should do. For example:\n“Write the chapter Security from the attached presentation.”\n“Review the language of the page Microservices.”\n“Propose the structure of the book from the materials.”"],
+    "chat.agentMode": ["Rovnou píše a upravuje stránky knihy", "Writes and edits the pages of the book directly"],
+    "chat.noMaterials": ["Zatím žádné podklady. Přetáhněte soubory (pptx, docx, md, html, txt) do chatu.", "No materials yet. Drag files (pptx, docx, md, html, txt) into the chat."],
     "langNote": ["Jazyk nabídek, dialogů a textů aplikace. Obsah knihy se nemění. Okno se načte znovu.", "The language of the menus, dialogs and texts of the app. The content of the book does not change. The window reloads."],
   },
 });

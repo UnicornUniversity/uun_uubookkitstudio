@@ -1,5 +1,6 @@
 // What uuBookKit Studio sets in the shared core at start.
 import { setPrerequisiteDefaults, setGithubRepo } from "@uun/uustudio-core";
+import { configureRules, makeRulesTemplate } from "@uun/uustudio-core/rules";
 
 export const APP_NAME = "uuBookKit Studio";
 export const GITHUB_REPO = "UnicornUniversity/uun_uubookkitstudio";
@@ -20,4 +21,8 @@ export const PREREQUISITES = {
 export function configureCore() {
   setPrerequisiteDefaults(PREREQUISITES);
   setGithubRepo(GITHUB_REPO);
+  configureRules({
+    template: makeRulesTemplate("Pravidla knihy", "Pravidla, omezení a rozhodnutí pro tuto knihu (čtenáři, jazyk, tón, délka stránek, terminologie…). Udržuje je autor i agent; agent je dodržuje při psaní a revizi."),
+    globalTemplate: makeRulesTemplate("Pravidla pro všechny knihy", "Pravidla, která platí ve všech knihách (styl, struktura, konvence uu5stringu…). Agent je čte v každé knize."),
+  });
 }

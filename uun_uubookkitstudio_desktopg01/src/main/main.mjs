@@ -1,6 +1,6 @@
 // uuBookKit Studio — Electron main process (the shell of uuCourseKit Studio, for books).
 import { setUiLang } from "@uun/uustudio-core/uiLang";
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme, net, protocol, safeStorage, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, safeStorage, session, shell } from "electron";
 import path from "node:path";
 import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -79,7 +79,15 @@ app.whenReady().then(async () => {
     emit: (ch, payload) => win?.webContents.send(ch, payload),
     reveal: (p) => shell.openPath(p),
     appInfo: () => ({ version: app.getVersion(), packaged: app.isPackaged, platform: process.platform }),
+    pickFiles: async () => {
+      const r = await dialog.showOpenDialog(win, { properties: ["openFile", "multiSelections"], filters: [{ name: "Podklady", extensions: ["md", "txt", "markdown", "html", "htm", "docx", "pptx"] }] });
+      return r.canceled ? [] : r.filePaths;
+    },
+    openPath: (p) => shell.openPath(p),
+    openUrl: (u) => { if (/^https:\/\//.test(u)) { shell.openExternal(u); return true; } return false; },
+    onAgents: (r) => win?.webContents.send("agent:availability", r),
   });
+  app.on("before-quit", () => { api._closeAgents?.(); });
   serveRenderer(api._binary);
   for (const [channel, fn] of Object.entries(api)) {
     if (channel.startsWith("_")) continue;

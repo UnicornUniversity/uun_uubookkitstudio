@@ -1,0 +1,131 @@
+// The agent of a book (as agentSession.mjs of uuCourseKit Studio): one Claude or Codex conversation at a time per project, the
+// book-studio tools, the chats in .studio/state.json; the changes of one request are one entry of the journal.
+import { L } from "@uun/uustudio-core/uiLang";
+import path from "node:path";
+import { readFile } from "node:fs/promises";
+import { ClaudeAgent, CodexAgent, chats as Chats, studioMcpHttp, accessPolicy } from "@uun/uustudio-core";
+import { writeJson, STUDIO_DIR } from "@uun/uustudio-core/store";
+import { listSources } from "@uun/uustudio-core/sources";
+import { readRules, readGlobalRules } from "@uun/uustudio-core/rules";
+import { plansFromHistory, countPlan } from "../renderer/src/bookPlan.js";
+import { readModel, readProject } from "./bookStore.mjs";
+import { createBookTools, writeToolNames, RULE_WRITE_TOOLS, SERVER } from "./bookMcp.mjs";
+import { bookAgentPrompt } from "./agentPrompt.mjs";
+
+const stateFile = (dir) => path.join(dir, STUDIO_DIR, "state.json");
+export const writeState = (dir, s) => writeJson(stateFile(dir), s);
+export async function readState(dir) {
+  let raw = null;
+  try { raw = await readFile(stateFile(dir), "utf8"); } catch { /* new project */ }
+  const s = Chats.normalize(raw ? JSON.parse(raw) : {});
+  if (JSON.stringify(s) !== (raw ? JSON.stringify(JSON.parse(raw)) : "")) await writeState(dir, s);
+  return s;
+}
+const locks = new Map();
+export function updateState(dir, fn) {
+  const run = async () => { const st = await readState(dir); const r = await fn(st); await writeState(dir, st); return r; };
+  const next = (locks.get(dir) ?? Promise.resolve()).then(run, run);
+  locks.set(dir, next.catch(() => {}));
+  return next;
+}
+
+export const chatPictures = (dir, list) => (Array.isArray(list) ? list : [])
+  .filter((rel) => /^\.studio\/attachments\/[\w-]+\.(png|jpg|webp|gif)$/.test(String(rel)))
+  .map((rel) => path.join(dir, rel));
+export const providerOfModel = (model) => (/^codex(:|$)/.test(String(model ?? "")) ? "codex" : "claude");
+const lsi = (v, lang) => (v && typeof v === "object" ? v[lang] || Object.values(v).find(Boolean) || "" : v ?? "");
+
+/** `changes` = createBookChanges (agentMutate writes the agent's changes with the journal of its request). */
+export function createAgentSessions({ emit = () => {}, changes, root, makeClaude = (o) => new ClaudeAgent(o), makeCodex = (o) => new CodexAgent(o), startHttp = studioMcpHttp.startBrowserMcpHttp }) {
+  const sessions = new Map(); // dir → { agent, provider, chatId, busy, http }
+
+  async function turnFor(dir, { context, lang, rulesOnly = false, journal }, provider) {
+    return async ({ plan, economy }) => {
+      const [model, rules, globalRules, sources, project] = await Promise.all([readModel(dir), readRules(dir), readGlobalRules(root ?? path.dirname(dir)), listSources(dir), readProject(dir)]);
+      const editingLanguage = lang || model.book?.primaryLanguage || model.book?.languages?.[0] || "cs";
+      const instructions = bookAgentPrompt({ bookName: lsi(model.book?.name, editingLanguage) || project?.name, languages: model.book?.languages ?? [], editingLanguage, rules, globalRules, sources, context, plan: plan && !rulesOnly, economy, rulesOnly });
+      const tools = createBookTools({
+        dir, lang: () => editingLanguage,
+        mutate: (op, ...args) => changes.agentMutate(dir, journal, op, ...args),
+        onRules: () => emit("rules:changed", { dir }), onSources: () => emit("sources:changed", { dir }),
+      });
+      if (provider === "codex") {
+        const s = sessions.get(dir);
+        await s?.http?.close().catch(() => {});
+        const http = await startHttp(tools.tools);
+        if (s) s.http = http;
+        return { instructions, httpServers: { [SERVER]: http.url } };
+      }
+      return {
+        instructions,
+        mcpServers: { [SERVER]: tools.server() },
+        planDenied: rulesOnly ? [...writeToolNames(), ...RULE_WRITE_TOOLS] : writeToolNames(),
+        // the project files change only through the tools; reading the materials is allowed
+        disallowed: ["Bash", "Write", "Edit", "MultiEdit", "NotebookEdit"],
+        verdict: (tool, input) => {
+          if (String(tool).startsWith(`mcp__${SERVER}__`)) return { behavior: "allow" };
+          // the uuBookKit tools of the plugin could write to the book behind the author's back: only reading is allowed
+          if (/^mcp__.*uuBookKit.*__toolUuBookKit(Update|Add|Trash|Set|Create|Delete|Lock|Unlock|Restore)/.test(String(tool))) return { behavior: "deny", message: "Write to the book only with the book-studio tools; the author publishes to uuBookKit." };
+          if (String(tool).startsWith("mcp__")) return { behavior: "allow" };
+          return accessPolicy({ cwd: dir, repoDir: null, tool, target: input?.file_path ?? input?.path ?? input?.notebook_path });
+        },
+      };
+    };
+  }
+
+  async function send(dir, { chatId, prompt, model = "", plan = false, economy = false, context = "", lang = null, rulesOnly = false, pictures = [], by = null }) {
+    const provider = providerOfModel(model);
+    let s = sessions.get(dir);
+    if (s?.busy) throw new Error(L("Agent ještě pracuje na předchozím požadavku.", "The agent is still working on the previous request."));
+    const state = await readState(dir);
+    const chat = state.chats.find((c) => c.id === chatId) ?? Chats.current(state);
+    const sessionId = provider === "codex" ? chat.codexSessionId : chat.sessionId;
+    if (!s || s.provider !== provider || s.chatId !== chat.id) {
+      s?.agent?.stop?.();
+      s = { provider, chatId: chat.id, busy: false, http: s?.http ?? null };
+      sessions.set(dir, s);
+    }
+    const onEvent = async (ev) => {
+      emit("agent:event", { dir, chatId: chat.id, ev });
+      if (ev.sessionId) await updateState(dir, (st) => { Chats.setSession(st, chat.id, ev.sessionId, provider); });
+    };
+    const ask = String(prompt ?? "").split("\n").map((l) => l.trim()).find(Boolean) ?? "";
+    const journal = {
+      group: `agent:${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, label: ask.length > 90 ? `${ask.slice(0, 89)}…` : ask || null,
+      by: { ...(by ?? { name: null, uuIdentity: null }), agent: provider === "codex" ? "Codex" : "Claude" },
+      onRecord: () => { emit("journal:changed", { dir }); emit("agent:event", { dir, chatId: chat.id, ev: { type: "journal", group: journal.group } }); },
+    };
+    const turn = await turnFor(dir, { context, lang, rulesOnly, journal }, provider);
+    s.agent = (provider === "codex" ? makeCodex : makeClaude)({ cwd: dir, onEvent, sessionId: sessionId ?? undefined, turn });
+    s.busy = true;
+    const tagged = rulesOnly ? `[Mode: Rules — only read the guide and propose rules; change nothing.]\n\n${prompt}`
+      : plan ? `[Mode: Plan — do not change the book now; answer with a plan: a \`# title\`, a short summary and the complete \`\`\`book-plan block.]\n\n${prompt}`
+      : `[Mode: Agent — change the book now with the book-studio tools (find them with ToolSearch if needed); they are available for this message, whatever earlier messages said.]\n\n${prompt}`;
+    const attached = provider === "codex" ? chatPictures(dir, pictures) : [];
+    try { await s.agent.send(tagged, provider === "codex" ? String(model).replace(/^codex:?/, "") || undefined : model || undefined, { plan: plan || rulesOnly, economy, images: attached }); }
+    finally { s.busy = false; }
+    return { chatId: chat.id };
+  }
+
+  return {
+    send,
+    stop: (dir) => { sessions.get(dir)?.agent?.stop?.(); return true; },
+    busy: (dir) => Boolean(sessions.get(dir)?.busy),
+    async chats(dir) { const st = await readState(dir); return { list: Chats.list(st), current: Chats.current(st) }; },
+    newChat: (dir) => updateState(dir, (st) => Chats.newChat(st).chat),
+    switchChat: (dir, id) => updateState(dir, (st) => { Chats.switchChat(st, id); return Chats.current(st); }),
+    deleteChat: (dir, id) => updateState(dir, (st) => { Chats.deleteChat(st, id); return Chats.current(st); }),
+    async plans(dir) {
+      const st = await readState(dir), out = [];
+      for (const c of st.chats) {
+        plansFromHistory(c.entries ?? []).forEach((e, index) => {
+          if (e.kind !== "plan") return;
+          out.push({ chatId: c.id, chatTitle: c.title, index, title: e.title || L("Plán", "Plan"), state: e.state, lessons: countPlan(e.plan).pages, questions: e.questions?.length ?? 0, updatedAt: c.updatedAt });
+        });
+      }
+      return out.sort((a, b) => b.updatedAt - a.updatedAt || b.index - a.index);
+    },
+    saveEntries: (dir, id, entries) => updateState(dir, (st) => { Chats.saveEntries(st, id, entries); return true; }),
+    async closeAll() { for (const s of sessions.values()) { s.agent?.stop?.(); await s.http?.close().catch(() => {}); } sessions.clear(); },
+  };
+}

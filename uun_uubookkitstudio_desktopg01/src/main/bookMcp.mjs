@@ -1,0 +1,211 @@
+// The tools of the agent for a book (MCP server "book-studio"): reading the book and its sources, and changing it through the same
+// operations as the editors (bookModel/edit.mjs) and the same check of uu5string. Everything stays in the project until the author
+// publishes; the agent never writes to uuBookKit. `tool()` objects serve Claude in-process and Codex over HTTP (studioMcpHttp).
+import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
+import path from "node:path";
+import { readModel } from "./bookStore.mjs";
+import { PAGE_STATES } from "./bookModel/schemas.mjs";
+import { checkUu5, checkEdit } from "./uu5String.mjs";
+import { splitBlocks, lsiGet, lsiSet, languagesOf, wrapLsi } from "../renderer/src/lsi.js";
+import { textParts, plainText } from "../renderer/src/textBlocks.js";
+import { listSources, readSource, searchSources, saveSources } from "@uun/uustudio-core/sources";
+import { readRules, readGlobalRules, appendRule, appendGlobalRule, writeRules, writeGlobalRules } from "@uun/uustudio-core/rules";
+import { parseRules, editItem } from "@uun/uustudio-core/rulesDoc";
+import { diagramFromMermaid, withDiagram, readDiagrams } from "@uun/uustudio-core/uubmlDiagram";
+
+export const SERVER = "book-studio";
+const text = (t) => ({ content: [{ type: "text", text: typeof t === "string" ? t : JSON.stringify(t, null, 2) }] });
+const fail = (t) => ({ content: [{ type: "text", text: t }], isError: true });
+const lsi = (v, lang) => (v && typeof v === "object" ? v[lang] ?? Object.values(v).find(Boolean) ?? "" : v ?? "");
+
+/** Tools that change the book: taken away in Plan mode (reading and the rules stay). */
+export const WRITE_TOOLS = ["page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "coverage_set"];
+export const writeToolNames = () => WRITE_TOOLS.map((t) => `mcp__${SERVER}__${t}`);
+export const RULE_WRITE_TOOLS = ["rules_add", "rules_update"].map((t) => `mcp__${SERVER}__${t}`);
+
+/** Search / replace in a text: `search` must be found exactly once. */
+export function replaceOnce(s, search, replace) {
+  const i = s.indexOf(search);
+  if (!search || i < 0) throw new Error("`search` was not found in the section (copy it exactly from section_get, including escaped quotes).");
+  if (s.indexOf(search, i + 1) >= 0) throw new Error("`search` is found more than once: make it longer so it is unique.");
+  return s.slice(0, i) + replace + s.slice(i + search.length);
+}
+
+/**
+ * The tools for one book folder. `mutate(op, ...args)` changes the model (bookChanges.agentMutate with the journal of the request);
+ * `lang()` is the editing language; `onRules()` tells the window the rules changed.
+ */
+export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRules = () => {}, onSources = () => {} }) {
+  const guard = (fn) => async (args) => { try { return await fn(args); } catch (e) { return fail(String(e?.message ?? e)); } };
+  const page = z.string().describe("code of the page (from book_outline), or a local id like local:ab12cd34ef56 for a new one");
+  const section = z.string().describe("code of the section (from page_get)");
+  const root = path.dirname(dir);
+
+  async function pageOf(code) {
+    const model = await readModel(dir);
+    const p = model.page[code];
+    if (!p) throw new Error(`No page ${code} (see book_outline).`);
+    return { model, p };
+  }
+  /** A text for a section: checked, wrapped in Lsi of the editing language. */
+  function sectionText(content, before = "") {
+    const t = wrapLsi(content, langOf());
+    const r = before ? checkEdit(before, t) : checkUu5(t);
+    if (!r.ok) throw new Error(`Not saved, the uu5string has errors: ${r.errors.map((e) => String(e.message).split("\n")[0]).join("; ")}`);
+    return t;
+  }
+  const done = (r, what = {}) => text({ ok: true, ...what, changed: r.changed, removed: r.removed, ...(Object.keys(r.issues ?? {}).length ? { problems: r.issues } : {}) });
+
+  const tools = [
+    tool("book_outline", "The book: name, languages, the editing language, and its pages in reading order with code, name, depth (indent 0 = top level), state, visibility and the number of sections; plus the counts of states. Start here.", {},
+      guard(async () => {
+        const model = await readModel(dir), lang = langOf();
+        const pages = model.structure.map((s) => { const p = model.page[s.code] ?? {}; return { code: s.code, name: lsi(p.name, lang), indent: s.indent, state: p.state, visible: s.visible !== false, sections: p.sectionOrderList?.length ?? 0 }; });
+        const states = pages.reduce((a, p) => { a[p.state] = (a[p.state] ?? 0) + 1; return a; }, {});
+        return text({ book: { name: lsi(model.book?.name, lang), languages: model.book?.languages, primaryLanguage: model.book?.primaryLanguage, editingLanguage: lang }, states, pages });
+      })),
+    tool("page_get", "A page: name, perex (desc), state, and its sections in order with code, languages and the uu5string content. With `text: true` the sections come as plain text only (cheaper, for reading or a review).", { code: page, text: z.boolean().optional() },
+      guard(async ({ code, text: plain }) => {
+        const { model, p } = await pageOf(code);
+        const sections = p.sectionOrderList.map((c) => { const content = model.section[`${code}/${c}`]?.content ?? ""; return { code: c, languages: languagesOf(content), ...(plain ? { text: plainText(lsiGet(content, langOf()) ?? content) } : { content }) }; });
+        return text({ code, name: p.name, desc: p.desc ?? "", state: p.state, sections });
+      })),
+    tool("section_get", "One section: its uu5string content, its blocks (a section may be several Lsi blocks) and its editable texts in the editing language (rich-text blocks and headers, with the components around them). Use it before section_update with search/replace.", { page, code: section },
+      guard(async ({ page: pg, code }) => {
+        const { model } = await pageOf(pg);
+        const s = model.section[`${pg}/${code}`];
+        if (!s) throw new Error(`No section ${code} on page ${pg}.`);
+        const lang = langOf();
+        return text({ page: pg, code, content: s.content, blocks: splitBlocks(s.content).length, languages: languagesOf(s.content), texts: textParts(s.content).filter((x) => !x.lang || x.lang === lang).map((x) => ({ kind: x.kind, path: x.path.join(" > "), text: x.kind === "text" ? plainText(x.value) : x.value })) });
+      })),
+    tool("page_add", "Add a page. after = the code of the page it goes after (with that page's subpages it goes after them; default the end of the book); child: true makes it the first subpage of `after`. name in the editing language. sections = uu5string contents of its sections in order (each is wrapped into the Lsi of the editing language as uuBookKit keeps it; give only the content). state default underConstruction. Returns the code of the new page.", {
+      name: z.string(), after: page.optional(), child: z.boolean().optional(), desc: z.string().optional().describe("perex: uu5string"), state: z.enum(PAGE_STATES).optional(), sections: z.array(z.string()).optional(),
+    }, guard(async ({ name, after, child, desc, state, sections = [] }) => {
+      const texts = sections.map((c) => sectionText(c));
+      if (after) await pageOf(after);
+      const r = await mutate("addPage", { name, lang: langOf(), after: after ?? null, child: Boolean(child), state });
+      const code = r.result;
+      if (desc) await mutate("updatePage", code, { desc: desc.startsWith("<uu5string") ? desc : `<uu5string/>${desc}` });
+      // addPage makes one empty section, as uuBookKit does: the first given content goes into it
+      const model = await readModel(dir), first = model.page[code].sectionOrderList[0];
+      for (const [i, t] of texts.entries()) await (i === 0 && first ? mutate("updateSection", code, first, t) : mutate("addSection", code, { content: t }));
+      return done(r, { code });
+    })),
+    tool("page_update", "Change a page: name (in the editing language), desc (perex, uu5string).", { code: page, name: z.string().optional(), desc: z.string().optional() },
+      guard(async ({ code, name, desc }) => done(await mutate("updatePage", code, { name, lang: langOf(), desc: desc == null ? undefined : desc.startsWith("<uu5string") ? desc : `<uu5string/>${desc}` }), { code }))),
+    tool("page_move", "Move a page with its subpages: after = the page it goes after (after that page's subpages), or `index` = a position in the reading order; indent = the depth (0 top level; at most one level under the page before it).", { code: page, after: page.optional(), index: z.number().int().min(0).optional(), indent: z.number().int().min(0).max(5).optional() },
+      guard(async ({ code, after, index, indent }) => {
+        let to = index;
+        if (after) {
+          const model = await readModel(dir), st = model.structure;
+          const from = st.findIndex((s) => s.code === code); let end = from + 1; while (end < st.length && st[end].indent > st[from].indent) end++;
+          const rest = [...st.slice(0, from), ...st.slice(end)];
+          const i = rest.findIndex((s) => s.code === after);
+          if (i < 0) throw new Error(`No page ${after}, or it is under the moved page.`);
+          let k = i + 1; while (k < rest.length && rest[k].indent > rest[i].indent) k++;
+          to = k;
+        }
+        return done(await mutate("movePage", code, { index: to, indent }), { code });
+      })),
+    tool("page_remove", "Remove a page (its subpages move one level up). Ask the author before removing what they did not ask to remove.", { code: page },
+      guard(async ({ code }) => done(await mutate("removePage", code), { code }))),
+    tool("section_add", "Add a section to a page: content = uu5string (wrapped into the Lsi of the editing language); index = its position (default the end).", { page, content: z.string(), index: z.number().int().min(0).optional() },
+      guard(async ({ page: pg, content, index }) => { await pageOf(pg); const r = await mutate("addSection", pg, { content: sectionText(content), index }); return done(r, { page: pg, code: r.result }); })),
+    tool("section_update", "Change a section. Either `search` + `replace` (an exact piece of the section's uu5string, found once — the cheapest for small edits), or `content` = the new content of the editing language only (the other languages stay; for a section of several blocks give `block`, from 0), or `whole` = the whole uu5string of the section. The result is checked: only errors the change added stop it.", {
+      page, code: section, search: z.string().optional(), replace: z.string().optional(), content: z.string().optional(), block: z.number().int().min(0).optional(), whole: z.string().optional(),
+    }, guard(async ({ page: pg, code, search, replace, content, block = 0, whole }) => {
+      const { model } = await pageOf(pg);
+      const before = model.section[`${pg}/${code}`]?.content;
+      if (before == null) throw new Error(`No section ${code} on page ${pg}.`);
+      let next;
+      if (search != null) next = replaceOnce(before, search, replace ?? "");
+      else if (content != null) {
+        const blocks = splitBlocks(before);
+        if (!blocks[block]) throw new Error(`The section has ${blocks.length} blocks.`);
+        if (!blocks[block].lsi) next = sectionText(content);
+        else { blocks[block] = { text: lsiSet(blocks[block].text, langOf(), content.startsWith("<uu5string") ? content : `<uu5string/>${content}`) }; next = blocks.map((b) => b.text).join(""); }
+      } else if (whole != null) next = whole;
+      else throw new Error("Give search + replace, content, or whole.");
+      const r = checkEdit(before, next);
+      if (!r.ok) throw new Error(`Not saved, the change breaks the uu5string: ${r.errors.map((e) => String(e.message).split("\n")[0]).join("; ")}`);
+      return done(await mutate("updateSection", pg, code, next), { page: pg, code });
+    })),
+    tool("section_move", "Move a section within its page to `index`.", { page, code: section, index: z.number().int().min(0) },
+      guard(async ({ page: pg, code, index }) => done(await mutate("moveSection", pg, code, index), { page: pg, code }))),
+    tool("section_remove", "Remove a section. Ask first when the author did not ask for it.", { page, code: section },
+      guard(async ({ page: pg, code }) => done(await mutate("removeSection", pg, code), { page: pg, code }))),
+    tool("state_set", `Set the state of many pages at once (${PAGE_STATES.join(", ")}). withSubpages: also all pages under each given page. from: change only pages now in one of these states.`, {
+      codes: z.array(page).min(1), state: z.enum(PAGE_STATES), withSubpages: z.boolean().optional(), from: z.array(z.enum(PAGE_STATES)).optional(),
+    }, guard(async ({ codes, state, withSubpages, from }) => {
+      const model = await readModel(dir), st = model.structure, all = new Set();
+      for (const c of codes) {
+        const i = st.findIndex((s) => s.code === c);
+        if (i < 0) throw new Error(`No page ${c}.`);
+        all.add(c);
+        if (withSubpages) for (let k = i + 1; k < st.length && st[k].indent > st[i].indent; k++) all.add(st[k].code);
+      }
+      const pick = [...all].filter((c) => !from || from.includes(model.page[c]?.state));
+      if (!pick.length) return text({ ok: true, changed: [], note: "No page matched." });
+      return done(await mutate("setStates", pick, state), { pages: pick.length });
+    })),
+    tool("visibility_set", "Show or hide pages in the menu of the book (hidden pages stay in the book).", { codes: z.array(page).min(1), visible: z.boolean() },
+      guard(async ({ codes, visible }) => done(await mutate("setVisible", codes, visible)))),
+    tool("diagram_set", "Draw a uuBml diagram (UuBml.Draw.Diagram) from Mermaid: the app lays it out (never write the diagram JSON yourself). Into the section `code` of `page` in the editing language (mode append | prepend | replace with `index` of the diagram there; for a section of several blocks give `block`), or, without `code`, as a new section at the end of the page. Mermaid kinds: flowchart/graph (TD|LR), stateDiagram-v2, classDiagram, erDiagram, C4Context/C4Container, mindmap, timeline. Shapes: [text] box, [(text)] database, ((text)) circle, {text} decision; edge labels -->|label|; subgraph = a group. Labels in the editing language. Returns the layout report: simplify the Mermaid when it warns.", {
+      page, code: section.optional(), block: z.number().int().min(0).optional(), mermaid: z.string(), direction: z.enum(["TD", "LR", "BT", "RL"]).optional(), overlay: z.record(z.string(), z.any()).optional(),
+      mode: z.enum(["append", "prepend", "replace"]).optional(), index: z.number().int().min(0).optional(), simpleMode: z.boolean().optional(),
+    }, guard(async ({ page: pg, code, block = 0, mermaid, direction, overlay, mode, index, simpleMode = true }) => {
+      const { model } = await pageOf(pg);
+      let tag, report;
+      try { ({ tag, report } = diagramFromMermaid(mermaid, { direction, overlay, simpleMode })); } catch (e) { return fail(`The Mermaid could not be turned into a diagram: ${e?.message ?? e}`); }
+      if (!code) { const r = await mutate("addSection", pg, { content: sectionText(`<uu5string/>${tag}`) }); return done(r, { page: pg, code: r.result, diagram: report }); }
+      const before = model.section[`${pg}/${code}`]?.content;
+      if (before == null) throw new Error(`No section ${code} on page ${pg}.`);
+      const blocks = splitBlocks(before), b = blocks[block];
+      if (!b) throw new Error(`The section has ${blocks.length} blocks.`);
+      const lang = langOf();
+      const inner = b.lsi ? lsiGet(b.text, lang) ?? "<uu5string/>" : b.text;
+      const edited = withDiagram(inner, tag, { mode, index });
+      blocks[block] = { text: b.lsi ? lsiSet(b.text, lang, edited) : edited };
+      return done(await mutate("updateSection", pg, code, blocks.map((x) => x.text).join("")), { page: pg, code, diagram: report });
+    })),
+    tool("diagram_read", "The uuBml diagrams of a section as Mermaid (to check or change one: edit the Mermaid and write it back with diagram_set mode replace and its index).", { page, code: section },
+      guard(async ({ page: pg, code }) => {
+        const { model } = await pageOf(pg);
+        const s = model.section[`${pg}/${code}`]?.content;
+        if (s == null) throw new Error(`No section ${code} on page ${pg}.`);
+        return text({ page: pg, code, diagrams: readDiagrams(s) });
+      })),
+    tool("uu5string_check", "Check uu5string before saving it (pairs of tags, attributes, uu5json, the <uu5string/> prefix).", { text: z.string() },
+      guard(async ({ text: t }) => { const r = checkUu5(t); return text(r.ok ? { ok: true, warnings: r.warnings.length } : { ok: false, errors: r.errors.map((e) => String(e.message).split("\n")[0]) }); })),
+    tool("sources_list", "The materials of the book the author added (files — md, txt, html, docx, pptx — and links), with the pages each one is used for.", {},
+      guard(async () => text((await listSources(dir)).map(({ id, kind, title, url, chars, lessonOids, error }) => ({ id, kind, title, url, chars, pages: lessonOids ?? [], error }))))),
+    tool("source_read", "Read the text of a material (part by part for long ones: offset, limit in characters).", { id: z.string(), offset: z.number().int().optional(), limit: z.number().int().optional() },
+      guard(async ({ id, offset, limit }) => text(await readSource(dir, id, { offset, limit })))),
+    tool("sources_search", "Find lines in the texts of the materials that contain all the given words.", { query: z.string() },
+      guard(async ({ query }) => text(await searchSources(dir, query)))),
+    tool("coverage_set", "Record which materials a page is written from (the author sees which materials are used and where).", { page, sourceIds: z.array(z.string()) },
+      guard(async ({ page: pg, sourceIds }) => {
+        const want = new Set(sourceIds);
+        const list = (await listSources(dir)).map((s) => ({ ...s, lessonOids: want.has(s.id) ? [...new Set([...(s.lessonOids ?? []), pg])] : (s.lessonOids ?? []).filter((o) => o !== pg) }));
+        await saveSources(dir, list); onSources();
+        return text({ ok: true, page: pg, sources: list.filter((s) => s.lessonOids.includes(pg)).map((s) => s.id) });
+      })),
+    tool("rules_get", "The rules the author keeps: of this book (scope 'book': readers, language, tone, length of pages, terminology …) or of all books (scope 'global'). Follow them.", { scope: z.enum(["book", "global"]).optional() },
+      guard(async ({ scope }) => text((scope === "global" ? await readGlobalRules(root) : await readRules(dir)) || "(no rules)"))),
+    tool("rules_add", "Record a rule the author stated or confirmed (one rule per call, in the author's language). scope 'book' (default) or 'global' (only when the author says it holds for all books); section e.g. 'Obecné', 'Struktura knihy', 'Jazyk a styl', 'Terminologie', 'Grafika'. Returns its id.", { text: z.string(), scope: z.enum(["book", "global"]).optional(), section: z.string().optional() },
+      guard(async ({ text: t, scope, section }) => { const r = scope === "global" ? await appendGlobalRule(root, t, section) : await appendRule(dir, t, section); onRules(); return text(r); })),
+    tool("rules_update", "Change or delete (empty text) a rule by its id (R-001 of the book, G-001 of all books).", { id: z.string().regex(/^[RG]-\d+$/), text: z.string() },
+      guard(async ({ id, text: t }) => {
+        const global = id.startsWith("G"), md = global ? await readGlobalRules(root) : await readRules(dir);
+        const line = parseRules(md).find((l) => l.kind === "item" && l.id === id);
+        if (!line) return fail(`No rule ${id}.`);
+        const next = editItem(md, line.i, t);
+        if (global) await writeGlobalRules(root, next); else await writeRules(dir, next);
+        onRules();
+        return text({ ok: true, id });
+      })),
+  ];
+  return { tools, server: () => createSdkMcpServer({ name: SERVER, version: "0.1.0", tools }) };
+}
+

@@ -9,6 +9,12 @@ import { StateDot, StateMenu, stateLabel } from "@uun/uustudio-ui/states.jsx";
 import AccountButton from "@uun/uustudio-ui/AccountButton.jsx";
 import { t } from "@uun/uustudio-ui/i18n.js";
 import PageView from "./PageView.jsx";
+import ChatPanel from "@uun/uustudio-ui/ChatPanel.jsx";
+import PlanCanvas from "@uun/uustudio-ui/PlanCanvas.jsx";
+import { useAgentAvailable } from "@uun/uustudio-ui/agentAvailability.js";
+import { bookChatProfile } from "./chatProfile.js";
+import { bookPlanModel } from "./BookPlanStructure.jsx";
+import SourcesPanel from "./SourcesPanel.jsx";
 
 const STEP = { book: t("kniha", "book"), structure: t("struktura", "structure"), pages: t("stránky", "pages"), write: t("ukládám", "saving"), done: t("hotovo", "done") };
 
@@ -21,6 +27,16 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
   const [hist, setHist] = useState({ undo: null, redo: null });
   const [rev, setRev] = useState(0);
   const toast = useToast();
+  const [view, setView] = useState("page"); // page | sources
+  const agentsNow = useAgentAvailable();
+  const hasAgent = Boolean(agentsNow?.any);
+  const [chatOpen, setChatOpen] = useState(() => { try { return localStorage.getItem("bkstudio.chat") !== "0"; } catch { return true; } });
+  useEffect(() => { try { localStorage.setItem("bkstudio.chat", chatOpen ? "1" : "0"); } catch { /* per viewer */ } }, [chatOpen]);
+  const [planHandle, setPlanHandle] = useState(null); // the plan of the agent open over the canvas (ChatPanel owns it)
+  const [planReq, setPlanReq] = useState(null);
+  const [waiting, setWaiting] = useState(null); // a proposed plan waiting for the author
+  const refreshPlans = useCallback(() => call("agent:plans", dir).then((l) => setWaiting(l.find((p) => p.state === "proposed") ?? null), () => {}), [dir]);
+  useEffect(() => { refreshPlans(); }, [refreshPlans]);
 
   const load = useCallback(() => call("book:open", dir).then((b) => { setBook(b); setCurrent((c) => c ?? b.pages[0]?.code ?? null); }, (e) => toast(e.message, { err: true })), [dir, toast]);
   useEffect(() => { load(); }, [load]);
@@ -81,15 +97,25 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
     return { row: j, after, index, indent };
   };
   const selected = [...sel].filter((c) => pageOf[c]);
+  // what the agent is told the author has open
+  const context = view === "sources" ? "the materials of the book" : current && pageOf[current] ? `the page ${current} „${lsiText(pageOf[current].name, lang)}“${selected.length > 1 ? ` (selected pages: ${selected.join(", ")})` : ""}` : "";
+  const withChat = chatOpen && pulled && hasAgent;
 
   return (
-    <div id="dash" className="cs with-tree">
+    <div id="dash" className={`cs with-tree${withChat ? " with-chat" : ""}`}>
+      {withChat && <ChatPanel profile={bookChatProfile} onPlan={setPlanHandle} onPlansChanged={refreshPlans} openPlanRequest={planReq} dir={dir} context={context} lang={lang} onClose={() => setChatOpen(false)} onOpenSources={() => { planHandle?.close(); setView("sources"); }} onOpenHistory={() => planHandle?.close()} />}
       <section id="dash-pane">
         <header id="dash-top" className="drag">
           <button type="button" className="icon" title={t("Zpět na knihy", "Back to books")} aria-label={t("Zpět na knihy", "Back to books")} onClick={onBack}><Ico name="back" /></button>
           <h1 style={{ marginLeft: 8 }}>{name}</h1>
           <span className="grow" />
           <div className="dash-tools">
+            {waiting && !planHandle && <button type="button" className="secondary" onClick={() => { setChatOpen(true); setPlanReq({ chatId: waiting.chatId, index: waiting.index, n: Date.now() }); }}><Ico name="list" /><span>{t("Plán čeká na schválení", "A plan is waiting")}</span></button>}
+            <div className="tbgroup" role="group" aria-label={t("Pohled", "View")}>
+              <button type="button" className={view === "page" ? "on" : ""} aria-pressed={view === "page"} onClick={() => setView("page")}><Ico name="file" /><span>{t("Stránka", "Page")}</span></button>
+              <button type="button" className={view === "sources" ? "on" : ""} aria-pressed={view === "sources"} onClick={() => setView("sources")}><Ico name="layers" /><span>{t("Podklady", "Materials")}</span></button>
+            </div>
+            {!withChat && agentsNow && pulled && <button type="button" disabled={!hasAgent} title={hasAgent ? t("Zobrazit agenta", "Show agent") : t("Agent není k dispozici: nainstalujte a přihlaste Claude Code nebo Codex", "No agent available: install and sign in to Claude Code or Codex")} onClick={() => setChatOpen(true)}><Ico name="sparkle" /><span>Agent</span></button>}
             <div className="tbgroup" role="group" aria-label={t("Úpravy", "Edits")}>
               <button type="button" disabled={!hist.undo} title={hist.undo ? t(`Zpět: ${hist.undo} (⌘Z)`, `Undo: ${hist.undo} (⌘Z)`) : t("Není co vrátit", "Nothing to undo")} onClick={() => travel("undo")}><Ico name="undo" /></button>
             </div>
@@ -103,6 +129,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
           </div>
         </header>
         <div className="cs-body">
+          {planHandle && <PlanCanvas handle={planHandle} model={bookPlanModel} />}
           <aside className="cs-tree" aria-label={t("Struktura knihy", "Book structure")}>
             <div className="cs-tree-head">
               <span className="ct-head">{t("Struktura knihy", "Book structure")}</span>
@@ -113,7 +140,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
                 <button key={p.code} type="button" role="treeitem" aria-selected={sel.has(p.code)} draggable
                   className={`ct-row${p.code === current ? " on" : ""}${sel.has(p.code) && sel.size > 1 ? " sel" : ""}${p.visible ? "" : " mute"}${drag?.code === p.code ? " dragging" : ""}`} style={{ paddingLeft: 10 + p.indent * 14 }}
                   title={`${p.code} · ${stateLabel(p.state)}${p.visible ? "" : t(" · skrytá", " · hidden")}`}
-                  onClick={(e) => pick(p.code, j, e)}
+                  onClick={(e) => { pick(p.code, j, e); setView("page"); }}
                   onContextMenu={(e) => { e.preventDefault(); const codes = sel.has(p.code) ? [...sel] : [p.code]; if (!sel.has(p.code)) setSel(new Set([p.code])); setMenu({ x: e.clientX, y: e.clientY, key: p.code, codes, state: p.state, name: codes.length > 1 ? t(`${codes.length} stránek`, `${codes.length} pages`) : lsiText(p.name, lang), count: codes.length > 1 ? codes.length : 0 }); }}
                   onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", p.code); setDrag({ code: p.code, from: j, x: e.clientX }); }}
                   onDragEnd={() => { setDrag(null); setDrop(null); }}
@@ -145,7 +172,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
               {" · "}<a className="link" href={book?.project?.book?.url} target="_blank" rel="noreferrer">{t("otevřít v uuBookKit ↗", "open in uuBookKit ↗")}</a>
             </span></div>
             {pulling && <div className="cv-progress"><span className="st run" />{STEP[pulling.step] ?? pulling.step}{pulling.total ? ` ${pulling.done}/${pulling.total}` : ""}…</div>}
-            {pulled && current && pageOf[current] && <PageView key={`${current}:${rev}`} dir={dir} code={current} lang={lang} book={book} mutate={mutate} />}
+            {view === "sources" ? <SourcesPanel dir={dir} pages={book?.pages ?? []} lang={lang} onOpenPage={(c) => { setCurrent(c); setView("page"); }} /> : pulled && current && pageOf[current] && <PageView key={`${current}:${rev}`} dir={dir} code={current} lang={lang} book={book} mutate={mutate} />}
           </div></div>
         </div>
       </section>

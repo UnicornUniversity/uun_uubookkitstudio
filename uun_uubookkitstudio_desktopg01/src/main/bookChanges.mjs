@@ -49,6 +49,30 @@ export function createBookChanges({ whoAmI = async () => ({ name: null, uuIdenti
       if (touched.length) onChanged({ dir, keys: touched, origin: "edit" });
       return { result, changed, removed, issues, ...state };
     },
+    /**
+     * A change made by the agent: no step of undo (the chat takes back the changes of a whole request through the journal), one
+     * entry of the journal per request (`journal.group`). → { result, changed, removed, issues }.
+     */
+    async agentMutate(dir, { group, label, by, onRecord } = {}, op, ...args) {
+      const fn = MUTATIONS[op];
+      if (!fn) throw new Error(`Unknown change: ${op}`);
+      const model = await readModel(dir);
+      const prev = structuredClone(entityMap(model));
+      const result = fn(model, ...args);
+      const after = entityMap(model);
+      const changed = Object.keys(after).filter((k) => !prev[k] || hashOf(prev[k]) !== hashOf(after[k]));
+      const removed = Object.keys(prev).filter((k) => !(k in after));
+      const touched = [...changed, ...removed];
+      const was = Object.fromEntries(touched.map((k) => [k, prev[k] ?? null])), now = Object.fromEntries(touched.map((k) => [k, after[k] ?? null]));
+      await writeAll(dir, now);
+      if (touched.length) {
+        const e = await journal(dir, { source: "agent", label: label ?? LABELS[op] ?? op, by, group, before: was, after: now });
+        if (e) onRecord?.();
+        onChanged({ dir, keys: touched, origin: "agent" });
+      }
+      const issues = Object.fromEntries(changed.map((k) => [k, validateEntity(parseKey(k).kind, after[k])]).filter(([, v]) => !v.ok).map(([k, v]) => [k, v.issues]));
+      return { result, changed, removed, issues };
+    },
     /** Undo (`which` "undo") or redo. */
     async travel(dir, which) {
       const map = entityMap(await readModel(dir));

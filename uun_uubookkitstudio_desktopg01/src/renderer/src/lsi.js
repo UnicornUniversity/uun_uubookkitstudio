@@ -81,3 +81,14 @@ export function setBlock(content, i, text) {
   b[i] = { text };
   return b.map((x) => x.text).join("");
 }
+
+/**
+ * A text for a section as uuBookKit keeps it: wrapped in one Lsi block in `lang` (a text that already is an Lsi block, or several,
+ * stays as it is).
+ */
+export function wrapLsi(text, lang) {
+  const s = String(text ?? "").trim();
+  if (splitBlocks(s).every((b) => b.lsi)) return s;
+  const body = s.replace(/^<uu5string\s*\/>/, "");
+  return `<uu5string/><UU5.Bricks.Lsi><UU5.Bricks.Lsi.Item language="${lang}">${body}</UU5.Bricks.Lsi.Item></UU5.Bricks.Lsi>`;
+}

@@ -2,11 +2,20 @@
 // { ok, data } | { ok: false, error }. No Electron import here, so the channels can be tested with plain Node.
 import path from "node:path";
 import { realpath } from "node:fs/promises";
-import { listSnapshots } from "@uun/uustudio-core/snapshots";
-import { readJournal } from "@uun/uustudio-core/journal";
+import { listSnapshots, createSnapshot } from "@uun/uustudio-core/snapshots";
+import { readJournal, journalEntry, objectOf, recordChange } from "@uun/uustudio-core/journal";
+import { L } from "@uun/uustudio-core/uiLang";
+import { hashOf } from "@uun/uustudio-core/store";
+import { listAgents, readLimits } from "@uun/uustudio-core";
+import { saveChatImages, readChatImage } from "@uun/uustudio-core/attachments";
+import { listSources, addFileSource, addLinkSource, removeSource, readSource, refreshLinkSource, saveSourceText, sourceFile, linkKind } from "@uun/uustudio-core/sources";
+import { bookBase, downloadBook, previewBook, mkTarget, downloadMkDocument, previewMkDocument } from "@uun/uustudio-core/bookDownload";
+import { readRules, writeRules, readGlobalRules, writeGlobalRules, appendRule, appendGlobalRule, rulesTemplate, globalRulesTemplate } from "@uun/uustudio-core/rules";
+import { parseRules, editItem } from "@uun/uustudio-core/rulesDoc";
+import { createAgentSessions } from "./agentSession.mjs";
 import { createBookKitClient } from "./bookKitClient.mjs";
 import { parseBookUri } from "./bookUri.mjs";
-import { readModel, readProject, readRemote } from "./bookStore.mjs";
+import { readModel, readProject, readRemote, writeEntity } from "./bookStore.mjs";
 import { entityMap, keyOf, normalizeWorkspace } from "./bookModel/normalize.mjs";
 import { pull, localChanges } from "./sync/pull.mjs";
 import { createBookChanges } from "./bookChanges.mjs";
@@ -18,7 +27,7 @@ import { listProjects, createProject, linkedBook, projectsRoot, setProjectOrder 
  * auth: { status(), login(), logout(), tokenFor(uri, { interactive }), peekToken?(uri), cancel?(), reopen?(), photo?() } (plus4uAuth of the core).
  * emit(channel, payload) sends an event to the window.
  */
-export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = () => ({}), root = projectsRoot(), clientFor = null }) {
+export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = () => ({}), root = projectsRoot(), clientFor = null, pickFiles = async () => [], openPath = async () => "", openUrl = () => false, onAgents = () => {}, agentList = listAgents, limits = readLimits, agents = null }) {
   const tokenOf = async (baseUri) => {
     // no token for this book yet: the sign-in may open the browser; the window shows a strip meanwhile
     const signing = !(await auth.peekToken?.(baseUri).catch(() => null));
@@ -29,6 +38,45 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
   const whoAmI = async () => { const s = await Promise.resolve(auth?.status?.()).catch(() => null); return s?.uuIdentity ? { name: s.name ?? null, uuIdentity: s.uuIdentity } : { name: null, uuIdentity: null }; };
   const changes = createBookChanges({ whoAmI, onChanged: (e) => emit("book:changed", e) });
   const busy = new Set(); // books being downloaded
+  const sessions = agents ?? createAgentSessions({ emit, changes, root });
+
+  /** GET of a uuCmd of any Plus4U application with the author's token (materials from uuBookKit / uuManagementKit). */
+  const uuAppGet = (base) => async (cmd, params = {}) => {
+    const t = await tokenOf(base);
+    const res = await fetch(`${base}/${cmd}?${new URLSearchParams(Object.entries(params).map(([k, v]) => [k, String(v)]))}`, { headers: { Authorization: `Bearer ${t}`, Accept: "application/json" }, signal: AbortSignal.timeout(30000) });
+    let body = {};
+    try { body = await res.json(); } catch { /* no JSON */ }
+    const err = Object.entries(body.uuAppErrorMap ?? {}).find(([, e]) => !e?.type || e.type === "error");
+    if (!res.ok || err) throw new Error(`${cmd}: ${err?.[1]?.message ?? err?.[0] ?? `HTTP ${res.status}`}`);
+    return body;
+  };
+  /** Downloads a linked material again: a web page, or a book / document as the text of its pages. */
+  async function refreshSource(dir, id) {
+    const src = (await listSources(dir)).find((s) => s.id === id);
+    if (!src) throw new Error("The material does not exist.");
+    if (src.kind === "web") return refreshLinkSource(dir, id);
+    const onProgress = (p) => emit("sources:progress", { dir, id, ...p });
+    const only = Array.isArray(src.pages) ? src.pages : null;
+    let r;
+    if (src.kind === "managementkit") { const t = mkTarget(src.url); if (!t) throw new Error("Not an address of a uuManagementKit document."); r = await downloadMkDocument(uuAppGet(t.base), { oid: t.oid, onProgress, only }); }
+    else { const base = bookBase(src.url); if (!base) throw new Error("Not an address of a uuBookKit book."); r = await downloadBook(uuAppGet(base), { onProgress, only }); }
+    if (!r.pages) throw new Error(r.failed[0]?.error ?? "The book has no pages that could be read.");
+    const saved = await saveSourceText(dir, id, r.text, { title: src.title && src.title !== src.url ? src.title : r.title, pages: only ?? undefined, pageCount: r.pages, bookPages: r.total, failedPages: r.failed.length });
+    emit("sources:changed", { dir });
+    return saved;
+  }
+  async function agentAvailability(refresh = false) {
+    const list = await agentList({ refresh: Boolean(refresh) }).catch(() => []);
+    const r = { any: list.length > 0, claude: list.some((p) => p.provider === "claude"), codex: list.some((p) => p.provider === "codex") };
+    onAgents(r);
+    return r;
+  }
+  const addFiles = async (dir, files) => {
+    const added = [], failed = [];
+    for (const f of files) { try { added.push(await addFileSource(dir, f)); } catch (e) { failed.push({ file: f, error: e.message }); } }
+    if (added.length) emit("sources:changed", { dir });
+    return { added, failed };
+  };
 
   async function inRoot(dir) {
     if (typeof dir !== "string" || !dir) throw new Error("No project folder.");
@@ -47,6 +95,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
 
   return {
     _binary: binary,
+    _closeAgents: () => sessions.closeAll(),
     "app:info": () => ({ ...appInfo(), root }),
     "account:status": () => auth.status(),
     "account:login": async () => { await auth.login(); return auth.status(); },
@@ -120,7 +169,95 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     /** Checks a section before it is saved: only errors the edit added stop it (uu5String.mjs). */
     "uu5:check": (before, after) => checkEdit(before, after),
 
+    // ---- the agent (the chat of @uun/uustudio-ui)
+    "agent:models": async (refresh) => { const list = await agentList({ refresh: Boolean(refresh) }); onAgents({ any: list.length > 0, claude: list.some((p) => p.provider === "claude"), codex: list.some((p) => p.provider === "codex") }); return list; },
+    "agent:available": (refresh) => agentAvailability(refresh),
+    "agent:limits": (provider, refresh) => limits(provider === "codex" ? "codex" : "claude", { refresh: Boolean(refresh) }),
+    "agent:chats": async (dir) => sessions.chats(await inRoot(dir)),
+    "agent:newChat": async (dir) => sessions.newChat(await inRoot(dir)),
+    "agent:switchChat": async (dir, id) => sessions.switchChat(await inRoot(dir), id),
+    "agent:deleteChat": async (dir, id) => sessions.deleteChat(await inRoot(dir), id),
+    "agent:plans": async (dir) => sessions.plans(await inRoot(dir)),
+    "agent:saveEntries": async (dir, id, entries) => sessions.saveEntries(await inRoot(dir), id, entries),
+    "agent:send": async (dir, req) => {
+      dir = await inRoot(dir);
+      if (!(await agentAvailability()).any) throw Object.assign(new Error(L("Agent není k dispozici: nainstalujte a přihlaste Claude Code nebo Codex.", "No agent is available: install and sign in to Claude Code or Codex.")), { code: "noAgent" });
+      return sessions.send(dir, { ...(req ?? {}), by: await whoAmI() });
+    },
+    "agent:stop": async (dir) => sessions.stop(await inRoot(dir)),
+    "chat:saveImages": async (dir, items) => saveChatImages(await inRoot(dir), items),
+    "chat:readImage": async (dir, rel) => readChatImage(await inRoot(dir), rel),
+
+    // ---- materials of the book (sources/ of the project)
+    "sources:list": async (dir) => listSources(await inRoot(dir)),
+    "sources:addFiles": async (dir) => addFiles(await inRoot(dir), await pickFiles()),
+    "sources:addPaths": async (dir, paths) => addFiles(await inRoot(dir), (Array.isArray(paths) ? paths : []).filter((x) => typeof x === "string" && path.isAbsolute(x)).slice(0, 20)),
+    "sources:read": async (dir, id) => readSource(await inRoot(dir), id, { limit: 2_000_000 }),
+    "sources:refresh": async (dir, id) => refreshSource(await inRoot(dir), id),
+    "sources:addLink": async (dir, url, title, pages) => { const s = await addLinkSource(await inRoot(dir), String(url ?? "").trim(), { title, pages: Array.isArray(pages) && pages.length ? pages.map(String).slice(0, 2000) : undefined }); emit("sources:changed", { dir }); return s; },
+    "sources:preview": async (url) => {
+      const u = String(url ?? "").trim(), kind = linkKind(u);
+      if (kind === "bookkit") { const base = bookBase(u); if (!base) throw new Error(L("Neplatná adresa knihy uuBookKit.", "Not an address of a uuBookKit book.")); return { kind, ...(await previewBook(uuAppGet(base))) }; }
+      if (kind === "managementkit") { const t = mkTarget(u); if (!t) throw new Error(L("Neplatná adresa dokumentu uuManagementKit.", "Not an address of a uuManagementKit document.")); return { kind, ...(await previewMkDocument(uuAppGet(t.base), { oid: t.oid })) }; }
+      return { kind, title: u, pages: [] };
+    },
+    "sources:remove": async (dir, id) => { const r = await removeSource(await inRoot(dir), id); emit("sources:changed", { dir }); return r; },
+    "sources:open": async (dir, id) => {
+      dir = await inRoot(dir);
+      const src = (await listSources(dir)).find((s) => s.id === id);
+      if (!src) throw new Error("The material does not exist.");
+      if (src.url) return openUrl(src.url);
+      const err = await openPath(sourceFile(dir, src));
+      if (err) throw new Error(err);
+      return true;
+    },
+
+    // ---- rules (rules.md of the book, GLOBAL_RULES.md of all books)
+    "rules:get": async (dir, scope) => (scope === "global" ? (await readGlobalRules(root)) || globalRulesTemplate() : (await readRules(await inRoot(dir))) || rulesTemplate()),
+    "rules:set": async (dir, scope, text) => { if (scope === "global") await writeGlobalRules(root, text); else await writeRules(await inRoot(dir), text); emit("rules:changed", { dir }); return true; },
+    "rules:add": async (dir, scope, text, section) => { const r = scope === "global" ? await appendGlobalRule(root, text, section) : await appendRule(await inRoot(dir), text, section); emit("rules:changed", { dir }); return r; },
+    "rules:update": async (dir, id, text) => {
+      const global = String(id).startsWith("G"), d = global ? null : await inRoot(dir);
+      const md = global ? await readGlobalRules(root) : await readRules(d);
+      const line = parseRules(md).find((l) => l.kind === "item" && l.id === id);
+      if (!line) throw new Error(L(`Pravidlo ${id} neexistuje.`, `Rule ${id} does not exist.`));
+      const next = editItem(md, line.i, String(text ?? ""));
+      if (global) await writeGlobalRules(root, next); else await writeRules(d, next);
+      emit("rules:changed", { dir });
+      return { id, content: next };
+    },
+
     "journal:list": async (dir, opts = {}) => readJournal(await inRoot(dir), opts),
+    /** The id of the entry of a group (the changes of one request to the agent), or null. */
+    "journal:groupEntry": async (dir, group) => (await readJournal(await inRoot(dir), { limit: 5000 })).entries.find((e) => e.group === group)?.id ?? null,
+    /**
+     * Puts the items of an entry back as they were before it (`which` "before": the chat's "take back") or after it. Items changed
+     * since are not overwritten unless `force` (→ { conflicts }). A snapshot comes first; the journal records the restore.
+     */
+    "journal:revert": async (dir, id, keys = null, { which = "before", force = false } = {}) => {
+      dir = await inRoot(dir);
+      const e = await journalEntry(dir, id);
+      if (!e) throw new Error(L("Záznam historie neexistuje.", "The history entry does not exist."));
+      const items = e.items.filter((it) => !keys || keys.includes(it.key));
+      const map = entityMap(await readModel(dir)), hashNow = (k) => (map[k] ? hashOf(map[k]) : null);
+      const conflicts = items.filter((it) => hashNow(it.key) !== it.after).map((it) => it.key);
+      if (conflicts.length && !force && which === "before") return { conflicts, restored: 0 };
+      const write = {};
+      for (const it of items) {
+        const h = which === "after" ? it.after : it.before, body = await objectOf(dir, h);
+        if (h && !body) throw new Error(L("Obsah této verze už historie nemá.", "The history no longer has the content of this version."));
+        if (hashNow(it.key) !== h) write[it.key] = body;
+      }
+      if (!Object.keys(write).length) return { conflicts: [], restored: 0 };
+      await createSnapshot(dir, { kind: "before-restore", label: `before restore from history ${e.at.slice(0, 16)}` });
+      const before = {};
+      for (const [k, body] of Object.entries(write)) { before[k] = map[k] ?? null; await writeEntity(dir, k, body ?? null); }
+      await recordChange(dir, { source: "restore", label: e.label ? L(`Vrácení změny „${e.label}“`, `Change “${e.label}” undone`) : L("Obnova z historie", "Restore from history"), by: await whoAmI(), before, after: write }).catch(() => null);
+      changes.history.clear(dir);
+      emit("book:changed", { dir, keys: Object.keys(write) });
+      emit("journal:changed", { dir });
+      return { conflicts: [], restored: Object.keys(write).length };
+    },
     "snapshots:list": async (dir) => listSnapshots(await inRoot(dir)),
   };
 }

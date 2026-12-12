@@ -1,0 +1,67 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { readJournal } from "@uun/uustudio-core/journal";
+import { normalizeRemote } from "../src/main/bookModel/normalize.mjs";
+import { readModel, writeModel } from "../src/main/bookStore.mjs";
+import { createBookChanges } from "../src/main/bookChanges.mjs";
+import { createBookTools, replaceOnce } from "../src/main/bookMcp.mjs";
+import { lsiGet } from "../src/renderer/src/lsi.js";
+import { workspace, structure, pages } from "./fixtures/book.mjs";
+
+async function setup() {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "bkmcp-"));
+  await writeModel(dir, normalizeRemote({ workspace, structure, pages: Object.values(pages) }).model);
+  const changes = createBookChanges();
+  const events = [];
+  const journal = { group: "agent:t1", label: "Napiš kapitolu", by: { name: "A", agent: "Claude" } };
+  const { tools } = createBookTools({ dir, lang: () => "cs", mutate: (op, ...a) => changes.agentMutate(dir, journal, op, ...a) });
+  const call = async (name, args = {}) => {
+    const r = await tools.find((t) => t.name === name).handler(args, {});
+    const body = r.content[0].text;
+    if (r.isError) return { error: body };
+    try { return JSON.parse(body); } catch { return body; }
+  };
+  return { dir, call, events, done: () => rm(dir, { recursive: true, force: true }) };
+}
+
+test("book-studio: outline, add a page with sections, edit, states, one journal entry per request", async () => {
+  const { dir, call, done } = await setup();
+  try {
+    const o = await call("book_outline");
+    assert.equal(o.book.editingLanguage, "cs");
+    assert.deepEqual(o.pages.map((p) => p.code), ["home", "56486211", "49289762", "18037430"]);
+    const a = await call("page_add", { name: "Vrstvy", after: "56486211", sections: ["<uu5string/><p>První</p>", "<p>Druhá</p>"] });
+    assert.ok(a.code.startsWith("local:"), JSON.stringify(a));
+    let m = await readModel(dir);
+    // after the page and its subpage, at the same depth
+    assert.deepEqual(m.structure.map((s) => `${s.code}:${s.indent}`).slice(1, 4), ["56486211:0", "49289762:1", `${a.code}:0`]);
+    const secs = m.page[a.code].sectionOrderList;
+    assert.equal(secs.length, 2);
+    assert.equal(lsiGet(m.section[`${a.code}/${secs[1]}`].content, "cs"), "<uu5string/><p>Druhá</p>");
+    // search / replace, and a broken edit is refused
+    assert.equal((await call("section_update", { page: a.code, code: secs[0], search: "První", replace: "Úvodní" })).ok, true);
+    assert.match((await call("section_update", { page: a.code, code: secs[0], search: "<p>", replace: "<Uu5Bricks.Section><p>" })).error, /breaks the uu5string/);
+    assert.match((await call("section_update", { page: a.code, code: secs[0], search: "nic" })).error, /not found/);
+    // content of one language
+    await call("section_update", { page: a.code, code: secs[1], content: "<p>Nová</p>" });
+    m = await readModel(dir);
+    assert.equal(lsiGet(m.section[`${a.code}/${secs[1]}`].content, "cs"), "<uu5string/><p>Nová</p>");
+    // states with subpages, only from a state
+    const s = await call("state_set", { codes: ["56486211"], state: "closed", withSubpages: true });
+    assert.equal(s.pages, 2);
+    // a diagram as a new section
+    const d = await call("diagram_set", { page: a.code, mermaid: "flowchart LR\n  A[Klient] --> B[(Databáze)]" });
+    assert.equal(d.diagram.nodes, 2);
+    assert.match((await readModel(dir)).section[`${a.code}/${d.code}`].content, /UuBml\.Draw\.Diagram/);
+    const sg = await call("section_get", { page: a.code, code: secs[0] });
+    assert.deepEqual(sg.texts, []);
+    assert.match(sg.content, /Úvodní/);
+    const j = (await readJournal(dir)).entries;
+    assert.equal(new Set(j.filter((e) => e.source === "agent").map((e) => e.group)).size, 1);
+    assert.equal(replaceOnce("aXbXc", "b", "B"), "aXBXc");
+    assert.throws(() => replaceOnce("aXbXc", "X", ""), /more than once/);
+  } finally { await done(); }
+});
