@@ -1,0 +1,28 @@
+// The bridge of the window: window.studio.call(channel, ...args) → data (throws on { ok: false }), and events.
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
+
+const CHANNELS = new Set([
+  "app:info", "app:menuContext", "app:setLang", "theme:set",
+  "account:status", "account:login", "account:logout", "account:cancelLogin", "account:reopenLogin", "account:photo",
+  "projects:list", "projects:order", "projects:reveal", "projects:peek", "projects:create",
+  "book:open", "book:page", "book:pull", "book:mutate", "book:undo", "book:redo", "book:history", "book:entities",
+  "journal:list", "snapshots:list",
+]);
+const EVENTS = new Set(["auth:signing", "auth:browser", "account:changed", "pull:progress", "book:changed", "menu:action"]);
+
+contextBridge.exposeInMainWorld("studio", {
+  async call(channel, ...args) {
+    if (!CHANNELS.has(channel)) throw new Error(`Unknown channel: ${channel}`);
+    const r = await ipcRenderer.invoke(channel, ...args);
+    if (!r.ok) throw Object.assign(new Error(r.error.message), { code: r.error.code });
+    return r.data;
+  },
+  /** The path of a file dropped into the window (Electron no longer puts it on File). */
+  pathOf(file) { try { return webUtils.getPathForFile(file) || null; } catch { return null; } },
+  on(event, fn) {
+    if (!EVENTS.has(event)) throw new Error(`Unknown event: ${event}`);
+    const h = (_e, payload) => fn(payload);
+    ipcRenderer.on(event, h);
+    return () => ipcRenderer.removeListener(event, h);
+  },
+});
