@@ -1,0 +1,105 @@
+// Calls of uuBookKit commands (see docs/bookkit-model.md). Reading is GET with query parameters, writing POST with JSON, as the
+// uuBookKit UI does. `token()` gives a Plus4U access token for the book's baseUri (plus4uAuth.tokenFor of the core).
+import { ebcClient } from "@uun/uustudio-core";
+
+const BASE_RE = /^https:\/\/[^/]+\/uu-bookkit-maing\d+\/(?:\d+-)?[0-9a-f]{32}$/i;
+
+export class BookKitError extends Error {
+  constructor(message, { cmd, status, code, errorMap } = {}) {
+    super(message);
+    Object.assign(this, { name: "BookKitError", cmd, status, code, errorMap });
+  }
+  /** The section or page changed in uuBookKit since it was read (optimistic lock on sys.rev). */
+  get isConflict() { return /\/invalidRevision$|\/revisionMismatch$/i.test(this.code ?? ""); }
+  /** Someone else holds the lock of the section. */
+  get isLocked() { return /locked|lockedByAnotherUser|sectionIsLocked/i.test(this.code ?? ""); }
+}
+
+/**
+ * The first error of a uuAppErrorMap: { code, message } or null. A successful answer (`ok`) fails only on an entry of type "error"
+ * (uuBookKit adds warnings such as unsupportedKeys); a failed answer takes an entry of type "error", else the first one with a message.
+ */
+export function firstError(errorMap, { ok = false } = {}) {
+  const entries = Object.entries(errorMap ?? {});
+  const typed = entries.find(([, e]) => e?.type === "error");
+  if (typed) return { code: typed[0], message: typed[1]?.message ?? typed[0] };
+  if (ok) return null;
+  const msg = entries.find(([, e]) => typeof e?.message === "string");
+  return msg ? { code: msg[0], message: msg[1].message } : null;
+}
+
+export function createBookKitClient({ baseUri, token, fetch = globalThis.fetch, timeout = 60000 }) {
+  if (!BASE_RE.test(baseUri)) throw new Error(`Not a uuBookKit base URI: ${baseUri}`);
+
+  async function call(method, cmd, dtoIn = {}) {
+    const access = await token();
+    const qs = method === "GET" ? new URLSearchParams(Object.entries(dtoIn).filter(([, v]) => v != null).map(([k, v]) => [k, typeof v === "object" ? JSON.stringify(v) : String(v)])).toString() : "";
+    const res = await fetch(`${baseUri}/${cmd}${qs ? `?${qs}` : ""}`, {
+      method,
+      headers: { Authorization: `Bearer ${access}`, Accept: "application/json", ...(method === "GET" ? {} : { "Content-Type": "application/json" }) },
+      ...(method === "GET" ? {} : { body: JSON.stringify(dtoIn) }),
+      signal: AbortSignal.timeout(timeout),
+    });
+    let body = {};
+    try { body = await res.json(); } catch { /* no JSON */ }
+    const err = firstError(body.uuAppErrorMap, { ok: res.ok });
+    if (!res.ok || err) throw new BookKitError(`${cmd}: ${err?.message || `HTTP ${res.status}`}`, { cmd, status: res.status, code: err?.code, errorMap: body.uuAppErrorMap });
+    return body;
+  }
+
+  const get = (cmd, params) => call("GET", cmd, params);
+  const post = (cmd, dtoIn) => call("POST", cmd, dtoIn);
+
+  /** All items of a paged list command. */
+  async function listAll(cmd, params = {}, pageSize = 1000) {
+    const items = [];
+    for (let pageIndex = 0; ; pageIndex++) {
+      const r = await get(cmd, { ...params, pageInfo: { pageIndex, pageSize } });
+      items.push(...(r.itemList ?? []));
+      const total = r.pageInfo?.total ?? items.length;
+      if (items.length >= total || !(r.itemList ?? []).length) return items;
+    }
+  }
+
+  /** A binary of the book (getBinaryData), with the token. → { type, data: Buffer }. */
+  async function getBinaryData(code) {
+    const res = await fetch(`${baseUri}/getBinaryData?${new URLSearchParams({ code })}`, { headers: { Authorization: `Bearer ${await token()}` }, signal: AbortSignal.timeout(timeout) });
+    if (!res.ok) throw new BookKitError(`getBinaryData ${code}: HTTP ${res.status}`, { cmd: "getBinaryData", status: res.status });
+    return { type: (res.headers.get("content-type") || "").split(";")[0], data: Buffer.from(await res.arrayBuffer()) };
+  }
+
+  /** A command with a file (multipart): binary = { name, type, data: Buffer, field }. */
+  async function postFile(cmd, dtoIn, binary) {
+    const { body, contentType } = ebcClient.multipart(dtoIn, binary);
+    const res = await fetch(`${baseUri}/${cmd}`, { method: "POST", headers: { Authorization: `Bearer ${await token()}`, Accept: "application/json", "Content-Type": contentType }, body, signal: AbortSignal.timeout(timeout * 2) });
+    let out = {};
+    try { out = await res.json(); } catch { /* no JSON */ }
+    const err = firstError(out.uuAppErrorMap, { ok: res.ok });
+    if (!res.ok || err) throw new BookKitError(`${cmd}: ${err?.message || `HTTP ${res.status}`}`, { cmd, status: res.status, code: err?.code, errorMap: out.uuAppErrorMap });
+    return out;
+  }
+
+  return {
+    baseUri, get, post, listAll, getBinaryData, postFile,
+    // ---- reading
+    /** The book with its states, profiles and texts: { data: book, sysData, territoryData }. */
+    loadWorkspace: () => get("sys/uuAppWorkspace/load"),
+    getBookStructure: () => get("getBookStructure"),
+    loadPage: (code) => get("loadPage", { code }),
+    /** TODO (phase 2, verify on the book): the uuCmd name of the binary list. */
+    listBinaries: () => listAll("listBinaries"),
+    getLogo: () => get("sys/uuAppWorkspace/productInfo/getLogo"),
+    // ---- writing (only the app calls these, never the agent; phase 6)
+    updateBook: (dtoIn) => post("updateBook", dtoIn),
+    updateBookStructure: (itemMap, rev) => post("updateBookStructure", { itemMap, sys: { rev } }),
+    addPage: (dtoIn) => post("addPage", dtoIn),
+    updatePage: (dtoIn) => post("updatePage", dtoIn),
+    trashPage: (code) => post("trashPage", { code }),
+    setStateOnPageList: (pageList, state) => post("setStateOnPageList", { pageList, state }),
+    addPageSection: (page, content, order) => post("addPageSection", { page, content, order }),
+    lockPageSection: (page, code) => post("lockPageSection", { page, code }),
+    updatePageSection: (page, code, content, rev) => post("updatePageSection", { page, code, content, sys: { rev } }),
+    unlockPageSection: (page, code) => post("unlockPageSection", { page, code }),
+    trashPageSection: (page, code) => post("trashPageSection", { page, code }),
+  };
+}

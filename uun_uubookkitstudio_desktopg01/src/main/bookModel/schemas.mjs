@@ -51,12 +51,13 @@ export const bookSchema = z
   });
 
 // ---- structure (getBookStructure itemMap as an ordered list) ------------------------------------
+// the studio keeps label and state on the page (pageSchema); uuBookKit's label/state are accepted when present
 export const structureItemSchema = z.looseObject({
   code: pageCode,
-  label: lsi(256, { min: 1 }),
   indent: z.number().int().min(0).max(5),
   visible: z.boolean(),
-  state: pageState,
+  label: nullish(lsi(256, { min: 1 })),
+  state: nullish(pageState),
 });
 /** The page tree in reading order. Indent may grow by at most one level from one page to the next. */
 export const structureSchema = z.array(structureItemSchema).superRefine((list, ctx) => {

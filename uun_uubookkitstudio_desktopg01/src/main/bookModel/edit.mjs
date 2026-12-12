@@ -1,0 +1,130 @@
+// Changes of the local model of a book: pure functions over the model in memory (normalize.mjs). Each one changes the model in place
+// and returns what it made (a code); bookChanges.mjs writes only the entities that changed, records undo and the journal.
+// New pages and sections get local ids (local:<12 hex>) until the publish gives them their codes in uuBookKit.
+import { randomBytes } from "node:crypto";
+import { PAGE_STATES } from "./schemas.mjs";
+
+export const newLocalId = () => `local:${randomBytes(6).toString("hex")}`;
+const EMPTY = "<uu5string/>";
+
+function pageOf(model, code) {
+  const p = model.page[code];
+  if (!p) throw new Error(`The page ${code} does not exist.`);
+  return p;
+}
+const at = (model, code) => {
+  const i = model.structure.findIndex((s) => s.code === code);
+  if (i < 0) throw new Error(`The page ${code} is not in the structure.`);
+  return i;
+};
+
+/** The page and the pages under it (the following pages with a bigger indent): [index, count]. */
+export function subtreeOf(model, code) {
+  const i = at(model, code), base = model.structure[i].indent;
+  let n = 1;
+  while (i + n < model.structure.length && model.structure[i + n].indent > base) n++;
+  return [i, n];
+}
+
+/** Indents in the allowed range: the first page 0, each next at most one level deeper than the page before it. */
+export function fixIndents(structure) {
+  structure.forEach((s, i) => { s.indent = Math.max(0, Math.min(s.indent, i ? structure[i - 1].indent + 1 : 0, 5)); });
+  return structure;
+}
+
+/** A new page after `after` (the end when null), as a child (`child`) or a sibling of it. */
+export function addPage(model, { name, lang = "en", after = null, child = false, state = "underConstruction", visible = true } = {}) {
+  const code = newLocalId();
+  let index = model.structure.length, indent = 0;
+  if (after) {
+    const [i, n] = subtreeOf(model, after);
+    index = child ? i + 1 : i + n;
+    indent = model.structure[i].indent + (child ? 1 : 0);
+  }
+  model.page[code] = { code, name: { [lang]: name || (lang === "cs" ? "Nová stránka" : "New page") }, state, desc: EMPTY, sectionOrderList: [] };
+  model.structure.splice(index, 0, { code, indent: Math.min(indent, 5), visible });
+  fixIndents(model.structure);
+  return code;
+}
+
+/** Name (one language or LSI), description (perex). */
+export function updatePage(model, code, { name, lang, desc } = {}) {
+  const p = pageOf(model, code);
+  if (name != null) p.name = typeof name === "object" ? { ...name } : { ...p.name, [lang ?? Object.keys(p.name)[0] ?? "en"]: name };
+  if (desc != null) p.desc = desc;
+  return code;
+}
+
+/** Moves a page with the pages under it to `index` (a position in the structure without them) and `indent`. */
+export function movePage(model, code, { index, indent } = {}) {
+  const [i, n] = subtreeOf(model, code);
+  const block = model.structure.splice(i, n);
+  const to = Math.max(0, Math.min(index ?? i, model.structure.length));
+  // the page may go at most one level under the page before it; the pages under it keep their depth relative to it
+  const head = Math.max(0, Math.min(indent ?? block[0].indent, to ? model.structure[to - 1].indent + 1 : 0, 5));
+  const delta = head - block[0].indent;
+  for (const s of block) s.indent = Math.max(0, Math.min(5, s.indent + delta));
+  model.structure.splice(to, 0, ...block);
+  fixIndents(model.structure);
+  return code;
+}
+
+/** Indent by one level (`delta` +1) or out (−1), with the pages under it. */
+export const indentPage = (model, code, delta) => movePage(model, code, { index: at(model, code), indent: model.structure[at(model, code)].indent + delta });
+
+export function setVisible(model, codes, visible) {
+  for (const c of codes) model.structure[at(model, c)].visible = Boolean(visible);
+  return codes.length;
+}
+
+/** The state of many pages at once (as setStateOnPageList). */
+export function setStates(model, codes, state) {
+  if (!PAGE_STATES.includes(state)) throw new Error(`Unknown page state: ${state}`);
+  for (const c of codes) pageOf(model, c).state = state;
+  return codes.length;
+}
+
+/** Removes a page with its sections; the pages under it move one level up. */
+export function removePage(model, code) {
+  const [i, n] = subtreeOf(model, code);
+  for (let k = i + 1; k < i + n; k++) model.structure[k].indent--;
+  model.structure.splice(i, 1);
+  fixIndents(model.structure);
+  for (const s of pageOf(model, code).sectionOrderList) delete model.section[`${code}/${s}`];
+  delete model.page[code];
+  return code;
+}
+
+/** A new section of a page at `index` (the end when missing). */
+export function addSection(model, page, { content = EMPTY, index } = {}) {
+  const p = pageOf(model, page), code = newLocalId();
+  model.section[`${page}/${code}`] = { page, code, content };
+  p.sectionOrderList.splice(index ?? p.sectionOrderList.length, 0, code);
+  return code;
+}
+
+export function updateSection(model, page, code, content) {
+  const s = model.section[`${page}/${code}`];
+  if (!s) throw new Error(`The section ${code} of the page ${page} does not exist.`);
+  s.content = content;
+  return code;
+}
+
+export function moveSection(model, page, code, index) {
+  const list = pageOf(model, page).sectionOrderList, i = list.indexOf(code);
+  if (i < 0) throw new Error(`The section ${code} is not on the page ${page}.`);
+  list.splice(i, 1);
+  list.splice(Math.max(0, Math.min(index, list.length)), 0, code);
+  return code;
+}
+
+export function removeSection(model, page, code) {
+  const list = pageOf(model, page).sectionOrderList, i = list.indexOf(code);
+  if (i < 0) throw new Error(`The section ${code} is not on the page ${page}.`);
+  list.splice(i, 1);
+  delete model.section[`${page}/${code}`];
+  return code;
+}
+
+/** The changes the app (and later the agent through book-studio) may call by name. */
+export const MUTATIONS = { addPage, updatePage, movePage, indentPage, setVisible, setStates, removePage, addSection, updateSection, moveSection, removeSection };
