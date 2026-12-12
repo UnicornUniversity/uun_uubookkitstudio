@@ -1,0 +1,14 @@
+node_modules/
+dist/
+out/
+.vite/
+*.local.json
+.env
+.env.*
+.DS_Store
+coverage/
+.claude/launch.json
+src/renderer/dist/
+
+# native modules are built by scripts/build-native.mjs
+uun_uubookkitstudio_desktopg01/native/*/build/

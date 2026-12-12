@@ -1,0 +1,20 @@
+{
+  "name": "uun-uubookkitstudio-desktopg01",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "uuBookKit Studio — desktop app for authoring, reviewing and translating uuBookKit books with an AI model (Claude Code, Codex)",
+  "main": "src/main/main.mjs",
+  "scripts": {
+    "test": "node --test \"test/*.test.mjs\""
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "GPL-3.0-only",
+  "productName": "uuBookKit Studio",
+  "author": "Unicorn Vysoká škola"
+}
