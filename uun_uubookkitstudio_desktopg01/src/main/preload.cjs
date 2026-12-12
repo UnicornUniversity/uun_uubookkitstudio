@@ -2,6 +2,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 const CHANNELS = new Set([
+  "annotations:list", "annotations:add", "annotations:update", "annotations:reply", "annotations:editMessage", "annotations:remove", "annotations:reviewed", "annotations:setLabel", "annotations:accept",
   "app:info", "app:menuContext", "app:setLang", "theme:set",
   "account:status", "account:login", "account:logout", "account:cancelLogin", "account:reopenLogin", "account:photo",
   "projects:list", "projects:order", "projects:reveal", "projects:peek", "projects:create",
@@ -12,7 +13,7 @@ const CHANNELS = new Set([
   "sources:list", "sources:addFiles", "sources:addPaths", "sources:read", "sources:refresh", "sources:addLink", "sources:preview", "sources:remove", "sources:open",
   "rules:get", "rules:set", "rules:add", "rules:update",
 ]);
-const EVENTS = new Set(["auth:signing", "auth:browser", "account:changed", "pull:progress", "book:changed", "menu:action", "agent:event", "agent:availability", "sources:changed", "sources:progress", "rules:changed", "journal:changed"]);
+const EVENTS = new Set(["auth:signing", "auth:browser", "account:changed", "pull:progress", "book:changed", "menu:action", "agent:event", "agent:availability", "sources:changed", "sources:progress", "rules:changed", "journal:changed", "annotations:changed"]);
 
 contextBridge.exposeInMainWorld("studio", {
   async call(channel, ...args) {

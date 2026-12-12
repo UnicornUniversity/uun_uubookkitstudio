@@ -1,0 +1,97 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { normalizeRemote } from "../src/main/bookModel/normalize.mjs";
+import { readModel, writeModel } from "../src/main/bookStore.mjs";
+import { createBookChanges } from "../src/main/bookChanges.mjs";
+import { createAnnotations } from "../src/main/annotations.mjs";
+import { createBookTools } from "../src/main/bookMcp.mjs";
+import { replaceAnchored } from "../src/renderer/src/anchors.js";
+import { workspace, structure, pages } from "./fixtures/book.mjs";
+
+const POINT = "0123456789abcdef0123456789abcdef";
+
+async function setup() {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "bkann-"));
+  await writeModel(dir, normalizeRemote({ workspace, structure, pages: Object.values(pages) }).model);
+  const ann = createAnnotations({ whoAmI: async () => ({ name: "Autor", uuIdentity: "1-1" }) });
+  const changes = createBookChanges({ onChanged: (e) => ann.reanchor(e.dir, e.keys) });
+  const m = await readModel(dir);
+  const page = m.structure[1].code, section = m.page[page].sectionOrderList[0];
+  const content = `<uu5string/><UU5.Bricks.Lsi><UU5.Bricks.Lsi.Item language="cs"><Uu5Bricks.Section header="Limity"><Uu5RichTextBricks.Block uu5String="<uu5string/>Token bucket se plní konstantní rychlostí. Klient, který limit překročí, dostane 429.<UuBookKit.Review.CommentPoint code=\\"${POINT}\\"/> Další věta."/></Uu5Bricks.Section></UU5.Bricks.Lsi.Item></UU5.Bricks.Lsi>`;
+  await changes.mutate(dir, "updateSection", page, section, content);
+  return { dir, ann, changes, page, section, content, done: () => rm(dir, { recursive: true, force: true }) };
+}
+const settle = () => new Promise((r) => setTimeout(r, 50));
+
+test("annotations: add by quote, survive an edit before them, orphaned when the text goes, back when it returns", async () => {
+  const { dir, ann, changes, page, section, content, done } = await setup();
+  try {
+    const a = await ann.add(dir, { kind: "comment", page, section, lang: "cs", quote: "konstantní rychlostí", body: "Jak rychle?" });
+    assert.equal(a.anchor.exact, "konstantní rychlostí");
+    assert.equal(a.thread[0].authorName, "Autor");
+    await assert.rejects(ann.add(dir, { kind: "comment", page, section, lang: "cs", quote: "neexistuje", body: "x" }), /is not in the section/);
+    await changes.mutate(dir, "updateSection", page, section, content.replace("Token bucket", "Úvod. Token bucket"));
+    await settle();
+    let [x] = (await ann.list(dir)).items;
+    assert.equal(x.anchor.exact, "konstantní rychlostí");
+    assert.ok(x.anchor.prefix.includes("Úvod"), JSON.stringify(x.anchor));
+    await changes.mutate(dir, "updateSection", page, section, content.replace("Token bucket se plní konstantní rychlostí.", "Jiný text."));
+    await settle();
+    [x] = (await ann.list(dir)).items;
+    assert.equal(x.anchor, null);
+    assert.equal(x.lastAnchor.exact, "konstantní rychlostí");
+    await changes.mutate(dir, "updateSection", page, section, content); // the text comes back
+    await settle();
+    [x] = (await ann.list(dir)).items;
+    assert.equal(x.anchor?.exact, "konstantní rychlostí");
+    // replies, resolve
+    await ann.reply(dir, x.id, "Odpověď", { agent: true });
+    await ann.update(dir, x.id, { status: "resolved" });
+    [x] = (await ann.list(dir)).items;
+    assert.equal(x.thread.length, 2);
+    assert.equal(x.thread[1].agent, true);
+    assert.equal(x.status, "resolved");
+  } finally { await done(); }
+});
+
+test("annotations: a suggestion accepted changes the section; threads of uuBookKit anchor at their CommentPoint", async () => {
+  const { dir, ann, page, section, done } = await setup();
+  try {
+    const s = await ann.add(dir, { kind: "suggestion", page, section, lang: "cs", quote: "dostane 429", replacement: "dostane odpověď 429", body: "srozumitelnost" });
+    const content = (await readModel(dir)).section[`${page}/${section}`].content;
+    const r = replaceAnchored(content, "cs", s.anchor, s.replacement);
+    assert.ok(r.content.includes("dostane odpověď 429."), r.content);
+    const threads = [{ id: "t1", page, commentPoint: POINT, name: "K limitu", type: "todo", active: true, commentList: [{ id: "c1", content: "<uu5string/>Doplnit <b>příklad</b>", authorName: "Kolega", cts: "2026-12-01T10:00:00Z" }] }];
+    assert.deepEqual(await ann.importThreads(dir, threads), { added: 1, updated: 0 });
+    let t = (await ann.list(dir)).items.find((a) => a.origin?.bookThreadId === "t1");
+    assert.equal(t.kind, "task");
+    assert.equal(t.anchor.exact, "Klient, který limit překročí, dostane 429.");
+    assert.equal(t.thread[0].body, "Doplnit příklad");
+    threads[0].commentList.push({ id: "c2", content: "<uu5string/>Hotovo", authorName: "Autor", cts: "2026-12-02T10:00:00Z" });
+    threads[0].active = false;
+    assert.deepEqual(await ann.importThreads(dir, threads), { added: 0, updated: 1 });
+    t = (await ann.list(dir)).items.find((a) => a.origin?.bookThreadId === "t1");
+    assert.equal(t.thread.length, 2);
+    assert.equal(t.status, "resolved");
+    assert.deepEqual(await ann.importThreads(dir, threads), { added: 0, updated: 0 });
+  } finally { await done(); }
+});
+
+test("annotations: the agent tools", async () => {
+  const { dir, ann, page, section, done } = await setup();
+  try {
+    const { tools } = createBookTools({ dir, lang: () => "cs", mutate: async () => ({}), annotations: ann });
+    const call = async (name, args = {}) => { const r = await tools.find((x) => x.name === name).handler(args, {}); return r.isError ? { error: r.content[0].text } : JSON.parse(r.content[0].text); };
+    const a = await call("annotation_add", { page, section, kind: "suggestion", quote: "Další věta.", replacement: "Poslední věta.", body: "styl" });
+    assert.ok(a.id, JSON.stringify(a));
+    assert.match((await call("annotation_add", { page, section, kind: "suggestion", quote: "Další věta." })).error, /replacement/);
+    const l = await call("annotations_list", { page });
+    assert.equal(l.length, 1);
+    assert.equal(l[0].quote.includes("[[Další věta.]]"), true);
+    await call("annotation_reply", { id: a.id, body: "Upraveno." });
+    assert.equal((await ann.list(dir)).items[0].thread.at(-1).agent, true);
+  } finally { await done(); }
+});

@@ -89,6 +89,8 @@ export function createBookKitClient({ baseUri, token, fetch = globalThis.fetch, 
     /** TODO (phase 2, verify on the book): the uuCmd name of the binary list. */
     listBinaries: () => listAll("listBinaries"),
     getLogo: () => get("sys/uuAppWorkspace/productInfo/getLogo"),
+    /** All comment threads of the book (or of a page). */
+    listCommentThreads: (filter = {}) => listAll("listCommentThreads", filter, 100),
     // ---- writing (only the app calls these, never the agent; phase 6)
     updateBook: (dtoIn) => post("updateBook", dtoIn),
     updateBookStructure: (itemMap, rev) => post("updateBookStructure", { itemMap, sys: { rev } }),

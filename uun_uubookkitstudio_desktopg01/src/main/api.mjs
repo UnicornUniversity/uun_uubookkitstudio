@@ -19,8 +19,11 @@ import { readModel, readProject, readRemote, writeEntity } from "./bookStore.mjs
 import { entityMap, keyOf, normalizeWorkspace } from "./bookModel/normalize.mjs";
 import { pull, localChanges } from "./sync/pull.mjs";
 import { createBookChanges } from "./bookChanges.mjs";
+import { createAnnotations, sectionText } from "./annotations.mjs";
+import { replaceAnchored } from "../renderer/src/anchors.js";
 import { bookImage } from "./bookImages.mjs";
 import { checkEdit } from "./uu5String.mjs";
+import { fingerprint as fingerprintOf } from "../renderer/src/anchors.js";
 import { listProjects, createProject, linkedBook, projectsRoot, setProjectOrder } from "./projects.mjs";
 
 /**
@@ -36,9 +39,11 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
   };
   const client = clientFor ?? ((baseUri) => createBookKitClient({ baseUri, token: () => tokenOf(baseUri) }));
   const whoAmI = async () => { const s = await Promise.resolve(auth?.status?.()).catch(() => null); return s?.uuIdentity ? { name: s.name ?? null, uuIdentity: s.uuIdentity } : { name: null, uuIdentity: null }; };
-  const changes = createBookChanges({ whoAmI, onChanged: (e) => emit("book:changed", e) });
+  const annotations = createAnnotations({ whoAmI, onChanged: (e) => emit("annotations:changed", e) });
+  // a changed section moves its annotations along (the text they point at may have moved or gone)
+  const changes = createBookChanges({ whoAmI, onChanged: (e) => { emit("book:changed", e); annotations.reanchor(e.dir, e.keys ?? []).catch((x) => console.warn("reanchor:", x?.message ?? x)); } });
   const busy = new Set(); // books being downloaded
-  const sessions = agents ?? createAgentSessions({ emit, changes, root });
+  const sessions = agents ?? createAgentSessions({ emit, changes, root, annotations });
 
   /** GET of a uuCmd of any Plus4U application with the author's token (materials from uuBookKit / uuManagementKit). */
   const uuAppGet = (base) => async (cmd, params = {}) => {
@@ -142,8 +147,13 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       busy.add(dir);
       try {
         const project = await readProject(dir);
-        const r = await pull({ dir, client: client(project.book.baseUri), onProgress: (p) => emit("pull:progress", { dir, ...p }) });
+        const c = client(project.book.baseUri);
+        const r = await pull({ dir, client: c, onProgress: (p) => emit("pull:progress", { dir, ...p }) });
         changes.history.clear(dir); // what undo would write back came before the download
+        // the comments of uuBookKit become annotations; a failure here does not spoil the download
+        try { emit("pull:progress", { dir, step: "comments" }); r.comments = await annotations.importThreads(dir, await c.listCommentThreads()); } catch (e) { r.commentsError = e.message; }
+        await annotations.reanchor(dir, Object.keys(entityMap(await readModel(dir))).filter((k) => k.startsWith("section/"))).catch(() => 0);
+        emit("pull:progress", { dir, step: "done" });
         emit("book:changed", { dir, keys: [] });
         return r;
       } finally { busy.delete(dir); }
@@ -259,5 +269,35 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       return { conflicts: [], restored: Object.keys(write).length };
     },
     "snapshots:list": async (dir) => listSnapshots(await inRoot(dir)),
+
+    // ---- annotations (annotations.json): comments, highlights, suggestions, tasks
+    "annotations:list": async (dir, opts) => annotations.list(await inRoot(dir), opts ?? {}),
+    "annotations:add": async (dir, input) => annotations.add(await inRoot(dir), input ?? {}),
+    "annotations:update": async (dir, id, patch) => annotations.update(await inRoot(dir), id, patch ?? {}),
+    "annotations:reply": async (dir, id, body) => annotations.reply(await inRoot(dir), id, body),
+    "annotations:editMessage": async (dir, id, mid, body) => annotations.editMessage(await inRoot(dir), id, mid, body),
+    "annotations:remove": async (dir, id) => annotations.remove(await inRoot(dir), id),
+    "annotations:reviewed": async (dir, page, on) => {
+      dir = await inRoot(dir);
+      const model = await readModel(dir);
+      const lang = model.book?.primaryLanguage ?? null;
+      const text = (model.page[page]?.sectionOrderList ?? []).map((c) => sectionText(model.section[`${page}/${c}`]?.content ?? "", lang)).join("\n");
+      return annotations.setReviewed(dir, page, on, fingerprintOf(text));
+    },
+    "annotations:setLabel": async (dir, color, label) => annotations.setLabel(await inRoot(dir), color, label),
+    /** Accepts a suggestion: its text goes into the section (one step of undo), the suggestion is closed as accepted. */
+    "annotations:accept": async (dir, id) => {
+      dir = await inRoot(dir);
+      const a = (await annotations.list(dir)).items.find((x) => x.id === id);
+      if (!a || a.kind !== "suggestion") throw new Error(L("Návrh neexistuje.", "The suggestion does not exist."));
+      const s = (await readModel(dir)).section[`${a.page}/${a.section}`];
+      const r = s && a.anchor ? replaceAnchored(s.content, a.lang, a.anchor, a.replacement ?? "") : null;
+      if (!r) throw new Error(L("Text, ke kterému se návrh vztahuje, už v sekci není.", "The text of the suggestion is no longer in the section."));
+      const check = checkEdit(s.content, r.content);
+      if (!check.ok) throw new Error(`uu5string: ${check.errors.map((e) => e.message.split("\n")[0]).join("; ")}`);
+      const m = await changes.mutate(dir, "updateSection", a.page, a.section, r.content);
+      await annotations.update(dir, id, { status: "accepted" });
+      return { undo: m.undo, redo: m.redo };
+    },
   };
 }

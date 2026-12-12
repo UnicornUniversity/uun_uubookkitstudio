@@ -13,6 +13,7 @@ import { listSources, readSource, searchSources, saveSources } from "@uun/uustud
 import { readRules, readGlobalRules, appendRule, appendGlobalRule, writeRules, writeGlobalRules } from "@uun/uustudio-core/rules";
 import { parseRules, editItem } from "@uun/uustudio-core/rulesDoc";
 import { diagramFromMermaid, withDiagram, readDiagrams } from "@uun/uustudio-core/uubmlDiagram";
+import { quoteOf } from "../renderer/src/anchors.js";
 
 export const SERVER = "book-studio";
 const text = (t) => ({ content: [{ type: "text", text: typeof t === "string" ? t : JSON.stringify(t, null, 2) }] });
@@ -23,6 +24,9 @@ const lsi = (v, lang) => (v && typeof v === "object" ? v[lang] ?? Object.values(
 export const WRITE_TOOLS = ["page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "coverage_set"];
 export const writeToolNames = () => WRITE_TOOLS.map((t) => `mcp__${SERVER}__${t}`);
 export const RULE_WRITE_TOOLS = ["rules_add", "rules_update"].map((t) => `mcp__${SERVER}__${t}`);
+
+/** The plain text of a uu5string for reading: tags give no stray spaces before punctuation ("overload :" → "overload:"). */
+export const readerText = (uu5) => plainText(uu5).replace(/\s+([,.;:!?)\]%])/g, "$1").replace(/([(\[„])\s+/g, "$1");
 
 /** Search / replace in a text: `search` must be found exactly once. */
 export function replaceOnce(s, search, replace) {
@@ -36,7 +40,7 @@ export function replaceOnce(s, search, replace) {
  * The tools for one book folder. `mutate(op, ...args)` changes the model (bookChanges.agentMutate with the journal of the request);
  * `lang()` is the editing language; `onRules()` tells the window the rules changed.
  */
-export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRules = () => {}, onSources = () => {} }) {
+export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRules = () => {}, onSources = () => {}, annotations = null }) {
   const guard = (fn) => async (args) => { try { return await fn(args); } catch (e) { return fail(String(e?.message ?? e)); } };
   const page = z.string().describe("code of the page (from book_outline), or a local id like local:ab12cd34ef56 for a new one");
   const section = z.string().describe("code of the section (from page_get)");
@@ -68,7 +72,7 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
     tool("page_get", "A page: name, perex (desc), state, and its sections in order with code, languages and the uu5string content. With `text: true` the sections come as plain text only (cheaper, for reading or a review).", { code: page, text: z.boolean().optional() },
       guard(async ({ code, text: plain }) => {
         const { model, p } = await pageOf(code);
-        const sections = p.sectionOrderList.map((c) => { const content = model.section[`${code}/${c}`]?.content ?? ""; return { code: c, languages: languagesOf(content), ...(plain ? { text: plainText(lsiGet(content, langOf()) ?? content) } : { content }) }; });
+        const sections = p.sectionOrderList.map((c) => { const content = model.section[`${code}/${c}`]?.content ?? ""; return { code: c, languages: languagesOf(content), ...(plain ? { text: readerText(lsiGet(content, langOf()) ?? content) } : { content }) }; });
         return text({ code, name: p.name, desc: p.desc ?? "", state: p.state, sections });
       })),
     tool("section_get", "One section: its uu5string content, its blocks (a section may be several Lsi blocks) and its editable texts in the editing language (rich-text blocks and headers, with the components around them). Use it before section_update with search/replace.", { page, code: section },
@@ -205,7 +209,40 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
         onRules();
         return text({ ok: true, id });
       })),
+    ...(annotations ? annotationTools() : []),
   ];
+
+  /** Review: comments, highlights and suggested edits over a quoted piece of a section (they do not change the book). */
+  function annotationTools() {
+    const brief = (a) => ({
+      id: a.id, kind: a.kind, status: a.status, page: a.page, section: a.section, color: a.color ?? undefined, label: a.label ?? undefined,
+      quote: a.anchor ? quoteOf(a.anchor) : `(orphaned — the text is gone; it was „${a.lastAnchor?.exact ?? ""}“)`,
+      replacement: a.replacement ?? undefined,
+      thread: a.thread.map((m) => `${m.agent ? "Agent" : m.authorName ?? "?"}: ${m.body}`),
+      fromBook: a.origin?.bookThreadId ? true : undefined,
+    });
+    return [
+      tool("annotations_list", "The review annotations of the book (or of one page): comments, colour highlights, suggested edits and tasks, each with the quoted text ([[…]] marks the annotated part), its thread and status. Comments imported from uuBookKit are marked fromBook.", { page: page.optional(), status: z.enum(["open", "resolved", "accepted", "rejected", "all"]).optional(), kind: z.enum(["comment", "highlight", "suggestion", "task"]).optional() },
+        guard(async ({ page: pg, status = "open", kind }) => {
+          const { items } = await annotations.list(dir, { page: pg ?? null });
+          return text(items.filter((a) => (status === "all" || a.status === status) && (!kind || a.kind === kind)).map(brief));
+        })),
+      tool("annotation_add", "Annotate a piece of a section without changing it. quote = the exact text as the reader sees it (plain text, no tags; a sentence or a few words, unique in the section — add prefix/suffix when it repeats). kind: comment (a remark, body required), suggestion (a proposed rewrite of the quoted text: replacement = the new plain text, body = why; the author accepts or rejects it), highlight (color: yellow check, green ok, red rewrite, blue translate, purple expand), task. Use suggestions for language review findings, one per finding.", {
+        page, section, quote: z.string().min(1), prefix: z.string().optional(), suffix: z.string().optional(),
+        kind: z.enum(["comment", "suggestion", "highlight", "task"]), body: z.string().optional(), replacement: z.string().optional(),
+        color: z.enum(["yellow", "green", "red", "blue", "purple"]).optional(),
+      }, guard(async (a) => {
+        if (a.kind === "suggestion" && a.replacement == null) return fail("A suggestion needs `replacement`.");
+        if ((a.kind === "comment" || a.kind === "task") && !a.body) return fail("A comment needs `body`.");
+        const r = await annotations.add(dir, { ...a, lang: langOf(), agent: true, visibility: "team" });
+        return text({ ok: true, id: r.id, quote: quoteOf(r.anchor) });
+      })),
+      tool("annotation_reply", "Reply in the thread of an annotation (answer the author's question or comment; say what you changed).", { id: z.string(), body: z.string().min(1) },
+        guard(async ({ id, body }) => { await annotations.reply(dir, id, body, { agent: true }); return text({ ok: true }); })),
+      tool("annotation_resolve", "Mark an annotation resolved (after doing what it asked) — not for suggestions, which the author accepts.", { id: z.string() },
+        guard(async ({ id }) => { await annotations.update(dir, id, { status: "resolved" }); return text({ ok: true }); })),
+    ];
+  }
   return { tools, server: () => createSdkMcpServer({ name: SERVER, version: "0.1.0", tools }) };
 }
 

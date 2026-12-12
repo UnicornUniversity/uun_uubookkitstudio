@@ -13,6 +13,8 @@ import { forDisplay } from "./display.js";
 import { useBookImages } from "./useBookImages.js";
 import { textParts, setPart, plainText } from "./textBlocks.js";
 import { emptySection, languagesOf } from "./lsi.js";
+import { ReviewLayer } from "./Review.jsx";
+import { projectUu5, fingerprint } from "./anchors.js";
 
 const MODES = [["view", t("Náhled", "Preview")], ["edit", t("Upravit", "Edit")], ["source", t("Zdroj", "Source")]];
 
@@ -25,11 +27,15 @@ function useDebouncedSave(save, ms = 600) {
   return push;
 }
 
-export default function PageView({ dir, code, lang, book, mutate }) {
+/** The fingerprint of the text of a page (as the main process counts it for "zrevidováno"). */
+export const pageFingerprint = (sections, lang) => fingerprint(sections.map((s) => projectUu5(s.content ?? "", lang).text).join("\n"));
+
+export default function PageView({ dir, code, lang, book, mutate, review = null }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState("");
   const [modes, setModes] = useState({}); // section code → mode
   const toast = useToast();
+  const rootRef = useRef(null);
   const reload = useCallback(() => call("book:page", dir, code).then(setData, (e) => setErr(e.message)), [dir, code]);
   useEffect(() => { reload(); }, [reload]);
   const ref = book?.project?.book ?? {};
@@ -54,8 +60,22 @@ export default function PageView({ dir, code, lang, book, mutate }) {
     if (await mutate("removeSection", code, s.code)) reload();
   };
 
+  const reviewed = review?.reviewed?.[code];
+  const fresh = reviewed && reviewed.fingerprint === pageFingerprint(sections, lang);
+  const pageName = lsiText(page.name, lang) || page.code;
+
   return (
-    <article className="bk-page">
+    <div className={`bk-page-wrap${review ? " with-review" : ""}`}>
+    <article className="bk-page" ref={rootRef}>
+      {review && (
+        <div className="bk-page-tools">
+          <button type="button" className={`link${reviewed ? (fresh ? " bk-ok" : " bk-stale") : ""}`} title={reviewed ? (fresh ? t(`Zrevidováno ${reviewed.by ?? ""} ${new Date(reviewed.at).toLocaleString()}`, `Reviewed by ${reviewed.by ?? ""} ${new Date(reviewed.at).toLocaleString()}`) : t("Stránka se od revize změnila", "The page changed since the review")) : t("Označit stránku jako zrevidovanou", "Mark the page reviewed")}
+            onClick={() => call("annotations:reviewed", dir, code, !fresh).catch((e) => toast(e.message, { err: true }))}>
+            <Ico name="check" /> {reviewed ? (fresh ? t("Zrevidováno", "Reviewed") : t("Změněno od revize", "Changed since review")) : t("Označit jako zrevidované", "Mark reviewed")}
+          </button>
+          {review.onAsk && <button type="button" className="link" title={t("Agent projde text stránky a navrhne opravy pravopisu, stylu a terminologie jako návrhy úprav", "The agent reads the page and suggests fixes of spelling, style and terminology as suggested edits")} onClick={() => review.onLanguageReview(code, pageName)}><Ico name="sparkle" /> {t("Jazyková kontrola", "Language review")}</button>}
+        </div>
+      )}
       <h2 className="bk-title">
         <StateDot state={page.state} size={10} />
         <PageName key={page.code} value={lsiText(page.name, lang) || ""} placeholder={page.code} onSave={(name) => mutate("updatePage", code, { name, lang })} />
@@ -72,6 +92,8 @@ export default function PageView({ dir, code, lang, book, mutate }) {
       ))}
       {sections.length === 0 && <div className="bk-add"><button type="button" className="link" onClick={() => addSection(0)}><Ico name="plus" /> {t("Sekce", "Section")}</button></div>}
     </article>
+    {review && <ReviewLayer dir={dir} page={code} pageName={pageName} lang={lang} rootRef={rootRef} items={review.items.filter((a) => a.page === code)} labels={review.labels} focus={review.focus} onAsk={review.onAsk ? (a, q) => review.onAsk(a, pageName, q) : null} mutateDone={() => reload()} />}
+    </div>
   );
 }
 
@@ -122,7 +144,7 @@ function SectionView({ page, section, lang, img, mode, setMode, first, last, onM
         <button type="button" className="icon" disabled={last} title={t("Posunout níž", "Move down")} onClick={() => onMove(1)}><Ico name="chevD" /></button>
         <button type="button" className="icon" title={t("Odstranit sekci", "Remove the section")} onClick={onRemove}><Ico name="trash" /></button>
       </div>
-      {mode === "view" && <div className="bk-click" onDoubleClick={() => setMode("edit")}><Shown text={content} img={img} lang={lang} /></div>}
+      {mode === "view" && <div className="bk-shown" data-annot-section={section.code}><Shown text={content} img={img} lang={lang} /></div>}
       {mode === "edit" && <PartsEditor content={content} latest={latest} lang={lang} img={img} onChange={change} toEdit={() => setMode("source")} />}
       {mode === "source" && <SourceEditor original={section.content ?? ""} content={content} onChange={change} toast={toast} />}
     </section>

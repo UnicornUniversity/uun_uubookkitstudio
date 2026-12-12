@@ -15,8 +15,9 @@ import { useAgentAvailable } from "@uun/uustudio-ui/agentAvailability.js";
 import { bookChatProfile } from "./chatProfile.js";
 import { bookPlanModel } from "./BookPlanStructure.jsx";
 import SourcesPanel from "./SourcesPanel.jsx";
+import { useAnnotations, ReviewPanel, askText, isOpen } from "./Review.jsx";
 
-const STEP = { book: t("kniha", "book"), structure: t("struktura", "structure"), pages: t("stránky", "pages"), write: t("ukládám", "saving"), done: t("hotovo", "done") };
+const STEP = { comments: t("komentáře", "comments"), book: t("kniha", "book"), structure: t("struktura", "structure"), pages: t("stránky", "pages"), write: t("ukládám", "saving"), done: t("hotovo", "done") };
 
 export default function BookScreen({ project, account, onAccountChange, onBack }) {
   const dir = project.dir;
@@ -27,7 +28,11 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
   const [hist, setHist] = useState({ undo: null, redo: null });
   const [rev, setRev] = useState(0);
   const toast = useToast();
-  const [view, setView] = useState("page"); // page | sources
+  const [view, setView] = useState("page"); // page | sources | review
+  const ann = useAnnotations(dir);
+  const [focus, setFocus] = useState(null); // { id, n }: an annotation to show on the page
+  const [sendReq, setSendReq] = useState(null); // a message for the chat (an annotation for the agent, a language review)
+  const openByPage = useMemo(() => ann.items.filter(isOpen).reduce((m, a) => { m[a.page] = (m[a.page] ?? 0) + 1; return m; }, {}), [ann.items]);
   const agentsNow = useAgentAvailable();
   const hasAgent = Boolean(agentsNow?.any);
   const [chatOpen, setChatOpen] = useState(() => { try { return localStorage.getItem("bkstudio.chat") !== "0"; } catch { return true; } });
@@ -48,7 +53,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
     setPulling({ step: "book" });
     try {
       const r = await call("book:pull", dir);
-      toast(t(`Kniha je stažená: ${r.counts.pages} stránek, ${r.counts.sections} sekcí.`, `The book is downloaded: ${r.counts.pages} pages, ${r.counts.sections} sections.`) + (r.localChangesKept ? t(` Vaše lokální změny (${r.localChangesKept}) jsou uložené ve verzi.`, ` Your local changes (${r.localChangesKept}) are kept in a version.`) : "") + (r.issues.length ? t(` ${r.issues.length} položek neodpovídá modelu.`, ` ${r.issues.length} items don’t match the model.`) : ""));
+      toast(t(`Kniha je stažená: ${r.counts.pages} stránek, ${r.counts.sections} sekcí.`, `The book is downloaded: ${r.counts.pages} pages, ${r.counts.sections} sections.`) + (r.comments?.added ? t(` Nové komentáře z uuBookKit: ${r.comments.added}.`, ` New comments from uuBookKit: ${r.comments.added}.`) : "") + (r.commentsError ? t(` Komentáře se nepodařilo načíst: ${r.commentsError}`, ` Comments could not be loaded: ${r.commentsError}`) : "") + (r.localChangesKept ? t(` Vaše lokální změny (${r.localChangesKept}) jsou uložené ve verzi.`, ` Your local changes (${r.localChangesKept}) are kept in a version.`) : "") + (r.issues.length ? t(` ${r.issues.length} položek neodpovídá modelu.`, ` ${r.issues.length} items don’t match the model.`) : ""));
     } catch (e) { toast(e.message, { err: true }); }
     setPulling(null);
   }, [dir, toast]);
@@ -98,12 +103,23 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
   };
   const selected = [...sel].filter((c) => pageOf[c]);
   // what the agent is told the author has open
-  const context = view === "sources" ? "the materials of the book" : current && pageOf[current] ? `the page ${current} „${lsiText(pageOf[current].name, lang)}“${selected.length > 1 ? ` (selected pages: ${selected.join(", ")})` : ""}` : "";
+  const context = view === "sources" ? "the materials of the book" : view === "review" ? "the list of review annotations of the book" : current && pageOf[current] ? `the page ${current} „${lsiText(pageOf[current].name, lang)}“${selected.length > 1 ? ` (selected pages: ${selected.join(", ")})` : ""}` : "";
   const withChat = chatOpen && pulled && hasAgent;
+  // an annotation for the agent: it answers in the thread (and may change the text)
+  const askAgent = hasAgent ? (a, pageName, question) => {
+    setChatOpen(true);
+    const quote = a.anchor?.exact ?? a.lastAnchor?.exact ?? "";
+    setSendReq({ n: Date.now(), text: askText(a, pageName, question), display: `@agent · „${quote.slice(0, 80)}${quote.length > 80 ? "…" : ""}“${question ? ` — ${question}` : ""}` });
+  } : null;
+  const languageReview = (code, pageName) => {
+    setChatOpen(true);
+    setSendReq({ n: Date.now(), text: `Do a language review of the page ${code} „${pageName}“: spelling, grammar, punctuation, style, terminology and consistency with the rules of the book. Read it with page_get (text: true). Do NOT change the sections: add one suggestion per finding with annotation_add (kind suggestion, quote = the exact wrong text, replacement = the corrected text, body = a short reason in the author's language). Skip findings that are already open suggestions (annotations_list). At the end say how many suggestions you added.`, display: t(`Jazyková kontrola stránky „${pageName}“`, `Language review of the page “${pageName}”`) });
+  };
+  const review = { items: ann.items, labels: ann.labels, reviewed: ann.reviewed, focus, onAsk: askAgent, onLanguageReview: languageReview };
 
   return (
     <div id="dash" className={`cs with-tree${withChat ? " with-chat" : ""}`}>
-      {withChat && <ChatPanel profile={bookChatProfile} onPlan={setPlanHandle} onPlansChanged={refreshPlans} openPlanRequest={planReq} dir={dir} context={context} lang={lang} onClose={() => setChatOpen(false)} onOpenSources={() => { planHandle?.close(); setView("sources"); }} onOpenHistory={() => planHandle?.close()} />}
+      {withChat && <ChatPanel profile={bookChatProfile} onPlan={setPlanHandle} onPlansChanged={refreshPlans} openPlanRequest={planReq} sendRequest={sendReq} dir={dir} context={context} lang={lang} onClose={() => setChatOpen(false)} onOpenSources={() => { planHandle?.close(); setView("sources"); }} onOpenHistory={() => planHandle?.close()} />}
       <section id="dash-pane">
         <header id="dash-top" className="drag">
           <button type="button" className="icon" title={t("Zpět na knihy", "Back to books")} aria-label={t("Zpět na knihy", "Back to books")} onClick={onBack}><Ico name="back" /></button>
@@ -113,6 +129,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
             {waiting && !planHandle && <button type="button" className="secondary" onClick={() => { setChatOpen(true); setPlanReq({ chatId: waiting.chatId, index: waiting.index, n: Date.now() }); }}><Ico name="list" /><span>{t("Plán čeká na schválení", "A plan is waiting")}</span></button>}
             <div className="tbgroup" role="group" aria-label={t("Pohled", "View")}>
               <button type="button" className={view === "page" ? "on" : ""} aria-pressed={view === "page"} onClick={() => setView("page")}><Ico name="file" /><span>{t("Stránka", "Page")}</span></button>
+              <button type="button" className={view === "review" ? "on" : ""} aria-pressed={view === "review"} onClick={() => setView("review")}><Ico name="comment" /><span>{t("Revize", "Review")}</span>{ann.items.some(isOpen) ? <span className="pubcount">{ann.items.filter(isOpen).length}</span> : null}</button>
               <button type="button" className={view === "sources" ? "on" : ""} aria-pressed={view === "sources"} onClick={() => setView("sources")}><Ico name="layers" /><span>{t("Podklady", "Materials")}</span></button>
             </div>
             {!withChat && agentsNow && pulled && <button type="button" disabled={!hasAgent} title={hasAgent ? t("Zobrazit agenta", "Show agent") : t("Agent není k dispozici: nainstalujte a přihlaste Claude Code nebo Codex", "No agent available: install and sign in to Claude Code or Codex")} onClick={() => setChatOpen(true)}><Ico name="sparkle" /><span>Agent</span></button>}
@@ -151,7 +168,8 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
                   <StateDot state={p.state} />
                   <span className="ct-label">{lsiText(p.name, lang) || p.code}</span>
                   {!p.visible && <Ico name="hidden" />}
-                  <span className="ct-n">{p.sections}</span>
+                  {ann.reviewed?.[p.code] && <span className="ct-reviewed" title={t("Zrevidováno", "Reviewed")}><Ico name="check" /></span>}
+                  {openByPage[p.code] ? <span className="ct-ann" title={t(`Otevřené komentáře: ${openByPage[p.code]}`, `Open comments: ${openByPage[p.code]}`)}>{openByPage[p.code]}</span> : <span className="ct-n">{p.sections}</span>}
                 </button>
               ))}
             </div>
@@ -172,7 +190,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
               {" · "}<a className="link" href={book?.project?.book?.url} target="_blank" rel="noreferrer">{t("otevřít v uuBookKit ↗", "open in uuBookKit ↗")}</a>
             </span></div>
             {pulling && <div className="cv-progress"><span className="st run" />{STEP[pulling.step] ?? pulling.step}{pulling.total ? ` ${pulling.done}/${pulling.total}` : ""}…</div>}
-            {view === "sources" ? <SourcesPanel dir={dir} pages={book?.pages ?? []} lang={lang} onOpenPage={(c) => { setCurrent(c); setView("page"); }} /> : pulled && current && pageOf[current] && <PageView key={`${current}:${rev}`} dir={dir} code={current} lang={lang} book={book} mutate={mutate} />}
+            {view === "review" ? <ReviewPanel ann={ann} pages={book?.pages ?? []} lang={lang} onOpen={(c, id) => { setCurrent(c); setView("page"); if (id) setFocus({ id, n: Date.now() }); }} /> : view === "sources" ? <SourcesPanel dir={dir} pages={book?.pages ?? []} lang={lang} onOpenPage={(c) => { setCurrent(c); setView("page"); }} /> : pulled && current && pageOf[current] && <PageView key={`${current}:${rev}`} dir={dir} code={current} lang={lang} book={book} mutate={mutate} review={review} />}
           </div></div>
         </div>
       </section>
