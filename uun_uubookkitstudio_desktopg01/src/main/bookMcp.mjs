@@ -17,6 +17,8 @@ import { diagramFromMermaid, withDiagram, readDiagrams } from "@uun/uustudio-cor
 import { quoteOf } from "../renderer/src/anchors.js";
 import { coverage, pageStatus, sectionStatus, setTranslation } from "../renderer/src/translation.js";
 import { readTranslations, recordTranslation, readGlossary, setGlossaryTerm } from "./translations.mjs";
+import { readFile } from "node:fs/promises";
+import { startDesign, readDesign, patchDesign, setPicture, removePicture, COLOR_MAP, STYLES, MOTIFS } from "./bookLogoDesign.mjs";
 
 export const SERVER = "book-studio";
 const text = (t) => ({ content: [{ type: "text", text: typeof t === "string" ? t : JSON.stringify(t, null, 2) }] });
@@ -24,7 +26,7 @@ const fail = (t) => ({ content: [{ type: "text", text: t }], isError: true });
 const lsi = (v, lang) => (v && typeof v === "object" ? v[lang] ?? Object.values(v).find(Boolean) ?? "" : v ?? "");
 
 /** Tools that change the book: taken away in Plan mode (reading and the rules stay). */
-export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_set", "page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "image_insert", "coverage_set"];
+export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_set", "page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "image_insert", "coverage_set", "logo_set"];
 export const writeToolNames = () => WRITE_TOOLS.map((t) => `mcp__${SERVER}__${t}`);
 export const RULE_WRITE_TOOLS = ["rules_add", "rules_update"].map((t) => `mcp__${SERVER}__${t}`);
 
@@ -43,7 +45,7 @@ export function replaceOnce(s, search, replace) {
  * The tools for one book folder. `mutate(op, ...args)` changes the model (bookChanges.agentMutate with the journal of the request);
  * `lang()` is the editing language; `onRules()` tells the window the rules changed.
  */
-export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRules = () => {}, onSources = () => {}, annotations = null, images = null }) {
+export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRules = () => {}, onSources = () => {}, annotations = null, images = null, appDir = null, onLogo = () => {} }) {
   const guard = (fn) => async (args) => { try { return await fn(args); } catch (e) { return fail(String(e?.message ?? e)); } };
   const page = z.string().describe("code of the page (from book_outline), or a local id like local:ab12cd34ef56 for a new one");
   const section = z.string().describe("code of the section (from page_get)");
@@ -316,6 +318,43 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
         guard(async ({ id }) => { await annotations.update(dir, id, { status: "resolved" }); return text({ ok: true }); })),
     ];
   }
+  // ---- the logo of the book (bookLogoDesign.mjs): the agent designs it, the author sees it in Graphics and uploads it
+  const logoOut = (d) => { const { version, ...rest } = d; return rest; };
+  tools.push(
+    tool("logo_get", "The design of the book logo (tab Graphics: six pictures 16:9, 3:2, 4:3, 2:3, 10:1, 1:10 per language, drawn from this design) and the options for logo_set.", {},
+      guard(async () => {
+        const model = await readModel(dir);
+        const d = await startDesign(dir, model.book ?? {}, { appDir });
+        return text({ design: logoOut(d), languages: model.book?.languages ?? [], options: { style: STYLES, color: [...Object.keys(COLOR_MAP), "#rrggbb"], motif: MOTIFS }, notes: "style book = flat colour with a motif, a white title (max 3 lines), a white line picture, the company logo and a badge; style plus4u = gradient of the type colour with subtitle, title, generation (gNN), author (2:3) and the picture as a faint icon. Texts are per language ({ en, cs })." });
+      })),
+    tool("logo_set", "Change the design of the book logo. Give only what changes: title / subtitle / author as { <language>: text } (a line break with \\n), generation (\"01\"), badge (e.g. BOOK, COURSE, max 16 chars), color (a type colour or #rrggbb), motif, style. picture: { file: absolute path of an SVG/PNG } or { prompt: what a simple line icon shows } (generated, transparent, drawn white), or null to remove it. company: { file } or null. The author uploads the logo to uuBookKit, not you.", {
+      style: z.enum(STYLES).optional(), title: z.record(z.string()).optional(), subtitle: z.record(z.string()).optional(), author: z.record(z.string()).optional(),
+      generation: z.string().regex(/^\d{0,2}$/).optional(), badge: z.string().max(16).optional(), color: z.string().optional(), motif: z.enum(MOTIFS).optional(),
+      pictureTint: z.enum(["white", "none"]).optional(),
+      picture: z.union([z.object({ file: z.string() }), z.object({ prompt: z.string().min(3) }), z.null()]).optional(),
+      company: z.union([z.object({ file: z.string() }), z.null()]).optional(),
+    }, guard(async ({ picture, company, ...patch }) => {
+      const model = await readModel(dir), book = model.book ?? {};
+      await startDesign(dir, book, { appDir });
+      const before = (await readDesign(dir)) ?? {};
+      for (const k of ["title", "subtitle", "author"]) if (patch[k]) patch[k] = { ...(before[k] ?? {}), ...patch[k] };
+      if (patch.color && !COLOR_MAP[patch.color] && !/^#[0-9a-f]{6}$/i.test(patch.color)) return fail(`Unknown colour ${patch.color}: one of ${Object.keys(COLOR_MAP).join(", ")} or #rrggbb.`);
+      let d = await patchDesign(dir, patch, book);
+      const fileOf = (f) => readFile(path.isAbsolute(f) ? f : path.join(dir, f));
+      if (picture === null) d = await removePicture(dir, "picture");
+      else if (picture?.file) d = await setPicture(dir, "picture", await fileOf(picture.file));
+      else if (picture?.prompt) {
+        if (!images) return fail("Picture generation is not available in this app (the author can turn it on in Settings); give picture.file instead.");
+        const r = await images.generate(dir, { prompt: `${picture.prompt}. A simple flat line icon, white strokes on a transparent background, no text, no frame.`, size: "1024x1024", transparent: true, name: "logo-picture" });
+        if (!r.file) return fail(r.message ?? "No picture was generated.");
+        d = await setPicture(dir, "picture", await readFile(r.file));
+      }
+      if (company === null) d = await removePicture(dir, "company");
+      else if (company?.file) d = await setPicture(dir, "company", await fileOf(company.file), { appDir });
+      onLogo();
+      return text({ ok: true, design: logoOut(d), shown: "The author sees the logo in the tab Graphics → Design the logo." });
+    })),
+  );
   return { tools, server: () => createSdkMcpServer({ name: SERVER, version: "0.1.0", tools }) };
 }
 

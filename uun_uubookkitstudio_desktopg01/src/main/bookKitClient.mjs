@@ -109,6 +109,8 @@ export function createBookKitClient({ baseUri, token, fetch = globalThis.fetch, 
     /** TODO (phase 2, verify on the book): the uuCmd name of the binary list. */
     listBinaries: () => listAll("listBinaries"),
     getLogo: () => get("sys/uuAppWorkspace/productInfo/getLogo"),
+    /** Uploads one logo of the book (setBookLogo: the picture as the multipart field type<16x9|…>, for one language). */
+    setBookLogo: (language, type, data) => postFile("setBookLogo", { language }, { field: `type${type}`, name: `logo-${type}.jpg`, type: "image/jpeg", data }),
     /** All comment threads of the book (or of a page). */
     listCommentThreads: (filter = {}) => listAll("listCommentThreads", filter, 100),
     // ---- writing (only the app calls these, never the agent; phase 6)

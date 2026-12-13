@@ -30,6 +30,7 @@ import { bookImage } from "./bookImages.mjs";
 import { bookPictures } from "./bookPictures.mjs";
 import { courseTarget, previewCourse, downloadCourse, NO_BRANCH } from "./courseSource.mjs";
 import { saveBookLogo, readBookLogo } from "./bookLogo.mjs";
+import { startDesign, designForWindow, patchDesign, setPicture, removePicture, importPlus4uSettings, saveRendered, SIZES as LOGO_SIZES } from "./bookLogoDesign.mjs";
 import { addAssetFile, assetUrl, imageTag, readAsset, downloadImages, saveAsset as saveAssetBuf } from "./bookAssets.mjs";
 import * as imageGen from "@uun/uustudio-core/imageGen";
 import { readFile as readText, writeFile as writeText, mkdir as mkdirp } from "node:fs/promises";
@@ -94,7 +95,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
   const pullImages = async (dir, baseUri) => {
     try { return await downloadImages({ dir, baseUri, download: (c) => client(baseUri).getBinaryData(c), onProgress: (x) => emit("pull:progress", { dir, ...x }) }); } catch (e) { return { error: e.message }; }
   };
-  const sessions = agents ?? createAgentSessions({ emit, changes, root, annotations, images });
+  const sessions = agents ?? createAgentSessions({ emit, changes, root, annotations, images, appDir: userDataDir });
 
   /** GET of a uuCmd of any Plus4U application with the author's token (materials from uuBookKit / uuManagementKit). */
   const uuAppGet = (base) => async (cmd, params = {}) => {
@@ -234,6 +235,57 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       changes.history.clear(dir);
       prepared.delete(dir);
       return true;
+    },
+    // ---- the logo of the book designed here (bookLogoDesign.mjs; drawn in the window, logoDraw.js) and uploaded by the author
+    "logo:design": async (dir) => { dir = await inRoot(dir); await startDesign(dir, (await readModel(dir)).book ?? {}, { appDir: userDataDir }); return designForWindow(dir); },
+    "logo:set": async (dir, patch) => { dir = await inRoot(dir); await patchDesign(dir, patch ?? {}, (await readModel(dir)).book ?? {}); emit("logo:changed", { dir }); return designForWindow(dir); },
+    "logo:pickPicture": async (dir, role) => {
+      dir = await inRoot(dir);
+      const from = await pickImage();
+      if (!from) return null;
+      await setPicture(dir, role, await readText(from), { appDir: userDataDir });
+      emit("logo:changed", { dir });
+      return designForWindow(dir);
+    },
+    "logo:removePicture": async (dir, role) => { dir = await inRoot(dir); await removePicture(dir, role); emit("logo:changed", { dir }); return designForWindow(dir); },
+    "logo:generatePicture": async (dir, { prompt } = {}) => {
+      dir = await inRoot(dir);
+      if (!images) throw new Error(L("Generování obrázků tu není k dispozici.", "Picture generation is not available."));
+      images.reset?.();
+      const r = await images.generate(dir, { prompt: String(prompt ?? ""), size: "1024x1024", transparent: true, name: "logo-picture" });
+      if (!r.file) return { message: r.message };
+      await setPicture(dir, "picture", await readText(r.file));
+      emit("logo:changed", { dir });
+      return designForWindow(dir);
+    },
+    /** The settings file of the Plus4U logo editor (its text, read in the window). */
+    "logo:import": async (dir, text) => {
+      dir = await inRoot(dir);
+      const model = await readModel(dir);
+      await patchDesign(dir, importPlus4uSettings(String(text ?? ""), model.book?.primaryLanguage ?? "en"), model.book ?? {});
+      emit("logo:changed", { dir });
+      return designForWindow(dir);
+    },
+    /** The drawn pictures ({ lang: { type: base64 jpeg } }) into the folder logo/ of the book, which opens. */
+    "logo:save": async (dir, rendered) => { dir = await inRoot(dir); const out = await saveRendered(dir, rendered); reveal(out); return out; },
+    /** Uploads the drawn pictures to uuBookKit (setBookLogo per type and language), then keeps the new logo for the tiles. */
+    "logo:upload": async (dir, rendered) => {
+      dir = await inRoot(dir);
+      const project = await readProject(dir), c = client(project.book.baseUri), done = [];
+      for (const [lang, byType] of Object.entries(rendered ?? {})) {
+        if (!/^[a-z]{2}(-[a-z]{2})?$/i.test(lang)) continue;
+        for (const [type, b64] of Object.entries(byType ?? {})) {
+          if (!LOGO_SIZES[type]) continue;
+          const data = Buffer.from(String(b64), "base64");
+          if (!data.length || data[0] !== 0xff) throw new Error(L(`Logo ${type} (${lang}) není JPEG.`, `The logo ${type} (${lang}) is not a JPEG.`));
+          await c.setBookLogo(lang, type, data);
+          done.push(`${lang}/${type}`);
+        }
+      }
+      logoTried.delete(dir);
+      await saveBookLogo(dir, c).catch(() => null);
+      emit("logo:changed", { dir });
+      return { uploaded: done };
     },
     "projects:order": (dirs) => setProjectOrder(root, dirs),
     "projects:reveal": (dir) => reveal(dir ? dir : root),

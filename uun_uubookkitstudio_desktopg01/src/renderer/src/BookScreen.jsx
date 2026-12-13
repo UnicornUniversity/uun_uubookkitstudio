@@ -299,7 +299,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     switch (view) {
       case "overview": return <BookOverview dir={dir} book={book} lang={lang} ann={ann} onOpenPage={openPage} onOpenView={setView} />;
       case "structure": return <BookStructureView book={book} lang={lang} mutate={rights.edit ? mutate : null} onOpenPage={openPage} />;
-      case "graphics": return <BookGraphics dir={dir} book={book} lang={lang} onOpenPage={openPage} onAsk={ask} />;
+      case "graphics": return <BookGraphics dir={dir} book={book} lang={lang} onOpenPage={openPage} onAsk={ask} canPublish={rights.publish} />;
       case "states": return <BookStates book={book} lang={lang} onSetState={async (codes, state) => Boolean(await mutate("setStates", codes, state))} onOpenPage={openPage} />;
       case "history": return <BookHistory dir={dir} lang={lang} onOpenPage={openPage} onChanged={() => { load(); setRev((x) => x + 1); }} />;
       case "rules": return <RulesView dir={dir} />;
