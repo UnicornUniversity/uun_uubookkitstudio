@@ -42,7 +42,7 @@ export default function SourcesPanel({ dir, pages = [], lang, onOpenPage }) {
       <p className="mute">{t("Agent z nich píše stránky a ověřuje fakta. Prezentace (pptx) čte po snímcích i s poznámkami. Soubory můžete také přetáhnout do chatu.", "The agent writes pages from them and checks facts. A presentation (pptx) is read slide by slide with its notes. You can also drop files into the chat.")}</p>
       {preview && <LinkPreview url={preview} onCancel={() => setPreview(null)} onAdd={(picked) => { setPreview(null); addLink(picked); }} />}
       <form className="cv-row" onSubmit={(e) => { e.preventDefault(); if (url.trim()) addLink(); }}>
-        <input className="field grow" value={url} placeholder={t("Odkaz na knihu uuBookKit, kurz uuCourseKit (s ?bid=), dokument uuManagementKit nebo webovou stránku", "Link to a uuBookKit book, a uuCourseKit course (with ?bid=), a uuManagementKit document or a web page")} onChange={(e) => setUrl(e.target.value)} />
+        <input className="field grow" value={url} placeholder={t("Odkaz na knihu uuBookKit, kurz uuCourseKit (s ?bid= nebo ?id=), dokument uuManagementKit nebo webovou stránku", "Link to a uuBookKit book, a uuCourseKit course (with ?bid= or ?id=), a uuManagementKit document or a web page")} onChange={(e) => setUrl(e.target.value)} />
         <button type="submit" disabled={busy || !url.trim()}>{t("Přidat odkaz", "Add link")}</button>
       </form>
       {!list ? <p className="mute">{t("Načítám…", "Loading…")}</p> : list.length === 0 ? <p className="mute">{t("Zatím žádné podklady.", "No materials yet.")}</p> : (

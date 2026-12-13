@@ -31,6 +31,8 @@ test("courseTarget reads the base and the branch", () => {
   assert.deepEqual(c, { base: "https://uuapp.plus4u.net/uu-coursekit-maing02/78462435-a9265f297b4c4b17a18db8a4bdb26034", bid: BID });
   assert.equal(courseTarget("https://uuapp.plus4u.net/uu-coursekit-maing02/a9265f297b4c4b17a18db8a4bdb26034/home").bid, null);
   assert.equal(courseTarget(`https://uuapp.plus4u.net/uu-coursekit-maing02/a9265f297b4c4b17a18db8a4bdb26034/branch?id=${BID}`).bid, BID);
+  assert.equal(courseTarget(`https://uuapp.plus4u.net/uu-coursekit-maing02/a9265f297b4c4b17a18db8a4bdb26034/courseMenu?id=${BID}`).bid, BID);
+  assert.equal(courseTarget(`https://uuapp.plus4u.net/uu-coursekit-maing02/a9265f297b4c4b17a18db8a4bdb26034/home?id=xyz&bid=${BID}`).bid, BID);
   assert.equal(courseTarget("https://uuapp.plus4u.net/uu-bookkit-maing01/a9265f297b4c4b17a18db8a4bdb26034"), null);
 });
 

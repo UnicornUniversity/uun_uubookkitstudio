@@ -116,7 +116,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     let r;
     if (src.kind === "coursekit") {
       const c = courseTarget(src.url); if (!c) throw new Error("Not an address of a uuCourseKit course.");
-      if (!c.bid) throw new Error(L("Adresa nemá větev kurzu: otevřete kurz v uuCourseKit a zkopírujte adresu s ?bid=…", NO_BRANCH));
+      if (!c.bid) throw new Error(L("Adresa nemá větev kurzu: otevřete kurz v uuCourseKit a zkopírujte adresu s ?bid=… (nebo ?id=…)", NO_BRANCH));
       const lang = (await readModel(dir).catch(() => null))?.book?.primaryLanguage ?? null;
       r = await downloadCourse(uuAppGet(c.base), { bid: c.bid, lang, only, onProgress, t: L });
       if (!r.pages && r.failed.length) throw new Error(r.failed[0].error);
@@ -448,7 +448,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     "sources:preview": async (url) => {
       const u = String(url ?? "").trim(), kind = linkKind(u);
       if (kind === "bookkit") { const base = bookBase(u); if (!base) throw new Error(L("Neplatná adresa knihy uuBookKit.", "Not an address of a uuBookKit book.")); return { kind, ...(await previewBook(uuAppGet(base))) }; }
-      if (kind === "coursekit") { const c = courseTarget(u); if (!c) throw new Error(L("Neplatná adresa kurzu uuCourseKit.", "Not an address of a uuCourseKit course.")); if (!c.bid) throw new Error(L("Adresa nemá větev kurzu: otevřete kurz v uuCourseKit a zkopírujte adresu s ?bid=…", NO_BRANCH)); return { kind, ...(await previewCourse(uuAppGet(c.base), { bid: c.bid })) }; }
+      if (kind === "coursekit") { const c = courseTarget(u); if (!c) throw new Error(L("Neplatná adresa kurzu uuCourseKit.", "Not an address of a uuCourseKit course.")); if (!c.bid) throw new Error(L("Adresa nemá větev kurzu: otevřete kurz v uuCourseKit a zkopírujte adresu s ?bid=… (nebo ?id=…)", NO_BRANCH)); return { kind, ...(await previewCourse(uuAppGet(c.base), { bid: c.bid })) }; }
       if (kind === "managementkit") { const t = mkTarget(u); if (!t) throw new Error(L("Neplatná adresa dokumentu uuManagementKit.", "Not an address of a uuManagementKit document.")); return { kind, ...(await previewMkDocument(uuAppGet(t.base), { oid: t.oid })) }; }
       return { kind, title: u, pages: [] };
     },

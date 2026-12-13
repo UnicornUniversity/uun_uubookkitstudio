@@ -1,5 +1,5 @@
 // A uuCourseKit course as a study material of a book (a book written for a course that exists): the branch of the course (?bid= in the
-// address, as uuCourseKit Studio needs it) is read as text — blocks, topics and lessons with their knowledge cards and questions. Reads
+// address: ?bid= or ?id=) is read as text — blocks, topics and lessons with their knowledge cards and questions. Reads
 // only (branch/load, branch/loadStructure, lesson/loadContentByBidAndOid), with the author's sign-in, through `get(cmd, params)`.
 import { uu5ToText } from "@uun/uustudio-core/bookDownload";
 
@@ -12,12 +12,13 @@ export function courseTarget(url) {
   let bid = null;
   try {
     const u = new URL(String(url).trim());
-    bid = u.searchParams.get("bid") ?? (/\/branch$/.test(u.pathname) ? u.searchParams.get("id") : null);
+    // ?bid= on the pages of a course, ?id= on the branch page (and in addresses copied elsewhere): both are the branch
+    bid = [u.searchParams.get("bid"), u.searchParams.get("id")].find((x) => x && /^[0-9a-f]{24}$/i.test(x)) ?? null;
   } catch { /* not a URL */ }
   return { base, bid: bid && /^[0-9a-f]{24}$/i.test(bid) ? bid : null };
 }
 
-export const NO_BRANCH = "The address has no branch of the course: open the course in uuCourseKit and copy the address with ?bid=…";
+export const NO_BRANCH = "The address has no branch of the course: open the course in uuCourseKit and copy the address with ?bid=… (or ?id=…)";
 
 /** The text of an LSI value ({ cs, en } or a string) in `lang`, else in `primary`, else the first one there is. */
 function lsi(v, lang, primary) {
