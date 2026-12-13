@@ -6,14 +6,14 @@ const CHANNELS = new Set([
   "app:info", "app:menuContext", "app:setLang", "theme:set",
   "account:status", "account:login", "account:logout", "account:cancelLogin", "account:reopenLogin", "account:photo",
   "projects:list", "projects:order", "projects:reveal", "projects:peek", "projects:create",
-  "book:open", "book:page", "book:pull", "book:mutate", "book:undo", "book:redo", "book:history", "book:entities",
+  "book:open", "book:page", "book:pull", "publish:prepare", "publish:takeTheirs", "publish:replan", "publish:run", "comments:plan", "comments:send", "book:mutate", "book:undo", "book:redo", "book:history", "book:entities",
   "uu5:check", "journal:list", "journal:groupEntry", "journal:revert", "snapshots:list",
   "agent:models", "agent:available", "agent:limits", "agent:chats", "agent:newChat", "agent:switchChat", "agent:deleteChat", "agent:plans", "agent:saveEntries", "agent:send", "agent:stop",
   "chat:saveImages", "chat:readImage",
   "sources:list", "sources:addFiles", "sources:addPaths", "sources:read", "sources:refresh", "sources:addLink", "sources:preview", "sources:remove", "sources:open",
   "rules:get", "rules:set", "rules:add", "rules:update",
 ]);
-const EVENTS = new Set(["auth:signing", "auth:browser", "account:changed", "pull:progress", "book:changed", "menu:action", "agent:event", "agent:availability", "sources:changed", "sources:progress", "rules:changed", "journal:changed", "annotations:changed"]);
+const EVENTS = new Set(["auth:signing", "auth:browser", "account:changed", "pull:progress", "publish:progress", "book:changed", "menu:action", "agent:event", "agent:availability", "sources:changed", "sources:progress", "rules:changed", "journal:changed", "annotations:changed"]);
 
 contextBridge.exposeInMainWorld("studio", {
   async call(channel, ...args) {

@@ -2121,3 +2121,29 @@ body[data-glass] .bk-card { background: var(--glass-thick); border-color: var(--
 .bk-review-text { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
 .bk-review-quote { font-style: italic; overflow-wrap: anywhere; }
 .bk-review-meta { font-size: 11.5px; white-space: nowrap; }
+
+/* ---- publish (PublishPanel.jsx) ---- */
+.pb-head { display: flex; align-items: center; gap: 8px; }
+.pb-head h2 { font-size: 18px; margin: 0; }
+.pb-sec { display: flex; flex-direction: column; gap: 4px; }
+.pb-sec h3 { font-size: 14px; margin: 0 0 4px; display: flex; align-items: center; gap: 6px; }
+.pb-row { display: flex; align-items: center; gap: 8px; }
+.pb-line { margin: 2px 10px; font-size: 13px; }
+.pb-error { color: #c94a4a; display: flex; gap: 6px; align-items: center; }
+.pb-result { border: 1px solid color-mix(in srgb, #1e9e5a 45%, var(--line)); background: color-mix(in srgb, #1e9e5a 8%, var(--panel)); border-radius: 12px; padding: 12px 14px; display: flex; flex-direction: column; gap: 4px; }
+.pb-result.bad { border-color: color-mix(in srgb, #c94a4a 45%, var(--line)); background: color-mix(in srgb, #c94a4a 7%, var(--panel)); }
+.pb-result p { margin: 0; font-size: 13px; }
+.pb-conflict { border: 1px solid color-mix(in srgb, #e0a030 55%, var(--line)); background: color-mix(in srgb, #e0a030 7%, var(--panel)); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.pb-conflict > p { margin: 0; font-size: 12.5px; }
+.pb-sides { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pb-sides > div { border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; background: var(--bg); font-size: 13px; }
+.pb-sides p { margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pb-diff { white-space: pre-wrap; font-size: 13px; line-height: 1.55; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0; max-height: 320px; overflow: auto; }
+.pb-diff del { background: color-mix(in srgb, #c94a4a 18%, transparent); color: inherit; }
+.pb-diff ins { background: color-mix(in srgb, #1e9e5a 20%, transparent); text-decoration: none; }
+.pb-comments { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--panel); display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; font-size: 13px; }
+.pb-sendbox { display: flex; flex-direction: column; gap: 4px; }
+.pb-sendbox p { margin: 0; }
+.pubbtn.on { background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.pb-row.pb-end { justify-content: flex-end; }
+.pb-row > .grow, .pb-head > .grow { flex: 1; }

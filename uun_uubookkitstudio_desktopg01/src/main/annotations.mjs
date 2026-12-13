@@ -174,6 +174,34 @@ export function createAnnotations({ onChanged = () => {}, whoAmI = async () => (
         return { result: n, pages: [...pages], write: n > 0 };
       });
     },
+    /**
+     * Records what "Odeslat do uuBookKit" made of an annotation: { bookThreadId?, commentPoint?, messages: { oldId: commentId }, closed? }.
+     * Sent messages take the id of their comment ("bk-<id>"), so the next pull does not import them twice.
+     */
+    markSent(dir, id, { bookThreadId, commentPoint, messages = {}, closed = false } = {}) {
+      return change(dir, (data) => {
+        const a = find(data, id);
+        a.origin = { ...(a.origin ?? {}), ...(bookThreadId ? { bookThreadId } : {}), ...(commentPoint ? { commentPoint } : {}), ...(closed ? { closed: true } : {}), sentAt: now() };
+        for (const m of a.thread) if (messages[m.id]) m.id = `bk-${messages[m.id]}`;
+        a.updatedAt = now();
+        return { result: a, pages: [a.page] };
+      });
+    },
+    /** Rewrites local page / section codes (after a publish gave them codes in uuBookKit). */
+    remap(dir, map) {
+      const m = map instanceof Map ? map : new Map(Object.entries(map ?? {}));
+      if (!m.size) return Promise.resolve(0);
+      return change(dir, (data) => {
+        let n = 0;
+        const pages = new Set();
+        for (const a of data.items) {
+          const p = m.get(a.page) ?? a.page, s = m.get(a.section) ?? a.section;
+          if (p !== a.page || s !== a.section) { a.page = p; a.section = s; n++; pages.add(p); }
+        }
+        for (const [from, to] of m) if (data.reviewed[from]) { data.reviewed[to] = data.reviewed[from]; delete data.reviewed[from]; }
+        return { result: n, pages: [...pages], write: n > 0 };
+      });
+    },
     /** Imports comment threads of uuBookKit (a pull) into annotations; replies already imported are not repeated. → counts. */
     importThreads(dir, threads) {
       return change(dir, async (data) => {

@@ -227,3 +227,17 @@ end, changed and moved to the trash; the structure was checked to be back to 288
 | `UuBookKit.Review.CommentPoint code="<hexa32>"` inside an `Lsi.Item` | accepted and kept as written |
 | `UuContentKit.Links.Link src='<pageCode>'` inside `Uu5RichTextBricks.Block uu5String` | accepted and kept |
 | `trashPage { code }` | the page leaves the structure, neighbours are relinked (`next` of the previous page back to `""`) |
+
+## Publish (phase 6, 2026-12-13)
+
+`sync/publish.mjs` publishes with the calls above; tested against a simulated uuBookKit (`test/fixtures/fakeBookKit.mjs`), **not yet
+on the test book** (the Plus4U sign-in of the plugin had expired). To verify on `83e4c207…` before relying on it:
+
+- `updatePage { code, previous, next, moveBranch: false, indent }` as the move of one page (the studio moves page by page in reading
+  order instead of one `updateBookStructure`, so a wrong call can misplace one page, never drop pages from the navigation);
+- `addPage { previous }` in the middle of the book (verified only at the end);
+- `updatePage { sectionOrderList }`;
+- `updateBook { desc: { content, sys.rev } }`; other book texts and page `desc` are not published (shown as "cannot be published");
+- comment threads: `createCommentThread` dtoOut (`id`, `commentList[0].id`), the key of the thread id in `addComment` /
+  `closeCommentThread` (the client tries `id`, `commentThreadId`, `threadId` and keeps the one accepted), a `CommentPoint` with single
+  quotes inside a `uu5String="…"` attribute of a RichText block.

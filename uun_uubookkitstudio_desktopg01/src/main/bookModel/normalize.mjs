@@ -106,6 +106,9 @@ export function normalizeRemote({ workspace, structure, pages }) {
   return { model, meta };
 }
 
+/** The base of an entity as pull and publish keep it in remote.json: the hash, and the value itself except for sections (big). */
+export const baseEntry = (key, value, meta = {}) => ({ ...meta, hash: hashOf(value), ...(String(key).startsWith("section/") ? {} : { base: value }) });
+
 /** Every entity of a model by its key: { "book": …, "structure": […], "page/<code>": …, "section/<page>/<code>": … }. */
 export function entityMap(model) {
   const out = {};

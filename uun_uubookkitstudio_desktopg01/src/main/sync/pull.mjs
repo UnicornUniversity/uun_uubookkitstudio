@@ -2,7 +2,7 @@
 // A pull does not merge local changes: when the working state differs from the last pull, a "before-pull" version keeps it, so nothing
 // is lost. The "pull" version is the base of the local changes (remote.json baseSnapshot) for the three-way publish.
 import { createSnapshot } from "@uun/uustudio-core/snapshots";
-import { normalizeRemote, entityMap, hashOf, keyOf } from "../bookModel/normalize.mjs";
+import { normalizeRemote, entityMap, hashOf, keyOf, baseEntry } from "../bookModel/normalize.mjs";
 import { validateEntity } from "../bookModel/schemas.mjs";
 import { readModel, writeModel, readProject, readRemote, writeRemote, CONTENT_PARTS } from "../bookStore.mjs";
 
@@ -72,7 +72,7 @@ export async function pull({ dir, client, onProgress = () => {}, now = () => new
   onProgress({ step: "write" });
   await writeModel(dir, model);
   const pulledAt = now().toISOString();
-  const entities = Object.fromEntries(Object.entries(entityMap(model)).map(([k, e]) => [k, { ...(meta[k] ?? {}), hash: hashOf(e) }]));
+  const entities = Object.fromEntries(Object.entries(entityMap(model)).map(([k, e]) => [k, baseEntry(k, e, meta[k] ?? {})]));
   const snapshot = await createSnapshot(dir, { kind: "pull", label: "pull", now: now(), parts: CONTENT_PARTS, counts: async () => counts(model) });
   await writeRemote(dir, { baseUri: project.book.baseUri, awid: project.book.awid, pulledAt, bookName: model.book?.name ?? null, book: meta.book, structure: meta.structure, entities, baseSnapshot: snapshot.id });
   onProgress({ step: "done" });

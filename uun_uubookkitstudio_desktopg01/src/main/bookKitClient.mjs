@@ -79,6 +79,19 @@ export function createBookKitClient({ baseUri, token, fetch = globalThis.fetch, 
     return out;
   }
 
+  // The key of the thread id in addComment / closeCommentThread is not documented in the model (docs/bookkit-model.md, Comment threads):
+  // tried in this order, and the one uuBookKit accepts is kept for the rest of the session.
+  const THREAD_KEYS = ["id", "commentThreadId", "threadId"];
+  let threadKey = null;
+  async function postThread(cmd, id, rest) {
+    for (const key of threadKey ? [threadKey] : THREAD_KEYS) {
+      try { const r = await post(cmd, { [key]: id, ...rest }); threadKey = key; return r; } catch (e) {
+        if (threadKey || !/invalidDtoIn|invalidKeys|missingKey|commentThreadDoesNotExist/i.test(`${e.code ?? ""} ${e.message}`) || key === THREAD_KEYS.at(-1)) throw e;
+      }
+    }
+    throw new Error(`${cmd}: no thread id key accepted`);
+  }
+
   return {
     baseUri, get, post, listAll, getBinaryData, postFile,
     // ---- reading
@@ -103,5 +116,9 @@ export function createBookKitClient({ baseUri, token, fetch = globalThis.fetch, 
     updatePageSection: (page, code, content, rev) => post("updatePageSection", { page, code, content, sys: { rev } }),
     unlockPageSection: (page, code) => post("unlockPageSection", { page, code }),
     trashPageSection: (page, code) => post("trashPageSection", { page, code }),
+    // ---- comments (the optional step "Odeslat do uuBookKit")
+    createCommentThread: (dto) => post("createCommentThread", dto),
+    addComment: (id, content) => postThread("addComment", id, { content }),
+    closeCommentThread: (id) => postThread("closeCommentThread", id, {}),
   };
 }

@@ -1,0 +1,241 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { createProject } from "../src/main/projects.mjs";
+import { pull, localChanges } from "../src/main/sync/pull.mjs";
+import { preparePublish, publish, takeRemote, structureMoves, targetStructure, three, remapModel } from "../src/main/sync/publish.mjs";
+import { createBookChanges } from "../src/main/bookChanges.mjs";
+import { readModel, readRemote } from "../src/main/bookStore.mjs";
+import { fakeBookKit } from "./fixtures/fakeBookKit.mjs";
+
+const AWID = "8962d5830fac414698f0d1ade5b2ca2c";
+const lsi = (en) => `<uu5string/><UU5.Bricks.Lsi><UU5.Bricks.Lsi.Item language="en">${en}</UU5.Bricks.Lsi.Item></UU5.Bricks.Lsi>`;
+
+async function setup() {
+  const root = await mkdtemp(path.join(os.tmpdir(), "bookstudio-pub-"));
+  const p = await createProject({ root, name: "Backend", bookUrl: `https://uuapp.plus4u.net/uu-bookkit-maing01/${AWID}/` });
+  const server = fakeBookKit();
+  await pull({ dir: p.dir, client: server });
+  const changes = createBookChanges({ log: { warn() {} } });
+  return { root, dir: p.dir, server, changes, done: () => rm(root, { recursive: true, force: true }) };
+}
+
+test("three-way and structure moves", () => {
+  assert.equal(three(1, 1, 1), "same");
+  assert.equal(three(1, 2, 1), "push");
+  assert.equal(three(1, 1, 2), "incoming");
+  assert.equal(three(1, 2, 3), "conflict");
+  assert.equal(three(1, 2, 2), "same");
+  assert.equal(three(undefined, 2, 3), "conflict");
+  const s = (codes, indent = {}) => codes.map((c) => ({ code: c, indent: indent[c] ?? 0, visible: true }));
+  assert.deepEqual(structureMoves(s(["a", "b", "c", "d"]), s(["a", "b", "c", "d"])), []);
+  // d moves after a; nothing else needs to move
+  assert.deepEqual(structureMoves(s(["a", "b", "c", "d"]), s(["a", "d", "b", "c"])), [{ code: "d", moved: true, previous: "a", next: "b" }]);
+  // to the top: no previous
+  assert.deepEqual(structureMoves(s(["a", "b"]), s(["b", "a"])), [{ code: "b", moved: true, previous: "", next: "a" }]);
+  assert.deepEqual(structureMoves(s(["a", "b"]), s(["a", "b"], { b: 1 })), [{ code: "b", moved: false, indent: 1 }]);
+  // a page new in uuBookKit (x) keeps its place after its predecessor; a page removed here (c) is left out
+  assert.deepEqual(targetStructure({ local: s(["b", "a"]), remote: s(["a", "x", "b", "c"]), baseCodes: new Set(["a", "b", "c"]) }).map((t) => t.code), ["b", "a", "x"]);
+  const m = remapModel({ book: { home: "local:aaaaaaaaaaaa" }, structure: [{ code: "local:aaaaaaaaaaaa", indent: 0 }], page: { "local:aaaaaaaaaaaa": { code: "local:aaaaaaaaaaaa", sectionOrderList: ["local:bbbbbbbbbbbb"] } }, section: { "local:aaaaaaaaaaaa/local:bbbbbbbbbbbb": { page: "local:aaaaaaaaaaaa", code: "local:bbbbbbbbbbbb", content: "<uu5string/><Link src='local:aaaaaaaaaaaa'/>" } } }, new Map([["local:aaaaaaaaaaaa", "123"], ["local:bbbbbbbbbbbb", "f".repeat(32)]]));
+  assert.equal(m.book.home, "123");
+  assert.deepEqual(m.page["123"].sectionOrderList, ["f".repeat(32)]);
+  assert.equal(m.section[`123/${"f".repeat(32)}`].content, "<uu5string/><Link src='123'/>");
+});
+
+test("publish: round trip after a pull is an empty plan", async () => {
+  const t = await setup();
+  try {
+    const { plan } = await preparePublish({ dir: t.dir, client: t.server });
+    assert.deepEqual(plan.items, []);
+    assert.deepEqual(plan.conflicts, []);
+    assert.deepEqual(plan.blocked, []);
+  } finally { await t.done(); }
+});
+
+test("publish: new page with sections and a link, edits, rename, state, moves, section add/remove — then nothing left", async () => {
+  const t = await setup();
+  try {
+    const { dir, changes, server } = t;
+    const S2 = "a0000000000000000000000000000002", S3 = "a0000000000000000000000000000003";
+    const np = (await changes.mutate(dir, "addPage", { name: "Rate limiting", after: "56486211", child: true })).result;
+    const s1 = (await changes.mutate(dir, "addSection", np, { content: lsi("First.") })).result;
+    await changes.mutate(dir, "addSection", np, { content: lsi("Second.") });
+    await changes.mutate(dir, "updateSection", "56486211", S2, lsi(`See <UuContentKit.Links.Link src='${np}'>limits</UuContentKit.Links.Link>.`));
+    await changes.mutate(dir, "removeSection", "56486211", S3);
+    await changes.mutate(dir, "addSection", "home", { content: lsi("Hello."), index: 0 });
+    await changes.mutate(dir, "updatePage", "49289762", { name: "Architecture", lang: "en" });
+    await changes.mutate(dir, "setStates", ["49289762", "18037430"], "closed");
+    await changes.mutate(dir, "movePage", "18037430", { index: 1, indent: 0 });
+    await changes.mutate(dir, "setVisible", ["49289762"], true);
+
+    const { plan } = await preparePublish({ dir, client: server });
+    assert.deepEqual(plan.conflicts, []);
+    assert.deepEqual(plan.blocked, []);
+    assert.deepEqual(plan.summary, { addPage: 1, move: plan.summary.move, pageFields: 1, states: 1, updateSection: 1, addSection: 1, trashSection: 1, orderSections: 2 });
+    assert.ok(plan.summary.move >= 1);
+
+    const remaps = [];
+    const r = await publish({ dir, client: server, plan, onRemap: async (m) => remaps.push(...m) });
+    assert.deepEqual(r.failed, []);
+    const code = r.remap[np];
+    assert.match(code, /^\d+$/);
+    // in "uuBookKit": the page is a child of 56486211, filled the auto section and added the second one, the link points at its code
+    const order = server.order.map((o) => o.code);
+    assert.deepEqual(order, ["home", "18037430", "56486211", code, "49289762"]);
+    assert.equal(server.order.find((o) => o.code === code).indent, 1);
+    assert.deepEqual(server.pages[code].body.map((s) => s.content), [lsi("First."), lsi("Second.")]);
+    assert.equal(server.calls.filter((c) => c.cmd === "addPage").length, 1);
+    assert.match(server.pages["56486211"].body[0].content, new RegExp(`src='${code}'`));
+    assert.deepEqual(server.pages["56486211"].body.map((s) => s.code), [S2]);
+    assert.equal(server.pages.home.body[0].content, lsi("Hello."));
+    assert.deepEqual(server.pages["49289762"].name, { en: "Architecture" });
+    assert.equal(server.pages["18037430"].state, "closed");
+    assert.equal(server.order.find((o) => o.code === "49289762").visible, true);
+    // every write held the lock only around the update
+    const locks = server.calls.filter((c) => c.cmd === "lockPageSection").length, unlocks = server.calls.filter((c) => c.cmd === "unlockPageSection").length;
+    assert.equal(locks, unlocks);
+    // locally: codes rewritten, nothing left to publish
+    const m = await readModel(dir);
+    assert.ok(m.page[code] && !m.page[np]);
+    assert.equal(m.section[`${code}/${server.pages[code].body[0].code}`].content, lsi("First."));
+    assert.ok(remaps.some(([k]) => k === s1));
+    assert.deepEqual(localChanges(m, await readRemote(dir)), []);
+    const again = await preparePublish({ dir, client: server });
+    assert.deepEqual(again.plan.items, []);
+  } finally { await t.done(); }
+});
+
+test("publish: a conflict on a section, field-level page merge, incoming changes, mine / theirs, invalid uu5 blocked", async () => {
+  const t = await setup();
+  try {
+    const { dir, changes, server } = t;
+    const S2 = "a0000000000000000000000000000002", S4 = "a0000000000000000000000000000004";
+    await changes.mutate(dir, "updateSection", "56486211", S2, lsi("Mine."));
+    server.colleague.setSection("56486211", S2, lsi("Theirs."));
+    // a rename here and a state change there do not clash
+    await changes.mutate(dir, "updatePage", "home", { name: "Start", lang: "en" });
+    server.colleague.setState("home", "test");
+    // a broken section is not published
+    await changes.mutate(dir, "updateSection", "49289762", S4, "<uu5string/><UU5.Bricks.Lsi>broken");
+
+    let { plan } = await preparePublish({ dir, client: server });
+    assert.deepEqual(plan.conflicts.map((c) => c.key), [`section/56486211/${S2}`]);
+    assert.deepEqual(plan.blocked.map((b) => [b.key, b.reason]), [[`section/49289762/${S4}`, "invalidUu5"]]);
+    assert.deepEqual(plan.items.map((i) => i.op), ["pageFields"]);
+    assert.ok(plan.incoming.some((i) => i.key === "page/home#state" || i.key === "page/home"));
+
+    // the conflict for mine: pushed over the colleague's version
+    ({ plan } = await preparePublish({ dir, client: server, resolutions: { [`section/56486211/${S2}`]: "mine" } }));
+    assert.deepEqual(plan.items.map((i) => i.op).sort(), ["pageFields", "updateSection"]);
+    const r = await publish({ dir, client: server, plan });
+    assert.deepEqual(r.failed, []);
+    assert.equal(server.pages["56486211"].body[0].content, lsi("Mine."));
+    const m = await readModel(dir);
+    assert.deepEqual(m.page.home.name, { en: "Start" });
+    assert.equal(m.page.home.state, "test"); // came in
+    // the broken section stays local and unpublished
+    assert.equal(m.section[`49289762/${S4}`].content, "<uu5string/><UU5.Bricks.Lsi>broken");
+    assert.deepEqual(localChanges(m, await readRemote(dir)), [`section/49289762/${S4}`]);
+
+    // theirs: a conflict taken from uuBookKit
+    await changes.mutate(dir, "updateSection", "56486211", S2, lsi("Mine again."));
+    server.colleague.setSection("56486211", S2, lsi("Theirs again."));
+    const prep = await preparePublish({ dir, client: server });
+    assert.equal(prep.plan.conflicts.length, 1);
+    await takeRemote({ dir, remote: prep.remote, key: prep.plan.conflicts[0].key });
+    assert.equal((await readModel(dir)).section[`56486211/${S2}`].content, lsi("Theirs again."));
+    const after = await preparePublish({ dir, client: server });
+    assert.deepEqual(after.plan.conflicts, []);
+  } finally { await t.done(); }
+});
+
+test("publish: a section changed in uuBookKit between the plan and the run fails as a conflict, the rest goes on", async () => {
+  const t = await setup();
+  try {
+    const { dir, changes, server } = t;
+    const S2 = "a0000000000000000000000000000002";
+    await changes.mutate(dir, "updateSection", "56486211", S2, lsi("Mine."));
+    await changes.mutate(dir, "updatePage", "home", { name: "Start", lang: "en" });
+    const { plan } = await preparePublish({ dir, client: server });
+    server.colleague.setSection("56486211", S2, lsi("Sneaky."));
+    const r = await publish({ dir, client: server, plan });
+    assert.equal(r.failed.length, 1);
+    assert.equal(r.failed[0].error.conflict, true);
+    assert.equal(server.pages["56486211"].body[0].content, lsi("Sneaky."));
+    assert.deepEqual(server.pages.home.name, { en: "Start" });
+    // the local edit stays and is now a conflict
+    const m = await readModel(dir);
+    assert.equal(m.section[`56486211/${S2}`].content, lsi("Mine."));
+    const next = await preparePublish({ dir, client: server });
+    assert.deepEqual(next.plan.conflicts.map((c) => c.key), [`section/56486211/${S2}`]);
+  } finally { await t.done(); }
+});
+
+test("publish: a page removed here is trashed; one removed there with local edits is a conflict", async () => {
+  const t = await setup();
+  try {
+    const { dir, changes, server } = t;
+    await changes.mutate(dir, "removePage", "18037430");
+    const { plan } = await preparePublish({ dir, client: server });
+    assert.deepEqual(plan.items.map((i) => i.op), ["trashPage"]);
+    await publish({ dir, client: server, plan });
+    assert.ok(server.pages["18037430"].deleted);
+    assert.deepEqual(server.order.map((o) => o.code), ["home", "56486211", "49289762"]);
+    assert.deepEqual(localChanges(await readModel(dir), await readRemote(dir)), []);
+  } finally { await t.done(); }
+});
+
+test("comments to uuBookKit: CommentPoint after the quote, thread with the quote, replies, close; re-import adds nothing", async () => {
+  const { createAnnotations } = await import("../src/main/annotations.mjs");
+  const { planComments, sendComments } = await import("../src/main/sync/sendComments.mjs");
+  const t = await setup();
+  try {
+    const { dir, server, changes } = t;
+    const S2 = "a0000000000000000000000000000002", S4 = "a0000000000000000000000000000004";
+    const ann = createAnnotations({ whoAmI: async () => ({ name: "Me", uuIdentity: "6-11-1" }) });
+    const a = await ann.add(dir, { kind: "comment", page: "56486211", section: S2, lang: "en", quote: "architecture", body: "Link the right page?", color: "yellow" });
+    await ann.reply(dir, a.id, "And a second thought.");
+    await ann.add(dir, { kind: "highlight", page: "56486211", section: S2, lang: "en", quote: "See" }); // stays in the studio
+    await ann.add(dir, { kind: "comment", page: "56486211", section: S2, lang: "en", quote: "See", body: "only me", visibility: "me" });
+    const dirty = await ann.add(dir, { kind: "task", page: "49289762", section: S4, lang: "en", quote: "Part one.", body: "Fix" });
+    await changes.mutate(dir, "updateSection", "49289762", S4, lsi("Part one. Changed."));
+
+    const model = await readModel(dir);
+    let plan = planComments({ items: (await ann.list(dir)).items, model, changed: localChanges(model, await readRemote(dir)) });
+    assert.deepEqual(plan.create.map((c) => c.id), [a.id]);
+    assert.deepEqual(plan.blocked.map((b) => [b.id, b.reason]), [[dirty.id, "sectionChanged"]]);
+
+    const r = await sendComments({ dir, client: server, plan, annotations: ann });
+    assert.deepEqual(r.failed, []);
+    assert.equal(r.created, 1);
+    const content = server.pages["56486211"].body[0].content;
+    const point = server.threads[0].commentPoint;
+    assert.match(content, new RegExp(`architecture<UuBookKit\\.Review\\.CommentPoint code='${point}'/>`));
+    assert.equal(server.threads[0].commentList.length, 2);
+    assert.match(server.threads[0].commentList[0].content, /„architecture“ \[Ověřit\]<br\/><br\/>Link the right page\?/);
+    // the section stays in sync, the annotation knows its thread
+    const m = await readModel(dir);
+    assert.equal(m.section[`56486211/${S2}`].content, content);
+    assert.deepEqual(localChanges(m, await readRemote(dir)), [`section/49289762/${S4}`]);
+    let sent = (await ann.list(dir)).items.find((x) => x.id === a.id);
+    assert.equal(sent.origin.bookThreadId, server.threads[0].id);
+    assert.ok(sent.thread.every((x) => x.id.startsWith("bk-")));
+    assert.deepEqual(await ann.importThreads(dir, server.threads), { added: 0, updated: 0 });
+
+    // a reply and resolving go as addComment / closeCommentThread
+    await ann.reply(dir, a.id, "Done.");
+    await ann.update(dir, a.id, { status: "resolved" });
+    plan = planComments({ items: (await ann.list(dir)).items, model: await readModel(dir) });
+    assert.deepEqual([plan.create.length, plan.replies.length, plan.close.length], [1, 1, 1]); // the task's section is not dirty for this call
+    plan.create = [];
+    const r2 = await sendComments({ dir, client: server, plan, annotations: ann });
+    assert.deepEqual([r2.replied, r2.closed, r2.failed.length], [1, 1, 0]);
+    assert.equal(server.threads[0].commentList.length, 3);
+    assert.equal(server.threads[0].active, false);
+    sent = (await ann.list(dir)).items.find((x) => x.id === a.id);
+    assert.equal(sent.origin.closed, true);
+    assert.deepEqual(planComments({ items: [sent], model: await readModel(dir) }), { create: [], replies: [], close: [], blocked: [] });
+  } finally { await t.done(); }
+});

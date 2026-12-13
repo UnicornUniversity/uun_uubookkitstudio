@@ -15,6 +15,7 @@ import { useAgentAvailable } from "@uun/uustudio-ui/agentAvailability.js";
 import { bookChatProfile } from "./chatProfile.js";
 import { bookPlanModel } from "./BookPlanStructure.jsx";
 import SourcesPanel from "./SourcesPanel.jsx";
+import PublishPanel, { CommentsToBook } from "./PublishPanel.jsx";
 import { useAnnotations, ReviewPanel, askText, isOpen } from "./Review.jsx";
 
 const STEP = { comments: t("komentáře", "comments"), book: t("kniha", "book"), structure: t("struktura", "structure"), pages: t("stránky", "pages"), write: t("ukládám", "saving"), done: t("hotovo", "done") };
@@ -28,7 +29,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
   const [hist, setHist] = useState({ undo: null, redo: null });
   const [rev, setRev] = useState(0);
   const toast = useToast();
-  const [view, setView] = useState("page"); // page | sources | review
+  const [view, setView] = useState("page"); // page | sources | review | publish
   const ann = useAnnotations(dir);
   const [focus, setFocus] = useState(null); // { id, n }: an annotation to show on the page
   const [sendReq, setSendReq] = useState(null); // a message for the chat (an annotation for the agent, a language review)
@@ -140,7 +141,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
               <button id="syncbtn" type="button" className={pulling ? "spin" : ""} disabled={Boolean(pulling) || !account?.signedIn} title={account?.signedIn ? t("Stáhnout aktuální stav knihy z uuBookKit", "Download the current state of the book from uuBookKit") : t("Nejdřív se přihlaste do Plus4U", "Sign in to Plus4U first")} onClick={pull}>
                 <Ico name={pulling ? "sync" : "cloudDown"} /><span>{pulled ? t("Stáhnout", "Download") : t("Stáhnout knihu", "Download book")}</span>
               </button>
-              <button type="button" className={`pubbtn${changes ? " has" : ""}`} disabled title={t("Publikace přijde ve fázi 6", "Publishing comes in phase 6")}><Ico name="cloudUp" /><span>{t("Publikovat", "Publish")}</span>{changes ? <span className="pubcount">{changes}</span> : null}</button>
+              <button type="button" className={`pubbtn${changes ? " has" : ""}${view === "publish" ? " on" : ""}`} disabled={!pulled || Boolean(pulling) || !account?.signedIn} title={!account?.signedIn ? t("Nejdřív se přihlaste do Plus4U", "Sign in to Plus4U first") : changes ? t(`Porovnat s uuBookKit a publikovat lokální změny (${changes})`, `Compare with uuBookKit and publish the local changes (${changes})`) : t("Porovnat s uuBookKit", "Compare with uuBookKit")} onClick={() => setView("publish")}><Ico name="cloudUp" /><span>{t("Publikovat", "Publish")}</span>{changes ? <span className="pubcount">{changes}</span> : null}</button>
             </div>
             <div id="acctgrp"><AccountButton account={account} onChange={onAccountChange} /></div>
           </div>
@@ -190,7 +191,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
               {" · "}<a className="link" href={book?.project?.book?.url} target="_blank" rel="noreferrer">{t("otevřít v uuBookKit ↗", "open in uuBookKit ↗")}</a>
             </span></div>
             {pulling && <div className="cv-progress"><span className="st run" />{STEP[pulling.step] ?? pulling.step}{pulling.total ? ` ${pulling.done}/${pulling.total}` : ""}…</div>}
-            {view === "review" ? <ReviewPanel ann={ann} pages={book?.pages ?? []} lang={lang} onOpen={(c, id) => { setCurrent(c); setView("page"); if (id) setFocus({ id, n: Date.now() }); }} /> : view === "sources" ? <SourcesPanel dir={dir} pages={book?.pages ?? []} lang={lang} onOpenPage={(c) => { setCurrent(c); setView("page"); }} /> : pulled && current && pageOf[current] && <PageView key={`${current}:${rev}`} dir={dir} code={current} lang={lang} book={book} mutate={mutate} review={review} />}
+            {view === "publish" ? <PublishPanel key={`pub:${dir}`} dir={dir} lang={lang} onOpenPage={(c) => { if (pageOf[c]) { setCurrent(c); setView("page"); } }} onDone={(r) => { load(); setRev((x) => x + 1); if (r.remap && current && r.remap[current]) setCurrent(r.remap[current]); }} /> : view === "review" ? <><CommentsToBook dir={dir} signedIn={Boolean(account?.signedIn)} /><ReviewPanel ann={ann} pages={book?.pages ?? []} lang={lang} onOpen={(c, id) => { setCurrent(c); setView("page"); if (id) setFocus({ id, n: Date.now() }); }} /></> : view === "sources" ? <SourcesPanel dir={dir} pages={book?.pages ?? []} lang={lang} onOpenPage={(c) => { setCurrent(c); setView("page"); }} /> : pulled && current && pageOf[current] && <PageView key={`${current}:${rev}`} dir={dir} code={current} lang={lang} book={book} mutate={mutate} review={review} />}
           </div></div>
         </div>
       </section>

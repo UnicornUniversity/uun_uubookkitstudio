@@ -73,9 +73,12 @@ app.whenReady().then(async () => {
     onWaiting: (p) => win?.webContents.send("auth:browser", p),
     onSignedIn: () => { if (!win || win.isDestroyed()) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); if (process.platform === "darwin") app.focus({ steal: true }); },
   });
+  // debugging aid: STUDIO_FAKE_BOOKKIT=<file.mjs> exports { client(baseUri), status() }: a simulated uuBookKit instead of the real one
+  const fake = process.env.STUDIO_FAKE_BOOKKIT ? await import(pathToFileURL(path.resolve(process.env.STUDIO_FAKE_BOOKKIT)).href) : null;
   const api = createApi({
+    ...(fake ? { clientFor: fake.client } : {}),
     // the sign-in asks for tokens of all linked books at once
-    auth: { ...auth, login: async () => auth.login({ audiences: (await listProjects()).map((p) => p.book?.baseUri).filter(Boolean) }) },
+    auth: { ...auth, ...(fake?.status ? { status: fake.status } : {}), login: async () => auth.login({ audiences: (await listProjects()).map((p) => p.book?.baseUri).filter(Boolean) }) },
     emit: (ch, payload) => win?.webContents.send(ch, payload),
     reveal: (p) => shell.openPath(p),
     appInfo: () => ({ version: app.getVersion(), packaged: app.isPackaged, platform: process.platform }),

@@ -1,0 +1,493 @@
+// Publish: the local changes of a book go to uuBookKit (docs/plan.md, "sync/publish.mjs"). Only the app writes to uuBookKit, never the agent.
+//
+// Three-way per entity: base = the state of the last pull or publish (.studio/remote.json: the hash, and for the book, the structure and
+// the pages also the value), local = the working copy, remote = uuBookKit now. A change only here is pushed, a change only in uuBookKit
+// is "incoming" (taken over after the publish), a change on both sides is a conflict the author decides (mine / theirs). Pages compare
+// field by field (name, state, section order), so a rename here and a state change there do not clash.
+//
+// Order of the run: new pages (addPage at their place; the empty section uuBookKit adds is filled) → trashed pages → moves, indents and
+// visibility (updatePage previous/next, in reading order) → names → states (setStateOnPageList) → sections (lock → update → unlock, one
+// at a time) → new and trashed sections → order of sections → the book. New pages and sections get their codes in uuBookKit: the local
+// ids (local:…) are rewritten on disk at once (also in links of the content and in annotations), so a run that stops halfway never
+// creates a page twice. After the run the working copy is rebased on uuBookKit (rebase()).
+import { createSnapshot } from "@uun/uustudio-core/snapshots";
+import { recordChange } from "@uun/uustudio-core/journal";
+import { entityMap, hashOf, keyOf, parseKey, readingOrder, baseEntry, BOOK_FIELDS, BOOK_TEXTS } from "../bookModel/normalize.mjs";
+import { readModel, writeModel, readRemote, writeRemote, readProject, CONTENT_PARTS } from "../bookStore.mjs";
+import { checkEdit } from "../uu5String.mjs";
+import { fetchRemote } from "./pull.mjs";
+
+export { baseEntry };
+export const isLocal = (code) => String(code ?? "").startsWith("local:");
+const same = (a, b) => hashOf(a ?? null) === hashOf(b ?? null);
+/** Fields of a page the publish writes (name with updatePage, state with setStateOnPageList); desc has no uuCmd known to the studio. */
+export const PAGE_FIELDS = ["name", "state"];
+export const OPS = ["addPage", "trashPage", "move", "pageFields", "states", "updateSection", "addSection", "trashSection", "orderSections", "book"];
+
+/** Three-way of one value: "same" | "push" | "incoming" | "conflict". `base` undefined = not known (local vs remote only). */
+export function three(base, local, remote) {
+  if (same(local, remote)) return "same";
+  if (base === undefined) return "conflict";
+  const l = !same(base, local), r = !same(base, remote);
+  return l && r ? "conflict" : l ? "push" : r ? "incoming" : "same";
+}
+/** The same by hashes (sections keep only the hash in the base). */
+function threeHash(baseHash, local, remote) {
+  if (same(local, remote)) return "same";
+  if (baseHash == null) return "conflict";
+  const l = baseHash !== hashOf(local), r = baseHash !== hashOf(remote);
+  return l && r ? "conflict" : l ? "push" : r ? "incoming" : "same";
+}
+
+const slim = (list) => (list ?? []).map((s) => ({ code: s.code, indent: s.indent ?? 0, visible: s.visible !== false }));
+
+/** Inserts the items of `extra` that `list` lacks after their predecessor in `extraOrder` (or at the start). */
+function insertAfterPrev(list, extraOrder, pick) {
+  const out = [...list], has = new Set(out.map((s) => s.code ?? s));
+  extraOrder.forEach((x, i) => {
+    const c = x.code ?? x;
+    if (has.has(c) || !pick(c)) return;
+    let at = 0;
+    for (let j = i - 1; j >= 0; j--) { const p = extraOrder[j].code ?? extraOrder[j]; const k = out.findIndex((s) => (s.code ?? s) === p); if (k >= 0) { at = k + 1; break; } }
+    out.splice(at, 0, x);
+    has.add(c);
+  });
+  return out;
+}
+
+/**
+ * The order of the book after the publish. `mine` true: the local structure; false (the structure is a conflict not decided): the
+ * remote structure. Either way pages new on the other side keep their place after their predecessor; pages removed on one side and
+ * not on the other are left out unless `keep(code)`. → [{ code, indent, visible }].
+ */
+export function targetStructure({ local, remote, baseCodes, mine = true }) {
+  const L = slim(local), R = slim(remote);
+  if (mine) return insertAfterPrev(L, R, (c) => !baseCodes.has(c));
+  const localCodes = new Set(L.map((s) => s.code));
+  return insertAfterPrev(R.filter((s) => localCodes.has(s.code) || !baseCodes.has(s.code)), L, (c) => !baseCodes.has(c));
+}
+
+/**
+ * The updatePage calls that turn `current` into `target` (both [{ code, indent, visible }] with the same codes): in reading order, a page
+ * out of its place moves right after its predecessor in the target (previous) and before the page now at that place (next); indent and
+ * visibility go along. → [{ code, moved, previous, next, indent?, visible? }].
+ */
+export function structureMoves(current, target) {
+  const sim = slim(current).filter((s) => target.some((t) => t.code === s.code)), out = [];
+  target.forEach((t, i) => {
+    const j = sim.findIndex((s) => s.code === t.code);
+    if (j < 0) return;
+    const op = { code: t.code, moved: j !== i };
+    if (op.moved) {
+      const [s] = sim.splice(j, 1);
+      sim.splice(i, 0, s);
+      op.previous = i ? target[i - 1].code : "";
+      op.next = sim[i + 1]?.code ?? "";
+    }
+    if (sim[i].indent !== t.indent) { op.indent = t.indent; sim[i].indent = t.indent; }
+    if (sim[i].visible !== (t.visible !== false)) { op.visible = t.visible !== false; sim[i].visible = op.visible; }
+    if (op.moved || "indent" in op || "visible" in op) out.push(op);
+  });
+  return out;
+}
+
+const pageName = (p) => (p?.name ? Object.values(p.name).find(Boolean) ?? p.code : p?.code ?? "");
+const sectionLabel = (model, page, code) => {
+  const p = model.page[page];
+  const i = p?.sectionOrderList.indexOf(code) ?? -1;
+  return `${pageName(p)} — sekce ${i >= 0 ? i + 1 : "?"}`;
+};
+
+/**
+ * The plan of a publish: { items, conflicts, incoming, blocked, summary, structureMine, baseCodes }.
+ *   local  the working model;  remote  { model, meta } of fetchRemote;  base  remote.json entities ({ key: { hash, base?, rev… } })
+ *   resolutions { key: "mine" }  conflicts the author decided for the local version.
+ * An item: { id, op, key, page?, code?, label, … }. A conflict: { key, what, field?, label, local, remote }. Incoming: { key, label, what }.
+ * Blocked (not publishable): { key, label, reason, errors? }.
+ */
+export function planPublish({ local, remote, base = {}, resolutions = {} }) {
+  const R = remote.model, items = [], conflicts = [], incoming = [], blocked = [];
+  const push = (it) => items.push(it);
+  const decide = (key, how, c) => {
+    if (how === "conflict" && resolutions[key] === "mine") return "push";
+    if (how === "conflict") conflicts.push({ key, ...c });
+    if (how === "incoming") incoming.push({ key, label: c.label, what: "changed" });
+    return how;
+  };
+  /** The base value of a field: the stored base, else (an old pull) the remote value when the entity did not change in uuBookKit. */
+  const baseField = (k, f, remoteValue) => (base[k]?.base ? base[k].base[f] : base[k] && base[k].hash === hashOf(remoteValue.__whole) ? remoteValue.__whole[f] : undefined);
+
+  const baseCodes = new Set(Object.keys(base).filter((k) => k.startsWith("page/")).map((k) => k.slice(5)));
+  const skipPages = new Set();
+
+  // ---- pages: new here, removed on one side, fields
+  for (const s of local.structure) if (isLocal(s.code) && local.page[s.code]) push({ op: "addPage", key: keyOf.page(s.code), page: s.code, label: pageName(local.page[s.code]), sections: local.page[s.code].sectionOrderList.length });
+  for (const code of baseCodes) {
+    const k = keyOf.page(code), inL = code in local.page, inR = code in R.page;
+    if (!inL && inR) {
+      if (base[k].hash === hashOf(R.page[code]) || resolutions[k] === "mine") push({ op: "trashPage", key: k, page: code, label: pageName(R.page[code]) });
+      else conflicts.push({ key: k, what: "removedHereChangedThere", label: pageName(R.page[code]), local: null, remote: R.page[code] });
+      skipPages.add(code);
+    } else if (inL && !inR) {
+      const changed = base[k].hash !== hashOf(local.page[code]);
+      if (changed) conflicts.push({ key: k, what: "removedThere", label: pageName(local.page[code]), local: local.page[code], remote: null });
+      else incoming.push({ key: k, label: pageName(local.page[code]), what: "removed" });
+      skipPages.add(code);
+    }
+  }
+  for (const code of Object.keys(R.page)) if (!(code in local.page) && !baseCodes.has(code)) incoming.push({ key: keyOf.page(code), label: pageName(R.page[code]), what: "added" });
+
+  const byState = new Map();
+  for (const [code, L] of Object.entries(local.page)) {
+    if (isLocal(code) || skipPages.has(code) || !R.page[code]) continue;
+    const k = keyOf.page(code), Rp = R.page[code];
+    const whole = { __whole: Rp };
+    for (const f of [...PAGE_FIELDS, "desc"]) {
+      const how = three(baseField(k, f, whole), L[f], Rp[f]);
+      if (f === "desc") { if (how === "push" || (how === "conflict" && resolutions[`${k}#desc`] === "mine")) blocked.push({ key: `${k}#desc`, label: `${pageName(L)} — popis stránky`, reason: "descNotSupported" }); else decide(`${k}#desc`, how, { what: "field", field: f, label: `${pageName(L)} — popis stránky`, local: L[f], remote: Rp[f] }); continue; }
+      if (decide(`${k}#${f}`, how, { what: "field", field: f, label: `${pageName(L)} — ${f === "name" ? "název" : "stav"}`, local: L[f], remote: Rp[f] }) !== "push") continue;
+      if (f === "name") push({ op: "pageFields", key: `${k}#name`, page: code, label: pageName(L), fields: { name: L.name }, from: pageName(Rp) });
+      else byState.set(L.state, [...(byState.get(L.state) ?? []), code]);
+    }
+  }
+  for (const [state, pages] of byState) push({ op: "states", key: `states/${state}`, state, pages, label: pages.map((c) => pageName(local.page[c])).join(", ") });
+
+  // ---- structure: order, indent, visibility of pages known on all sides
+  const bStruct = base.structure?.base;
+  const common = (c) => !isLocal(c) && c in local.page && c in R.page && baseCodes.has(c);
+  const view = (list) => slim(list).filter((s) => common(s.code));
+  const sHow = three(bStruct ? view(bStruct) : base.structure?.hash === hashOf(R.structure) ? view(R.structure) : undefined, view(local.structure), view(R.structure));
+  const structureMine = decide("structure", sHow, { what: "structure", label: "Struktura knihy (pořadí, odsazení, viditelnost)", local: local.structure, remote: R.structure }) === "push" || sHow === "same";
+  const target = targetStructure({ local: local.structure.filter((s) => !skipPages.has(s.code) || R.page[s.code]), remote: R.structure, baseCodes, mine: structureMine })
+    .filter((s) => !(baseCodes.has(s.code) && !(s.code in local.page) && !conflicts.some((c) => c.key === keyOf.page(s.code))));
+  // the remote order as it will be after the new pages are added at their place
+  const afterAdds = insertAfterPrev(slim(R.structure), target, (c) => isLocal(c));
+  for (const m of structureMoves(afterAdds, target)) {
+    if (isLocal(m.code)) continue; // a new page is placed by addPage
+    push({ op: "move", key: `structure/${m.code}`, page: m.code, label: pageName(local.page[m.code] ?? R.page[m.code]), moved: m.moved, indent: m.indent, visible: m.visible });
+  }
+
+  // ---- sections
+  const ids = new Set([...Object.keys(local.section), ...Object.keys(R.section), ...Object.keys(base).filter((k) => k.startsWith("section/")).map((k) => k.slice(8))]);
+  const reordered = new Set();
+  for (const id of ids) {
+    const [page, code] = id.split("/");
+    if (isLocal(page) || skipPages.has(page)) continue;
+    const k = keyOf.section(page, code), l = local.section[id], r = R.section[id], b = base[k];
+    const label = sectionLabel(l ? local : R, page, code);
+    const valid = (before, after) => { const v = checkEdit(before, after); if (!v.ok) blocked.push({ key: k, label, reason: "invalidUu5", errors: v.errors.slice(0, 3).map((e) => e.message.split("\n")[0]) }); return v.ok; };
+    if (isLocal(code)) { if (l && valid("", l.content)) { push({ op: "addSection", key: k, page, code, label }); reordered.add(page); } continue; }
+    if (l && r) {
+      if (decide(k, threeHash(b?.hash, l, r), { what: "section", label, local: l.content, remote: r.content }) === "push" && valid(r.content, l.content)) push({ op: "updateSection", key: k, page, code, label, remoteHash: hashOf(r) });
+    } else if (!l && r && b) {
+      if (b.hash === hashOf(r) || resolutions[k] === "mine") { push({ op: "trashSection", key: k, page, code, label }); reordered.add(page); }
+      else conflicts.push({ key: k, what: "removedHereChangedThere", label, local: null, remote: r.content });
+    } else if (l && !r && b) {
+      if (b.hash === hashOf(l)) incoming.push({ key: k, label, what: "removed" });
+      else conflicts.push({ key: k, what: "removedThere", label, local: l.content, remote: null });
+    } else if (!l && r && !b) incoming.push({ key: k, label, what: "added" });
+  }
+  // order of sections: changed here, or sections added / trashed here
+  for (const [code, L] of Object.entries(local.page)) {
+    if (isLocal(code) || skipPages.has(code) || !R.page[code]) continue;
+    const k = keyOf.page(code), lo = L.sectionOrderList, ro = R.page[code].sectionOrderList, bo = base[k]?.base?.sectionOrderList;
+    const keep = (c) => !isLocal(c) && lo.includes(c) && ro.includes(c) && (!bo || bo.includes(c));
+    const how = bo ? three(bo.filter(keep), lo.filter(keep), ro.filter(keep)) : "same";
+    const d = decide(`${k}#sectionOrderList`, how, { what: "field", field: "sectionOrderList", label: `${pageName(L)} — pořadí sekcí`, local: lo, remote: ro });
+    if (d === "push" || reordered.has(code)) push({ op: "orderSections", key: `${k}#sectionOrderList`, page: code, label: pageName(L) });
+  }
+
+  // ---- the book
+  if (local.book && R.book) {
+    const fields = {}, whole = { __whole: R.book };
+    for (const f of [...BOOK_FIELDS, ...BOOK_TEXTS]) {
+      if (!(f in local.book) && !(f in R.book)) continue;
+      const how = three(baseField("book", f, whole), local.book[f], R.book[f]);
+      if (decide(`book#${f}`, how, { what: "field", field: f, label: `Kniha — ${f}`, local: local.book[f], remote: R.book[f] }) !== "push") continue;
+      if (BOOK_TEXTS.includes(f) && f !== "desc") blocked.push({ key: `book#${f}`, label: `Kniha — ${f}`, reason: "bookTextNotSupported" });
+      else fields[f] = local.book[f];
+    }
+    if (Object.keys(fields).length) push({ op: "book", key: "book", label: "Kniha", fields });
+  }
+
+  items.forEach((it, i) => { it.id = String(i); });
+  items.sort((a, b) => OPS.indexOf(a.op) - OPS.indexOf(b.op) || Number(a.id) - Number(b.id));
+  const summary = Object.fromEntries(OPS.map((op) => [op, items.filter((i) => i.op === op).length]).filter(([, n]) => n));
+  return { items, conflicts, incoming, blocked, summary, structureMine, baseCodes: [...baseCodes] };
+}
+
+// ---- running a plan ---------------------------------------------------------------------------------------------------------
+
+/** Rewrites local ids (map local → code) in a model: pages, sections, structure, the content of sections (links), the home page. */
+export function remapModel(model, map) {
+  if (!map.size) return model;
+  const re = new RegExp([...map.keys()].map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g");
+  const sub = (c) => map.get(c) ?? c;
+  model.structure = model.structure.map((s) => ({ ...s, code: sub(s.code) }));
+  model.page = Object.fromEntries(Object.values(model.page).map((p) => [sub(p.code), { ...p, code: sub(p.code), sectionOrderList: p.sectionOrderList.map(sub) }]));
+  model.section = Object.fromEntries(Object.values(model.section).map((s) => {
+    const n = { ...s, page: sub(s.page), code: sub(s.code), content: String(s.content).replace(re, (m) => map.get(m)) };
+    return [`${n.page}/${n.code}`, n];
+  }));
+  if (model.book?.home) model.book.home = sub(model.book.home);
+  return model;
+}
+
+const errorOf = (e) => ({ message: e?.message ?? String(e), code: e?.code ?? null, conflict: !!e?.isConflict, locked: !!e?.isLocked });
+const codeOf = (r) => r?.code ?? r?.section?.code ?? r?.data?.code ?? null;
+const remoteOrder = (structure) => readingOrder(structure).map((c) => ({ code: c, indent: structure.itemMap[c].indent ?? 0, visible: structure.itemMap[c].visible !== false }));
+
+/**
+ * Runs the items of a plan against uuBookKit (`client`, bookKitClient.mjs). Each item is tried on its own: a failure is recorded and the
+ * run goes on with what does not depend on it. `onRemap(map)` is awaited whenever new codes come (the caller rewrites the disk).
+ * → { done: [id], failed: [{ id, op, label, key, error }], skipped: [id], written: Set<key>, remap: Map }.
+ */
+export async function runPlan({ plan, dir, client, onProgress = () => {}, onRemap = async () => {} }) {
+  const done = [], failed = [], skipped = [], written = new Set(), remap = new Map(), failedPages = new Set();
+  const total = plan.items.length;
+  let n = 0, movesDone = null;
+  const loadPage = (code) => client.loadPage(code);
+  const sub = (c) => remap.get(c) ?? c;
+
+  /** lock → update with the rev uuBookKit has now → unlock (always). `expectHash`: the section must still be what the plan saw. */
+  async function writeSection(page, code, content, expectHash = null) {
+    const p = await loadPage(page);
+    const s = (p.body ?? []).find((x) => x.code === code);
+    if (!s) throw Object.assign(new Error("Sekce v uuBookKit už není."), { code: "sectionMissing" });
+    if (expectHash && hashOf({ page, code, content: s.content ?? "<uu5string/>" }) !== expectHash) throw Object.assign(new Error("Sekci mezitím v uuBookKit někdo změnil."), { isConflict: true, code: "changedSincePlan" });
+    await client.lockPageSection(page, code);
+    try { await client.updatePageSection(page, code, content, s.sys?.rev ?? 0); } finally { await client.unlockPageSection(page, code).catch(() => {}); }
+  }
+  async function newCodes(map) { for (const [k, v] of map) remap.set(k, v); await onRemap(map); }
+
+  /** All moves at once (they depend on each other): → Map code → error | null. */
+  async function runMoves() {
+    const out = new Map();
+    const m = await readModel(dir);
+    const cur = remoteOrder(await client.getBookStructure());
+    const baseCodes = new Set(plan.baseCodes);
+    const curCodes = new Set(cur.map((s) => s.code));
+    const target = targetStructure({ local: m.structure.filter((s) => !isLocal(s.code)), remote: cur, baseCodes, mine: plan.structureMine }).filter((s) => curCodes.has(s.code));
+    for (const mv of structureMoves(cur, target)) {
+      try {
+        const pg = await loadPage(mv.code);
+        const dto = { code: mv.code, sys: { rev: pg.sys?.rev ?? 0 } };
+        if (mv.moved) { if (mv.previous) dto.previous = mv.previous; if (mv.next) dto.next = mv.next; dto.moveBranch = false; dto.indent = target.find((t) => t.code === mv.code).indent; }
+        if ("indent" in mv) dto.indent = mv.indent;
+        if ("visible" in mv) dto.visible = mv.visible;
+        await client.updatePage(dto);
+        out.set(mv.code, null);
+      } catch (e) { out.set(mv.code, e); }
+    }
+    return out;
+  }
+
+  for (const it of plan.items) {
+    onProgress({ step: "item", done: n, total, op: it.op, label: it.label });
+    n++;
+    try {
+      if (it.op === "addPage") {
+        const m = await readModel(dir);
+        const p = m.page[it.page];
+        if (!p) { skipped.push(it.id); continue; }
+        const at = m.structure.findIndex((s) => s.code === it.page), s = m.structure[at];
+        const prev = at > 0 ? m.structure[at - 1].code : null;
+        if (prev && isLocal(prev)) throw new Error("Stránku před ní se nepodařilo vytvořit.");
+        const dto = { name: p.name, state: p.state, indent: s.indent, visible: s.visible !== false };
+        if (prev) dto.previous = prev; else if (m.structure[1]) dto.next = m.structure[1].code;
+        const r = await client.addPage(dto);
+        const code = codeOf(r);
+        if (!code) throw new Error("uuBookKit nevrátil kód nové stránky.");
+        await newCodes(new Map([[it.page, code]]));
+        written.add(keyOf.page(code)); if (plan.structureMine) written.add("structure");
+        // uuBookKit adds one empty section: the first section fills it, the others follow
+        const m2 = await readModel(dir);
+        const order = m2.page[code].sectionOrderList;
+        const auto = r.sectionOrderList?.[0] ?? (await loadPage(code)).body?.[0]?.code ?? null;
+        const secMap = new Map();
+        for (let i = 0; i < order.length; i++) {
+          const content = m2.section[`${code}/${order[i]}`].content;
+          if (i === 0 && auto) { await writeSection(code, auto, content); secMap.set(order[i], auto); }
+          else { const a = await client.addPageSection(code, content, i); secMap.set(order[i], codeOf(a)); }
+        }
+        if (!order.length && auto) await client.trashPageSection(code, auto).catch(() => {});
+        if (secMap.size) await newCodes(secMap);
+        for (const c of secMap.values()) written.add(keyOf.section(code, c));
+      } else if (it.op === "trashPage") {
+        await client.trashPage(it.page);
+        written.add(keyOf.page(it.page)); if (plan.structureMine) written.add("structure");
+      } else if (it.op === "move") {
+        movesDone ??= await runMoves();
+        if (movesDone.has(it.page) && movesDone.get(it.page)) throw movesDone.get(it.page);
+        written.add("structure");
+      } else if (it.op === "pageFields") {
+        const pg = await loadPage(it.page);
+        await client.updatePage({ code: it.page, ...it.fields, sys: { rev: pg.sys?.rev ?? 0 } });
+        written.add(`${keyOf.page(it.page)}#name`);
+      } else if (it.op === "states") {
+        await client.setStateOnPageList(it.pages, it.state);
+        for (const c of it.pages) written.add(`${keyOf.page(c)}#state`);
+      } else if (it.op === "updateSection") {
+        const s = (await readModel(dir)).section[`${it.page}/${it.code}`];
+        if (!s) { skipped.push(it.id); continue; }
+        await writeSection(it.page, it.code, s.content, it.remoteHash ?? null);
+        written.add(it.key);
+      } else if (it.op === "addSection") {
+        const page = sub(it.page), m = await readModel(dir), s = m.section[`${page}/${sub(it.code)}`];
+        if (!s || isLocal(page)) { skipped.push(it.id); continue; }
+        const a = await client.addPageSection(page, s.content, Math.max(0, m.page[page].sectionOrderList.indexOf(s.code)));
+        const code = codeOf(a);
+        if (!code) throw new Error("uuBookKit nevrátil kód nové sekce.");
+        await newCodes(new Map([[it.code, code]]));
+        written.add(keyOf.section(page, code));
+      } else if (it.op === "trashSection") {
+        await client.trashPageSection(it.page, it.code);
+        written.add(it.key);
+      } else if (it.op === "orderSections") {
+        const m = await readModel(dir), pg = await loadPage(it.page);
+        const ro = pg.sectionOrderList ?? (pg.body ?? []).map((s) => s.code);
+        const target = insertAfterPrev(m.page[it.page].sectionOrderList.filter((c) => ro.includes(c)), ro, (c) => !m.page[it.page].sectionOrderList.includes(c) && !plan.items.some((x) => x.op === "trashSection" && x.code === c));
+        if (!same(target, ro)) await client.updatePage({ code: it.page, sectionOrderList: target, sys: { rev: pg.sys?.rev ?? 0 } });
+        written.add(`${keyOf.page(it.page)}#sectionOrderList`);
+      } else if (it.op === "book") {
+        const dto = { ...it.fields };
+        if ("desc" in dto) dto.desc = { content: dto.desc, sys: { rev: (await readRemote(dir))?.book?.texts?.desc?.rev ?? 0 } };
+        await client.updateBook(dto);
+        written.add("book");
+      }
+      done.push(it.id);
+    } catch (e) {
+      failed.push({ id: it.id, op: it.op, label: it.label, key: it.key, error: errorOf(e) });
+      if (it.op === "addPage") failedPages.add(it.page);
+    }
+  }
+  onProgress({ step: "item", done: total, total });
+  return { done, failed, skipped, written, remap };
+}
+
+// ---- after the run: rebase on uuBookKit -------------------------------------------------------------------------------------------
+
+/**
+ * The working copy and the base after a publish: → { model, entities }. `written` = keys (and "page/<c>#field") the run wrote; they take
+ * the remote value even when uuBookKit normalized them. Per entity: written, equal to remote, or not changed here → the remote value
+ * (incoming changes come in too) with base = remote; otherwise (unpublished: a conflict left open, an error) the local value stays with
+ * its old base, so it is still a change — and still a conflict.
+ */
+export function rebase({ local, remote, base = {}, written = new Set() }) {
+  const L = entityMap(local), R = entityMap(remote.model), meta = remote.meta ?? {}, out = {}, entities = {};
+  const take = (k, r) => { out[k] = r; entities[k] = baseEntry(k, r, meta[k] ?? {}); };
+  for (const k of new Set([...Object.keys(L), ...Object.keys(R), ...Object.keys(base)])) {
+    const l = L[k], r = R[k], b = base[k], kind = parseKey(k).kind;
+    if (kind === "page" && l && r && b?.base) {
+      // field by field: a field changed here and not written stays local
+      const merged = { ...r }, mergedBase = { ...r };
+      let kept = false;
+      for (const f of [...PAGE_FIELDS, "desc", "sectionOrderList"]) {
+        if (written.has(k) || written.has(`${k}#${f}`) || same(l[f], r[f]) || same(b.base[f], l[f])) continue;
+        merged[f] = l[f]; mergedBase[f] = b.base[f]; kept = true;
+      }
+      out[k] = merged;
+      entities[k] = { ...(meta[k] ?? {}), hash: hashOf(kept ? mergedBase : r), base: kept ? mergedBase : r };
+      continue;
+    }
+    const changedHere = b ? b.hash !== (l === undefined ? null : hashOf(l)) : l !== undefined && !(r !== undefined && same(l, r));
+    if (written.has(k) || !changedHere || (l !== undefined && r !== undefined && same(l, r))) { if (r !== undefined) take(k, r); continue; }
+    if (l !== undefined) out[k] = l;
+    if (b) entities[k] = b;
+  }
+  const model = { book: out.book ?? null, structure: out.structure ?? [], page: {}, section: {} };
+  for (const [k, v] of Object.entries(out)) {
+    const p = parseKey(k);
+    if (p.kind === "page") model.page[p.code] = v;
+    if (p.kind === "section") model.section[`${p.page}/${p.code}`] = v;
+  }
+  for (const id of Object.keys(model.section)) if (!model.page[id.split("/")[0]]) delete model.section[id];
+  // the structure lists only pages that exist, and every page is in it
+  model.structure = model.structure.filter((s) => model.page[s.code]);
+  for (const code of Object.keys(model.page)) if (!model.structure.some((s) => s.code === code)) { const rs = remote.model.structure.find((s) => s.code === code); model.structure.push(rs ? { ...rs } : { code, indent: 0, visible: true }); }
+  // sections in the order lists exist
+  for (const p of Object.values(model.page)) p.sectionOrderList = p.sectionOrderList.filter((c) => model.section[`${p.code}/${c}`]).concat(Object.values(model.section).filter((s) => s.page === p.code && !p.sectionOrderList.includes(s.code)).map((s) => s.code));
+  return { model, entities };
+}
+
+// ---- the whole publish ------------------------------------------------------------------------------------------------------------
+
+/** Reads uuBookKit and makes the plan: → { plan, remote }. */
+export async function preparePublish({ dir, client, resolutions = {}, onProgress = () => {} }) {
+  const [local, remoteJson] = await Promise.all([readModel(dir), readRemote(dir)]);
+  if (!remoteJson) throw new Error("Kniha ještě nebyla stažena: nejdřív ji stáhněte.");
+  const remote = await fetchRemote(client, { onProgress });
+  return { plan: planPublish({ local, remote, base: remoteJson.entities ?? {}, resolutions }), remote };
+  // (planPublish already gives updateSection items the hash uuBookKit had: checked again right before the write)
+}
+
+/**
+ * Publishes a plan: snapshot "before publish", the run, a fresh read of uuBookKit, rebase, snapshot "publish", the journal.
+ * `onRemap(map)` is told of new codes (annotations). → { done, failed, skipped, remap: { local: code }, snapshot, beforeSnapshot }.
+ */
+export async function publish({ dir, client, plan, onProgress = () => {}, onRemap = async () => {}, now = () => new Date(), by = null }) {
+  const project = await readProject(dir);
+  if (!project?.book?.baseUri) throw new Error("The project is not linked to a uuBookKit book.");
+  const before = await createSnapshot(dir, { kind: "before-publish", label: "Před publikací", now: now(), parts: CONTENT_PARTS });
+  const run = await runPlan({
+    plan, dir, client, onProgress,
+    onRemap: async (map) => { await writeModel(dir, remapModel(await readModel(dir), map)); await onRemap(map); },
+  });
+  onProgress({ step: "refresh" });
+  const remote = await fetchRemote(client, { onProgress });
+  const [local, remoteJson] = await Promise.all([readModel(dir), readRemote(dir)]);
+  const { model, entities } = rebase({ local, remote, base: remoteJson?.entities ?? {}, written: run.written });
+  await writeModel(dir, model);
+  await writeRemote(dir, { ...remoteJson, bookName: model.book?.name ?? remoteJson?.bookName ?? null, book: remote.meta.book, structure: remote.meta.structure, entities, publishedAt: now().toISOString() });
+  const snapshot = await createSnapshot(dir, { kind: "publish", label: `Publikace (${run.done.length})`, now: now(), parts: CONTENT_PARTS });
+  try { await recordChange(dir, { source: "publish", label: `Publikace do uuBookKit: ${run.done.length} změn${run.failed.length ? `, ${run.failed.length} chyb` : ""}`, by, before: {}, after: {} }); } catch { /* the journal is not essential */ }
+  onProgress({ step: "done" });
+  return { done: run.done.length, failed: run.failed, skipped: run.skipped.length, remap: Object.fromEntries(run.remap), snapshot: snapshot.id, beforeSnapshot: before.id };
+}
+
+/**
+ * Takes the uuBookKit version of a conflict into the working copy: the entity (or one field "<key>#<field>") gets the remote value and
+ * its base moves to it. `remote` = { model, meta } of fetchRemote. → the key.
+ */
+export async function takeRemote({ dir, remote, key }) {
+  const local = await readModel(dir), remoteJson = await readRemote(dir);
+  const ents = { ...(remoteJson?.entities ?? {}) }, R = entityMap(remote.model), meta = remote.meta ?? {};
+  const [k, field] = key.split("#"), p = parseKey(k);
+  if (field) {
+    const L = k === "book" ? local.book : local.page[p.code];
+    if (L && R[k]) {
+      L[field] = structuredClone(R[k][field]);
+      const b = { ...(ents[k]?.base ?? R[k]), [field]: R[k][field] };
+      ents[k] = { ...(ents[k] ?? {}), base: b, hash: hashOf(b) };
+    }
+  } else if (p.kind === "structure") {
+    local.structure = targetStructure({ local: local.structure, remote: remote.model.structure, baseCodes: new Set(Object.keys(ents).filter((x) => x.startsWith("page/")).map((x) => x.slice(5))), mine: false }).filter((s) => local.page[s.code]);
+    ents.structure = baseEntry("structure", remote.model.structure, meta.structure ?? {});
+  } else if (p.kind === "section") {
+    const id = `${p.page}/${p.code}`, order = local.page[p.page]?.sectionOrderList;
+    if (R[k]) {
+      local.section[id] = R[k];
+      if (order && !order.includes(p.code)) order.splice(Math.min(remote.model.page[p.page]?.sectionOrderList.indexOf(p.code) ?? order.length, order.length), 0, p.code);
+      ents[k] = baseEntry(k, R[k], meta[k] ?? {});
+    } else {
+      delete local.section[id];
+      if (order) local.page[p.page].sectionOrderList = order.filter((c) => c !== p.code);
+      delete ents[k];
+    }
+  } else if (p.kind === "page") {
+    if (R[k]) {
+      local.page[p.code] = R[k];
+      for (const [id, s] of Object.entries(remote.model.section)) if (id.startsWith(`${p.code}/`)) { const sk = keyOf.section(s.page, s.code); local.section[id] = s; ents[sk] = baseEntry(sk, s, meta[sk] ?? {}); }
+      if (!local.structure.some((s) => s.code === p.code)) local.structure = insertAfterPrev(local.structure, slim(remote.model.structure), (c) => c === p.code);
+      ents[k] = baseEntry(k, R[k], meta[k] ?? {});
+    } else {
+      delete local.page[p.code];
+      for (const id of Object.keys(local.section)) if (id.startsWith(`${p.code}/`)) { delete local.section[id]; delete ents[`section/${id}`]; }
+      local.structure = local.structure.filter((s) => s.code !== p.code);
+      delete ents[k];
+    }
+  }
+  await writeModel(dir, local);
+  await writeRemote(dir, { ...remoteJson, entities: ents });
+  return k;
+}

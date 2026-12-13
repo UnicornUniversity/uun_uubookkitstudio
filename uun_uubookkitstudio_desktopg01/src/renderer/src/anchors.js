@@ -208,6 +208,23 @@ export function replaceAnchored(content, lang, anchor, replacement) {
   return { content: out, at };
 }
 
+/**
+ * Inserts a CommentPoint of uuBookKit right after the anchored text (the place uuBookKit shows the comment): → { content, at } or null
+ * when the anchor is not found. Inside a uu5String attribute the tag uses single quotes (the attribute itself is in double quotes).
+ */
+export function insertCommentPoint(content, lang, anchor, code) {
+  const { text, chars } = projectUu5(content, lang);
+  const at = locate(text, anchor);
+  if (!at || at.end <= at.start) return null;
+  const last = chars[at.end - 1];
+  const tag = last.depth ? `<UuBookKit.Review.CommentPoint code='${code}'/>` : `<UuBookKit.Review.CommentPoint code="${code}"/>`;
+  const pos = last.at + last.len;
+  return { content: String(content).slice(0, pos) + tag + String(content).slice(pos), at };
+}
+
+/** Plain text as uu5string content (a comment of uuBookKit): escaped, lines kept. */
+export const textToUu5 = (s) => `<uu5string/>${escapeText(String(s ?? "")).replace(/\r?\n/g, "<br/>")}`;
+
 /** The text of a section around an anchor, for the agent: "…prefix[[exact]]suffix…". */
 export const quoteOf = (a) => (a ? `…${a.prefix ?? ""}[[${a.exact}]]${a.suffix ?? ""}…` : "");
 

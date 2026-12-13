@@ -18,6 +18,8 @@ import { parseBookUri } from "./bookUri.mjs";
 import { readModel, readProject, readRemote, writeEntity } from "./bookStore.mjs";
 import { entityMap, keyOf, normalizeWorkspace } from "./bookModel/normalize.mjs";
 import { pull, localChanges } from "./sync/pull.mjs";
+import { preparePublish, planPublish, publish as runPublish, takeRemote } from "./sync/publish.mjs";
+import { planComments, sendComments } from "./sync/sendComments.mjs";
 import { createBookChanges } from "./bookChanges.mjs";
 import { createAnnotations, sectionText } from "./annotations.mjs";
 import { replaceAnchored } from "../renderer/src/anchors.js";
@@ -42,7 +44,25 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
   const annotations = createAnnotations({ whoAmI, onChanged: (e) => emit("annotations:changed", e) });
   // a changed section moves its annotations along (the text they point at may have moved or gone)
   const changes = createBookChanges({ whoAmI, onChanged: (e) => { emit("book:changed", e); annotations.reanchor(e.dir, e.keys ?? []).catch((x) => console.warn("reanchor:", x?.message ?? x)); } });
-  const busy = new Set(); // books being downloaded
+  const busy = new Set(); // books being downloaded or published
+  const prepared = new Map(); // dir → { plan, remote, resolutions } of the last publish:prepare (the plan the author saw)
+  const reanchorAll = async (dir) => annotations.reanchor(dir, Object.keys(entityMap(await readModel(dir))).filter((k) => k.startsWith("section/"))).catch(() => 0);
+  /** Runs `fn` with the book marked busy (one download or publish at a time). */
+  async function exclusive(dir, what, fn) {
+    if (busy.has(dir)) throw new Error("S knihou se právě synchronizuje (stahování nebo publikace).");
+    busy.add(dir);
+    try { return await fn(); } finally { busy.delete(dir); }
+  }
+  async function replan(dir, resolutions) {
+    const p = prepared.get(dir);
+    if (!p) throw new Error("Nejdřív připravte publikaci.");
+    const [local, remoteJson] = await Promise.all([readModel(dir), readRemote(dir)]);
+    const plan = planPublish({ local, remote: p.remote, base: remoteJson?.entities ?? {}, resolutions });
+    prepared.set(dir, { ...p, plan, resolutions });
+    return planView(plan);
+  }
+  /** The plan as the window shows it: no content of the remote model, conflicts with both texts. */
+  const planView = (plan) => ({ items: plan.items, conflicts: plan.conflicts, incoming: plan.incoming, blocked: plan.blocked, summary: plan.summary });
   const sessions = agents ?? createAgentSessions({ emit, changes, root, annotations });
 
   /** GET of a uuCmd of any Plus4U application with the author's token (materials from uuBookKit / uuManagementKit). */
@@ -143,8 +163,9 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     },
     "book:pull": async (dir) => {
       dir = await inRoot(dir);
-      if (busy.has(dir)) throw new Error("The book is being downloaded already.");
+      if (busy.has(dir)) throw new Error("S knihou se právě synchronizuje (stahování nebo publikace).");
       busy.add(dir);
+      prepared.delete(dir);
       try {
         const project = await readProject(dir);
         const c = client(project.book.baseUri);
@@ -152,11 +173,75 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
         changes.history.clear(dir); // what undo would write back came before the download
         // the comments of uuBookKit become annotations; a failure here does not spoil the download
         try { emit("pull:progress", { dir, step: "comments" }); r.comments = await annotations.importThreads(dir, await c.listCommentThreads()); } catch (e) { r.commentsError = e.message; }
-        await annotations.reanchor(dir, Object.keys(entityMap(await readModel(dir))).filter((k) => k.startsWith("section/"))).catch(() => 0);
+        await reanchorAll(dir);
         emit("pull:progress", { dir, step: "done" });
         emit("book:changed", { dir, keys: [] });
         return r;
       } finally { busy.delete(dir); }
+    },
+    /**
+     * Reads uuBookKit and compares it with the working copy: what the publish would do (items), conflicts to decide, what came in
+     * uuBookKit meanwhile, what cannot be published. `resolutions` { key: "mine" } keeps conflicts decided for the local version.
+     */
+    "publish:prepare": async (dir, resolutions = {}) => {
+      dir = await inRoot(dir);
+      return exclusive(dir, "prepare", async () => {
+        const project = await readProject(dir);
+        const r = await preparePublish({ dir, client: client(project.book.baseUri), resolutions, onProgress: (p) => emit("publish:progress", { dir, phase: "prepare", ...p }) });
+        prepared.set(dir, { ...r, resolutions });
+        emit("publish:progress", { dir, step: "done" });
+        return planView(r.plan);
+      });
+    },
+    /** A conflict (or an incoming change) taken from uuBookKit into the working copy; → the new plan. */
+    "publish:takeTheirs": async (dir, key) => {
+      dir = await inRoot(dir);
+      const p = prepared.get(dir);
+      if (!p) throw new Error("Nejdřív připravte publikaci.");
+      await takeRemote({ dir, remote: p.remote, key });
+      changes.history.clear(dir);
+      await reanchorAll(dir);
+      emit("book:changed", { dir, keys: [key.split("#")[0]] });
+      return replan(dir, p.resolutions);
+    },
+    /** The plan again over the uuBookKit state read by publish:prepare (after a decision): `resolutions` { key: "mine" }. */
+    "publish:replan": async (dir, resolutions = {}) => replan(await inRoot(dir), resolutions),
+    /** Publishes the plan prepared last (the one the author saw). */
+    "publish:run": async (dir) => {
+      dir = await inRoot(dir);
+      const p = prepared.get(dir);
+      if (!p) throw new Error("Nejdřív připravte publikaci.");
+      if (p.plan.conflicts.length) throw new Error("Nejdřív rozhodněte konflikty.");
+      prepared.delete(dir);
+      return exclusive(dir, "publish", async () => {
+        const project = await readProject(dir);
+        const r = await runPublish({
+          dir, client: client(project.book.baseUri), plan: p.plan, by: await whoAmI(),
+          onProgress: (x) => emit("publish:progress", { dir, phase: "run", ...x }),
+          onRemap: (map) => annotations.remap(dir, map),
+        });
+        changes.history.clear(dir); // undo would write back what is in uuBookKit now
+        await reanchorAll(dir);
+        emit("book:changed", { dir, keys: [] });
+        emit("journal:changed", { dir });
+        return r;
+      });
+    },
+    /** What "Odeslat do uuBookKit" would send (comments, replies, closed threads) and what cannot go. */
+    "comments:plan": async (dir) => {
+      dir = await inRoot(dir);
+      const [model, remote, list] = await Promise.all([readModel(dir), readRemote(dir), annotations.list(dir)]);
+      return planComments({ items: list.items, model, changed: remote ? localChanges(model, remote) : [] });
+    },
+    "comments:send": async (dir) => {
+      dir = await inRoot(dir);
+      return exclusive(dir, "comments", async () => {
+        const [model, remote, list, project] = await Promise.all([readModel(dir), readRemote(dir), annotations.list(dir), readProject(dir)]);
+        const plan = planComments({ items: list.items, model, changed: remote ? localChanges(model, remote) : [] });
+        const r = await sendComments({ dir, client: client(project.book.baseUri), plan, annotations, onProgress: (x) => emit("publish:progress", { dir, phase: "comments", ...x }) });
+        emit("book:changed", { dir, keys: [] });
+        return r;
+      });
     },
     "book:mutate": async (dir, op, ...args) => {
       dir = await inRoot(dir);
