@@ -14,6 +14,8 @@ import { readRules, readGlobalRules, appendRule, appendGlobalRule, writeRules, w
 import { parseRules, editItem } from "@uun/uustudio-core/rulesDoc";
 import { diagramFromMermaid, withDiagram, readDiagrams } from "@uun/uustudio-core/uubmlDiagram";
 import { quoteOf } from "../renderer/src/anchors.js";
+import { coverage, pageStatus, sectionStatus, setTranslation } from "../renderer/src/translation.js";
+import { readTranslations, recordTranslation, readGlossary, setGlossaryTerm } from "./translations.mjs";
 
 export const SERVER = "book-studio";
 const text = (t) => ({ content: [{ type: "text", text: typeof t === "string" ? t : JSON.stringify(t, null, 2) }] });
@@ -21,7 +23,7 @@ const fail = (t) => ({ content: [{ type: "text", text: t }], isError: true });
 const lsi = (v, lang) => (v && typeof v === "object" ? v[lang] ?? Object.values(v).find(Boolean) ?? "" : v ?? "");
 
 /** Tools that change the book: taken away in Plan mode (reading and the rules stay). */
-export const WRITE_TOOLS = ["page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "coverage_set"];
+export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_set", "page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "coverage_set"];
 export const writeToolNames = () => WRITE_TOOLS.map((t) => `mcp__${SERVER}__${t}`);
 export const RULE_WRITE_TOOLS = ["rules_add", "rules_update"].map((t) => `mcp__${SERVER}__${t}`);
 
@@ -135,6 +137,51 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       if (!r.ok) throw new Error(`Not saved, the change breaks the uu5string: ${r.errors.map((e) => String(e.message).split("\n")[0]).join("; ")}`);
       return done(await mutate("updateSection", pg, code, next), { page: pg, code });
     })),
+    // ---- translation (phase 7): languages inside the sections (Lsi items), one block at a time
+    tool("translation_status", "Which pages (or, with `page`, which sections of one page) have the language `lang`: done, missing, stale (the source text changed after the translation), neutral (not in Lsi, the same for all languages), and whether the page name is translated. Source = the primary language of the book unless `from` is given.", { lang: z.string(), page: page.optional(), from: z.string().optional() },
+      guard(async ({ lang, page: pg, from }) => {
+        const model = await readModel(dir), src = from ?? model.book?.primaryLanguage ?? langOf(), recs = await readTranslations(dir);
+        if (pg) {
+          const { p } = await pageOf(pg);
+          return text({ page: pg, name: p.name, nameMissing: !p.name?.[lang], desc: sectionStatus(p.desc ?? "<uu5string/>", lang, src), sections: p.sectionOrderList.map((c) => ({ code: c, blocks: splitBlocks(model.section[`${pg}/${c}`]?.content ?? "").length, status: sectionStatus(model.section[`${pg}/${c}`]?.content ?? "", lang, src, recs[`${pg}/${c}`]?.[lang]) })) });
+        }
+        const rows = coverage(model, [lang], src, recs).map((r) => ({ code: r.code, name: lsi(r.name, src), status: pageStatus(r.langs[lang], lang, src), missing: r.langs[lang].missing, stale: r.langs[lang].stale, nameMissing: !r.langs[lang].name })).filter((r) => r.status !== "done");
+        return text({ from: src, lang, languagesOfBook: model.book?.languages ?? [], pagesToDo: rows.length, pages: rows });
+      })),
+    tool("translation_get", "The source of a translation (code \"desc\" = the perex of the page): each Lsi block of a section with the uu5string of the source language (`from`, default the primary language) and the current text in `lang` (null when missing). Translate block by block with translation_set.", { page, code: section, lang: z.string(), from: z.string().optional() },
+      guard(async ({ page: pg, code, lang, from }) => {
+        const { model, p } = await pageOf(pg);
+        const s = code === "desc" ? { content: p.desc ?? "<uu5string/>" } : model.section[`${pg}/${code}`];
+        if (!s) throw new Error(`No section ${code} on page ${pg}.`);
+        const src = from ?? model.book?.primaryLanguage ?? langOf();
+        const blocks = splitBlocks(s.content);
+        if (!blocks.every((b) => b.lsi)) return text({ page: pg, code, neutral: true, note: "The section is not in Lsi: it is shown the same in every language. Leave it, or ask the author." });
+        return text({ page: pg, code, from: src, lang, blocks: blocks.map((b, i) => ({ block: i, source: lsiGet(b.text, src), current: lsiGet(b.text, lang) })) });
+      })),
+    tool("translation_set", "Write the translation of one Lsi block of a section (code \"desc\" = the perex of the page) into `lang` (content = uu5string of that language only: the same components and attributes as the source, texts translated; codes, links, pictures, code samples and diagram JSON unchanged). The other languages stay. The app remembers which source text it was made from, so a later change of the source marks it stale.", {
+      page, code: section, lang: z.string().regex(/^[a-z]{2}(-[a-z]{2})?$/), content: z.string(), block: z.number().int().min(0).optional(), from: z.string().optional(),
+    }, guard(async ({ page: pg, code, lang, content, block = 0, from }) => {
+      const { model, p } = await pageOf(pg);
+      const before = code === "desc" ? p.desc ?? "<uu5string/>" : model.section[`${pg}/${code}`]?.content;
+      if (before == null) throw new Error(`No section ${code} on page ${pg}.`);
+      if (!(model.book?.languages ?? []).includes(lang)) throw new Error(`The book has no language ${lang}: add it first with book_languages_set (ask the author).`);
+      const next = setTranslation(before, lang, content.startsWith("<uu5string") ? content : `<uu5string/>${content}`, block);
+      const r = checkEdit(before, next);
+      if (!r.ok) throw new Error(`Not saved, the translation breaks the uu5string: ${r.errors.map((e) => String(e.message).split("\n")[0]).join("; ")}`);
+      const src = from ?? model.book?.primaryLanguage ?? langOf();
+      if (code === "desc") return done(await mutate("updatePage", pg, { desc: next }), { page: pg, code, lang });
+      const out = await mutate("updateSection", pg, code, next);
+      if (sectionStatus(next, lang, src) !== "missing") await recordTranslation(dir, pg, code, lang, src, next);
+      return done(out, { page: pg, code, lang, status: sectionStatus(next, lang, src) });
+    })),
+    tool("page_name_set", "The name of a page in one language (a translation of the name).", { code: page, lang: z.string(), name: z.string().min(1) },
+      guard(async ({ code, lang, name }) => done(await mutate("updatePage", code, { name, lang }), { code }))),
+    tool("book_languages_set", "The languages of the book (1–10 codes like en, cs, de) and the primary one. Adding a language is the first step of translating the book inside its pages. Only when the author asks.", { languages: z.array(z.string()).min(1).max(10), primary: z.string().optional() },
+      guard(async ({ languages, primary }) => done(await mutate("setBookLanguages", languages, primary)))),
+    tool("glossary_get", "The terminology of the book: terms with their text in each language, a note, and keep = not translated (a product name, a term kept in English). Follow it when translating and reviewing.", {},
+      guard(async () => text(await readGlossary(dir)))),
+    tool("glossary_set", "Add or change a term of the glossary (text = { <lang>: term }; a term matching an existing one in any language changes it), or remove one (id + remove). Add terms the author confirms or that the book uses consistently.", { id: z.string().optional(), text: z.record(z.string(), z.string()).optional(), note: z.string().optional(), keep: z.boolean().optional(), remove: z.boolean().optional() },
+      guard(async (a) => text({ ok: true, terms: (await setGlossaryTerm(dir, { ...a, text: a.text ?? {} })).length }))),
     tool("section_move", "Move a section within its page to `index`.", { page, code: section, index: z.number().int().min(0) },
       guard(async ({ page: pg, code, index }) => done(await mutate("moveSection", pg, code, index), { page: pg, code }))),
     tool("section_remove", "Remove a section. Ask first when the author did not ask for it.", { page, code: section },

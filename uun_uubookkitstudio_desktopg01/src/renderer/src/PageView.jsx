@@ -13,6 +13,7 @@ import { forDisplay } from "./display.js";
 import { useBookImages } from "./useBookImages.js";
 import { textParts, setPart, plainText } from "./textBlocks.js";
 import { emptySection, languagesOf } from "./lsi.js";
+import { inLanguage } from "./translation.js";
 import { ReviewLayer } from "./Review.jsx";
 import { projectUu5, fingerprint } from "./anchors.js";
 
@@ -80,11 +81,11 @@ export default function PageView({ dir, code, lang, book, mutate, review = null 
         <StateDot state={page.state} size={10} />
         <PageName key={page.code} value={lsiText(page.name, lang) || ""} placeholder={page.code} onSave={(name) => mutate("updatePage", code, { name, lang })} />
       </h2>
-      <Desc value={page.desc ?? ""} img={img} lang={lang} onSave={(desc) => mutate("updatePage", code, { desc })} />
+      <Desc value={page.desc ?? ""} img={img} lang={lang} fallback={book?.book?.primaryLanguage} onSave={(desc) => mutate("updatePage", code, { desc })} />
       {sections.length === 0 && <p className="mute">{t("Stránka nemá žádné sekce.", "The page has no sections.")}</p>}
       {sections.map((s, i) => (
         <React.Fragment key={s.code}>
-          <SectionView page={code} section={s} lang={lang} img={img} mode={modes[s.code] ?? "view"} setMode={(m) => setModes((x) => ({ ...x, [s.code]: m }))}
+          <SectionView page={code} section={s} lang={lang} fallback={book?.book?.primaryLanguage} img={img} mode={modes[s.code] ?? "view"} setMode={(m) => setModes((x) => ({ ...x, [s.code]: m }))}
             first={i === 0} last={i === sections.length - 1} onMove={(d) => moveSection(s, d)} onRemove={() => removeSection(s)}
             onSave={async (content) => { const r = await mutate("updateSection", code, s.code, content); if (r) s.content = content; return r; }} toast={toast} />
           <div className="bk-add"><button type="button" className="link" onClick={() => addSection(i + 1)}><Ico name="plus" /> {t("Sekce", "Section")}</button></div>
@@ -105,13 +106,13 @@ function PageName({ value, placeholder, onSave }) {
 }
 
 /** The perex of the page: shown as uuBookKit shows it, a click opens it in the editor. */
-function Desc({ value, img, lang, onSave }) {
+function Desc({ value, img, lang, fallback, onSave }) {
   const [edit, setEdit] = useState(false);
   const save = useDebouncedSave(onSave);
   const empty = !value.replace(/<uu5string\s*\/>/g, "").trim();
   if (!edit) return empty
     ? <div className="bk-desc"><button type="button" className="link mute" onClick={() => setEdit(true)}>{t("+ Perex stránky", "+ Page perex")}</button></div>
-    : <div className="bk-desc bk-click" title={t("Upravit perex", "Edit the perex")} onClick={() => setEdit(true)}><Shown text={value} img={img} lang={lang} /></div>;
+    : <div className="bk-desc bk-click" title={t("Upravit perex", "Edit the perex")} onClick={() => setEdit(true)}><Shown text={value} img={img} lang={lang} fallback={fallback} /></div>;
   return (
     <div className="bk-desc">
       <BookEditor value={value} img={img} onChange={save} placeholder={t("Perex stránky", "Page perex")} autoFocus />
@@ -120,7 +121,7 @@ function Desc({ value, img, lang, onSave }) {
   );
 }
 
-function SectionView({ page, section, lang, img, mode, setMode, first, last, onMove, onRemove, onSave, toast }) {
+function SectionView({ page, section, lang, fallback, img, mode, setMode, first, last, onMove, onRemove, onSave, toast }) {
   const [content, setContent] = useState(section.content ?? "");
   const latest = useRef(content);
   useEffect(() => { latest.current = section.content ?? ""; setContent(section.content ?? ""); }, [section.content]);
@@ -144,7 +145,7 @@ function SectionView({ page, section, lang, img, mode, setMode, first, last, onM
         <button type="button" className="icon" disabled={last} title={t("Posunout níž", "Move down")} onClick={() => onMove(1)}><Ico name="chevD" /></button>
         <button type="button" className="icon" title={t("Odstranit sekci", "Remove the section")} onClick={onRemove}><Ico name="trash" /></button>
       </div>
-      {mode === "view" && <div className="bk-shown" data-annot-section={section.code}><Shown text={content} img={img} lang={lang} /></div>}
+      {mode === "view" && <div className="bk-shown" data-annot-section={section.code}><Shown text={content} img={img} lang={lang} fallback={fallback} /></div>}
       {mode === "edit" && <PartsEditor content={content} latest={latest} lang={lang} img={img} onChange={change} toEdit={() => setMode("source")} />}
       {mode === "source" && <SourceEditor original={section.content ?? ""} content={content} onChange={change} toast={toast} />}
     </section>
@@ -201,9 +202,9 @@ function SourceEditor({ original, content, onChange }) {
 }
 
 /** A text of the book as uuBookKit shows it: its pictures loaded, captions and indexes as text (display.js). */
-function Shown({ text, img, lang }) {
+function Shown({ text, img, lang, fallback }) {
   const { shown } = useBookImages(text, img);
-  return <Uu5 text={forDisplay(shown, { lang })} />;
+  return <Uu5 text={forDisplay(inLanguage(shown, lang, fallback), { lang })} />;
 }
 
 /** The rich-text editor over a text of the book: its pictures shown, what it gives out with the addresses of uuBookKit. */

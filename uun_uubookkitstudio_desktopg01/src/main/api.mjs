@@ -20,6 +20,9 @@ import { entityMap, keyOf, normalizeWorkspace } from "./bookModel/normalize.mjs"
 import { pull, localChanges } from "./sync/pull.mjs";
 import { preparePublish, planPublish, publish as runPublish, takeRemote } from "./sync/publish.mjs";
 import { planComments, sendComments } from "./sync/sendComments.mjs";
+import { copyToBook } from "./sync/copyToBook.mjs";
+import { readTranslations, recordTranslation, remapTranslations, readGlossary, setGlossaryTerm } from "./translations.mjs";
+import { coverage, sectionLangLines, sectionStatus } from "../renderer/src/translation.js";
 import { createBookChanges } from "./bookChanges.mjs";
 import { createAnnotations, sectionText } from "./annotations.mjs";
 import { replaceAnchored } from "../renderer/src/anchors.js";
@@ -218,7 +221,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
         const r = await runPublish({
           dir, client: client(project.book.baseUri), plan: p.plan, by: await whoAmI(),
           onProgress: (x) => emit("publish:progress", { dir, phase: "run", ...x }),
-          onRemap: (map) => annotations.remap(dir, map),
+          onRemap: async (map) => { await annotations.remap(dir, map); await remapTranslations(dir, map); },
         });
         changes.history.clear(dir); // undo would write back what is in uuBookKit now
         await reanchorAll(dir);
@@ -242,6 +245,45 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
         emit("book:changed", { dir, keys: [] });
         return r;
       });
+    },
+    /** The translation matrix: languages of the book, the source (primary) language, and per page and language the counts. */
+    "translation:status": async (dir) => {
+      dir = await inRoot(dir);
+      const [model, recs] = await Promise.all([readModel(dir), readTranslations(dir)]);
+      const languages = model.book?.languages ?? [], source = model.book?.primaryLanguage ?? languages[0] ?? "cs";
+      return { languages, source, rows: coverage(model, languages, source, recs) };
+    },
+    /** One page side by side: per section the text in `from` and in `to`, with the state of the translation. */
+    "translation:compare": async (dir, code, from, to) => {
+      dir = await inRoot(dir);
+      const [model, recs] = await Promise.all([readModel(dir), readTranslations(dir)]);
+      const p = model.page[code];
+      if (!p) throw new Error(`The page ${code} does not exist.`);
+      return { code, name: p.name, sections: p.sectionOrderList.map((c) => { const content = model.section[`${code}/${c}`]?.content ?? ""; return { code: c, status: sectionStatus(content, to, from, recs[`${code}/${c}`]?.[to]), from: sectionLangLines(content, from), to: sectionLangLines(content, to) }; }) };
+    },
+    /** The author confirms a translation (edited by hand, or stale but still right): it counts as made from the current source. */
+    "translation:markDone": async (dir, page, code, lang, from) => {
+      dir = await inRoot(dir);
+      const s = (await readModel(dir)).section[`${page}/${code}`];
+      if (!s) throw new Error("The section does not exist.");
+      const r = await recordTranslation(dir, page, code, lang, from, s.content);
+      emit("book:changed", { dir, keys: [], origin: "translation" });
+      return r;
+    },
+    "glossary:list": async (dir) => readGlossary(await inRoot(dir)),
+    "glossary:set": async (dir, term) => setGlossaryTerm(await inRoot(dir), term),
+    /**
+     * Kopie do nové knihy: links the book at `url` as a new project, downloads it and adds the pages of this book in `lang` to it (to be
+     * published there by the author). → { dir, name, pages, sections }.
+     */
+    "translation:copyToBook": async (dir, { url, name, lang }) => {
+      dir = await inRoot(dir);
+      if (!/^[a-z]{2}(-[a-z]{2})?$/.test(lang ?? "")) throw new Error("Choose the language of the copy.");
+      const p = await createProject({ root, bookUrl: url, name });
+      emit("pull:progress", { dir: p.dir, step: "book" });
+      await pull({ dir: p.dir, client: client(p.book.baseUri), onProgress: (x) => emit("pull:progress", { dir: p.dir, ...x }) });
+      const r = await copyToBook({ fromDir: dir, toDir: p.dir, lang });
+      return { dir: p.dir, name: p.name, ...r };
     },
     "book:mutate": async (dir, op, ...args) => {
       dir = await inRoot(dir);

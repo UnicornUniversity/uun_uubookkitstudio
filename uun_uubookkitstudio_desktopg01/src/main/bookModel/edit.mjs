@@ -126,5 +126,15 @@ export function removeSection(model, page, code) {
   return code;
 }
 
+/** The languages of the book (adding one is the first step of an in-page translation); `primary` must be one of them. */
+export function setBookLanguages(model, languages, primary) {
+  const list = [...new Set((languages ?? []).map((l) => String(l).trim().toLowerCase()).filter(Boolean))];
+  if (!list.length || list.length > 10 || list.some((l) => !/^[a-z]{2}(-[a-z]{2})?$/.test(l))) throw new Error("Languages: 1 to 10 codes like en or en-gb.");
+  const p = primary ?? model.book?.primaryLanguage ?? list[0];
+  if (!list.includes(p)) throw new Error(`The primary language ${p} must be one of the languages.`);
+  model.book = { ...(model.book ?? {}), languages: list, primaryLanguage: p };
+  return list;
+}
+
 /** The changes the app (and later the agent through book-studio) may call by name. */
-export const MUTATIONS = { addPage, updatePage, movePage, indentPage, setVisible, setStates, removePage, addSection, updateSection, moveSection, removeSection };
+export const MUTATIONS = { setBookLanguages, addPage, updatePage, movePage, indentPage, setVisible, setStates, removePage, addSection, updateSection, moveSection, removeSection };

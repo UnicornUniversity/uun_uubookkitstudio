@@ -14,6 +14,7 @@ THE BOOK (uuBookKit):
 - Diagrams (flows, architectures, processes, data models) are UuBml.Draw.Diagram drawn with diagram_set from Mermaid — never write the diagram JSON yourself, never run a script for it. diagram_read gives an existing diagram back as Mermaid.
 - Pictures of the book are binaries of uuBookKit (<Uu5ImagingBricks.Image src="…/getBinaryData?code=…"/>): keep them as they are.
 - Links to another page: <UuContentKit.Links.Link src="<page code>">text</UuContentKit.Links.Link>.
+- TRANSLATION inside the book (languages of the book: book_outline): translation_status lang=<target> shows what is missing or stale; for each section translation_get, then translation_set block by block (only the target language changes); page names with page_name_set, the perex with translation_get/translation_set code "desc". Keep the structure of the source exactly: the same components, attributes (translate only header/title/alt and the texts), links, codes, pictures and code samples. Follow glossary_get (terms with keep stay as they are) and the rules. Do not change the source language. For a stale translation update only what changed in the source. A language the book does not have yet: book_languages_set, only when the author asks.
 - Small edits: section_update with search + replace (copy the piece exactly from section_get / page_get, with its escaping). Bigger rewrites: section_update content (the editing language only).`;
 
 const BOOK_PLAN = `THE PLAN (the app turns the block below into an editable plan; change nothing yet):

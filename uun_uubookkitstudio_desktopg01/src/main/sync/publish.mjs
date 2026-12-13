@@ -282,7 +282,34 @@ export async function runPlan({ plan, dir, client, onProgress = () => {}, onRema
     return out;
   }
 
+  /** The sections of the new pages: uuBookKit adds one empty section to a new page, the first section fills it, the others follow. */
+  const fills = [];
+  async function fillPages() {
+    for (const f of fills) {
+      try {
+        const m = await readModel(dir);
+        const order = m.page[f.code].sectionOrderList;
+        const auto = f.auto ?? (await loadPage(f.code)).body?.[0]?.code ?? null;
+        const secMap = new Map();
+        try {
+          for (let i = 0; i < order.length; i++) {
+            const content = m.section[`${f.code}/${order[i]}`].content;
+            if (i === 0 && auto) { await writeSection(f.code, auto, content); secMap.set(order[i], auto); }
+            else { const a = await client.addPageSection(f.code, content, i); secMap.set(order[i], codeOf(a)); }
+          }
+          if (!order.length && auto) await client.trashPageSection(f.code, auto).catch(() => {});
+        } finally {
+          if (secMap.size) await newCodes(secMap);
+          for (const c of secMap.values()) written.add(keyOf.section(f.code, c));
+        }
+        done.push(f.it.id);
+      } catch (e) { failed.push({ id: f.it.id, op: "addPage", label: f.it.label, key: f.it.key, error: errorOf(e) }); }
+    }
+  }
+
+  let filled = false;
   for (const it of plan.items) {
+    if (it.op !== "addPage" && !filled) { filled = true; await fillPages(); }
     onProgress({ step: "item", done: n, total, op: it.op, label: it.label });
     n++;
     try {
@@ -300,19 +327,9 @@ export async function runPlan({ plan, dir, client, onProgress = () => {}, onRema
         if (!code) throw new Error("uuBookKit nevrátil kód nové stránky.");
         await newCodes(new Map([[it.page, code]]));
         written.add(keyOf.page(code)); if (plan.structureMine) written.add("structure");
-        // uuBookKit adds one empty section: the first section fills it, the others follow
-        const m2 = await readModel(dir);
-        const order = m2.page[code].sectionOrderList;
-        const auto = r.sectionOrderList?.[0] ?? (await loadPage(code)).body?.[0]?.code ?? null;
-        const secMap = new Map();
-        for (let i = 0; i < order.length; i++) {
-          const content = m2.section[`${code}/${order[i]}`].content;
-          if (i === 0 && auto) { await writeSection(code, auto, content); secMap.set(order[i], auto); }
-          else { const a = await client.addPageSection(code, content, i); secMap.set(order[i], codeOf(a)); }
-        }
-        if (!order.length && auto) await client.trashPageSection(code, auto).catch(() => {});
-        if (secMap.size) await newCodes(secMap);
-        for (const c of secMap.values()) written.add(keyOf.section(code, c));
+        // the sections come after all new pages exist, so links between new pages already carry their codes
+        fills.push({ it, code, auto: r.sectionOrderList?.[0] ?? null });
+        continue;
       } else if (it.op === "trashPage") {
         await client.trashPage(it.page);
         written.add(keyOf.page(it.page)); if (plan.structureMine) written.add("structure");
@@ -361,6 +378,7 @@ export async function runPlan({ plan, dir, client, onProgress = () => {}, onRema
       if (it.op === "addPage") failedPages.add(it.page);
     }
   }
+  if (!filled) await fillPages();
   onProgress({ step: "item", done: total, total });
   return { done, failed, skipped, written, remap };
 }
