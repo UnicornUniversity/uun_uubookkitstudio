@@ -25,6 +25,7 @@ import BookStructureView from "./BookStructureView.jsx";
 import BookGraphics from "./BookGraphics.jsx";
 import BookStates from "./BookStates.jsx";
 import BookHistory from "./BookHistory.jsx";
+import RulesDialog from "./RulesDialog.jsx";
 import { roleOf, rightsOf } from "./rights.js";
 
 const STEP = { comments: t("komentáře", "comments"), book: t("kniha", "book"), structure: t("struktura", "structure"), pages: t("stránky", "pages"), write: t("ukládám", "saving"), done: t("hotovo", "done") };
@@ -43,10 +44,12 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
   const [editLang, setEditLang] = useState(() => { try { return localStorage.getItem(`bkstudio.lang:${dir}`); } catch { return null; } });
   const ann = useAnnotations(dir);
   const [focus, setFocus] = useState(null); // { id, n }: an annotation to show on the page
+  const [rulesScope, setRulesScope] = useState({ scope: null, n: 0 }); // the tab the rules open on (Rules for All Books… of the menu)
   const [sendReq, setSendReq] = useState(null); // a message for the chat (an annotation for the agent, a language review)
   const openByPage = useMemo(() => ann.items.filter(isOpen).reduce((m, a) => { m[a.page] = (m[a.page] ?? 0) + 1; return m; }, {}), [ann.items]);
   const agentsNow = useAgentAvailable();
   const hasAgent = Boolean(agentsNow?.any);
+  useEffect(() => { if (view !== "rules") setRulesScope((r) => (r.scope ? { scope: null, n: r.n } : r)); }, [view]);
   const [chatOpen, setChatOpen] = useState(() => { try { return localStorage.getItem("bkstudio.chat") !== "0"; } catch { return true; } });
   useEffect(() => { try { localStorage.setItem("bkstudio.chat", chatOpen ? "1" : "0"); } catch { /* per viewer */ } }, [chatOpen]);
   const [planHandle, setPlanHandle] = useState(null); // the plan of the agent open over the canvas (ChatPanel owns it)
@@ -143,6 +146,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     }
     else if (id === "book:preview" && pulled) setReading((r) => (r ? null : { start: view === "page" ? current : null, n: Date.now() }));
     else if (id.startsWith("book:view:")) { setReading(null); setView(id.slice("book:view:".length)); }
+    else if (id === "rules:global") { setReading(null); setRulesScope({ scope: "global", n: Date.now() }); setView("rules"); }
     else if (id === "book:pull") pull();
     else if (id === "book:publish" && pulled && rights.publish) { setReading(null); setView("publish"); }
     else if (id === "book:openRemote" && book?.project?.book?.baseUri) call("help:openUrl", book.project.book.url ?? `${book.project.book.baseUri}/book`).catch(() => {});
@@ -302,7 +306,10 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
       case "graphics": return <BookGraphics dir={dir} book={book} lang={lang} onOpenPage={openPage} onAsk={ask} canPublish={rights.publish} />;
       case "states": return <BookStates book={book} lang={lang} onSetState={async (codes, state) => Boolean(await mutate("setStates", codes, state))} onOpenPage={openPage} />;
       case "history": return <BookHistory dir={dir} lang={lang} onOpenPage={openPage} onChanged={() => { load(); setRev((x) => x + 1); }} />;
-      case "rules": return <RulesView dir={dir} />;
+      case "rules": return <RulesDialog embedded key={`rules:${dir}:${rulesScope.n}`} dir={dir} scope={rulesScope.scope} bookName={name} onImport={hasAgent && rights.agent ? ({ id, title, scope }) => {
+        planHandle?.close(); setChatOpen(true);
+        setSendReq({ n: Date.now(), plan: false, rulesOnly: true, newChat: true, display: scope === "global" ? t(`Vytvoř pravidla pro všechny knihy z příručky „${title}“.`, `Create rules for all books from the guide “${title}”.`) : t(`Vytvoř pravidla knihy z příručky „${title}“.`, `Create book rules from the guide “${title}”.`), text: guideMessage(id, title, scope) });
+      } : undefined} />;
       case "translation": return <TranslationPanel dir={dir} signedIn={Boolean(account?.signedIn)} mutate={mutate} onTranslate={hasAgent && rights.agent ? translate : null} onOpenPage={openPage} />;
       case "publish": return <PublishPanel key={`pub:${dir}`} dir={dir} lang={lang} onOpenPage={openPage} onDone={(r) => { load(); setRev((x) => x + 1); if (r.remap && current && r.remap[current]) setCurrent(r.remap[current]); }} />;
       case "review": return <><CommentsToBook dir={dir} signedIn={Boolean(account?.signedIn)} /><ReviewPanel ann={ann} pages={book?.pages ?? []} lang={lang} onBookReview={hasAgent && rights.agent ? bookReview : null} onOpen={(c, id) => { openPage(c); if (id) setFocus({ id, n: Date.now() }); }} /></>;
@@ -419,22 +426,11 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
   );
 }
 
+/** What the agent gets when the author learns rules from a guide (RULES MODE: it reads and proposes, the app records the picked ones). */
+const guideMessage = (id, title, scope) => t(
+  `Přečti celou příručku „${title}“ (materiál ${id}; nástrojem source_read po částech, dokud nepřečteš vše) a navrhni z ní pravidla pro psaní knih se scope '${scope}' (blok course-rules). Nic nezapisuj ani neměň; pravidla zapíše aplikace podle mého výběru.`,
+  `Read the whole guide “${title}” (material ${id}; with source_read, part by part, until you have read all of it) and propose rules for writing books from it with scope '${scope}' (a course-rules block). Do not record or change anything; the app records the rules I pick.`,
+);
+
 const ROLE_LABEL = { author: t("autor", "author"), reviewer: t("jen revize (Reviewers)", "review only (Reviewers)"), reader: t("jen čtení", "read only"), none: t("bez oprávnění v knize", "no rights in the book"), unknown: "" };
 
-/** The rules of the book (rules.md): what the agent follows when it writes and reviews. */
-function RulesView({ dir }) {
-  const [text, setText] = useState(null);
-  const [saved, setSaved] = useState(true);
-  const toast = useToast();
-  useEffect(() => { call("rules:get", dir, "book").then(setText, (e) => toast(e.message, { err: true })); return on("rules:changed", (p) => { if (p?.dir === dir) call("rules:get", dir, "book").then(setText, () => {}); }); }, [dir]);
-  const save = async () => { try { await call("rules:set", dir, "book", text); setSaved(true); toast(t("Pravidla knihy jsou uložená.", "The book rules are saved.")); } catch (e) { toast(e.message, { err: true }); } };
-  if (text == null) return <p className="mute">{t("Načítám…", "Loading…")}</p>;
-  return (
-    <div className="cv-card bk-rules">
-      <h2>{t("Pravidla knihy", "Book rules")}</h2>
-      <p className="mute">{t("Podle těchto pravidel agent píše, překládá a kontroluje stránky knihy (Markdown, jedno pravidlo na řádek „- R-1 …“).", "The agent writes, translates and reviews the pages of the book by these rules (Markdown, one rule per line “- R-1 …”).")}</p>
-      <textarea className="bk-src-edit" spellCheck={false} value={text} rows={Math.min(30, Math.max(10, text.split("\n").length + 2))} onChange={(e) => { setText(e.target.value); setSaved(false); }} />
-      <div className="bk-done"><button type="button" className="btn primary" disabled={saved} onClick={save}>{t("Uložit", "Save")}</button></div>
-    </div>
-  );
-}

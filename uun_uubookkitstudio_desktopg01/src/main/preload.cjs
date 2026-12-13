@@ -13,7 +13,7 @@ const CHANNELS = new Set([
   "agent:models", "agent:available", "agent:limits", "agent:chats", "agent:newChat", "agent:switchChat", "agent:deleteChat", "agent:plans", "agent:saveEntries", "agent:send", "agent:stop",
   "chat:saveImages", "chat:readImage",
   "sources:list", "sources:addFiles", "sources:addPaths", "sources:read", "sources:refresh", "sources:addLink", "sources:preview", "sources:remove", "sources:open",
-  "rules:get", "rules:set", "rules:add", "rules:update",
+  "rules:get", "rules:set", "rules:add", "rules:update", "rules:export", "rules:importRead", "rules:importApply",
 ]);
 const EVENTS = new Set(["auth:signing", "auth:browser", "account:changed", "pull:progress", "publish:progress", "book:changed", "menu:action", "agent:event", "agent:availability", "sources:changed", "sources:progress", "rules:changed", "journal:changed", "annotations:changed", "setup:progress", "update:event", "logo:changed"]);
 

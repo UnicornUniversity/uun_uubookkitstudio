@@ -34,12 +34,13 @@ const BOOK_PLAN = `THE PLAN (the app turns the block below into an editable plan
 \`\`\`
 4. One last line asking whether to carry the plan out. When the author asks for changes or answers your questions, send the WHOLE updated plan again with the complete book-plan block.`;
 
-export const RULES_MODE = `RULES MODE (this request only): the author wants rules for writing books taken from a guide. Only READ: source_read, rules_get. Change nothing — not the book, not the rules (the app writes the rules the author accepts).
-Answer with a short summary and ONE block:
+/** Rules from a guide: the agent only reads and proposes; the app shows the proposal and writes the rules the author accepts. */
+export const RULES_MODE = `RULES MODE (this request only): the author wants rules for writing books taken from a guide (a uuBookKit book, a uuManagementKit document, a web page or a file among the materials). Only READ: source_read (the whole guide, part by part), rules_get (scope 'book' and 'global'). Do NOT change anything — not the book, not any plan, not the rules (the tools that write are not available; the app writes the rules the author accepts). Do not revise or mention the plan of the book.
+When the author asks for changes of a proposal, send the WHOLE proposal again. Answer with a short summary (how many rules, in which sections; no list of the rules — the app shows them from the block) and ONE block:
 \`\`\`course-rules
-{ "scope": "book" | "global", "rules": [ { "section": "Obecné | Struktura knihy | Jazyk a styl | Terminologie | Grafika | …", "text": "one short verifiable rule", "replaces": "R-003" } ] }
+{ "scope": "book" | "global", "rules": [ { "section": "Obecné | Struktura knihy | Stránky | Jazyk a styl | Terminologie | Grafika | …", "text": "one short verifiable rule", "replaces": "R-003" } ] }
 \`\`\`
-One rule per item, in the language of the guide; skip rules that are already there.`;
+One rule per item, written in the language of the guide (unless the author asks for another); skip rules that are already there; use "replaces" (the id of an existing rule) only when the guide changes that rule; leave out explanations and examples that are not rules.`;
 
 export function bookAgentPrompt({ bookName, languages = [], editingLanguage = "cs", rules = "", globalRules = "", sources = [], context = "", plan = false, economy = false, rulesOnly = false }) {
   const r = String(rules ?? "").trim(), g = String(globalRules ?? "").trim();
@@ -51,7 +52,7 @@ export function bookAgentPrompt({ bookName, languages = [], editingLanguage = "c
     "MATERIALS: sources_list shows the files and links the author added (md, txt, html, docx, pptx — a presentation comes slide by slide with its notes). When asked to write pages from them, read them (source_read, part by part), keep their facts, do not invent what contradicts them, and record with coverage_set which materials each page is written from. A presentation is a skeleton: write full sentences and explanations, not bullet copies of slides.",
     "REVIEW: the author marks pieces of the text with annotations (annotations_list): comments, colour highlights, suggested edits, tasks; some are comments of colleagues imported from uuBookKit (fromBook). When asked about a comment, answer IN ITS THREAD (annotation_reply), and if you change the text because of it, say what you changed there and resolve it (annotation_resolve). For a LANGUAGE REVIEW (spelling, grammar, style, terminology, consistency with the rules): read the page as text (page_get text: true) and do NOT change the sections — add one suggestion per finding with annotation_add (kind suggestion: quote = the exact wrong text, replacement = the corrected text, body = a short reason); the author accepts or rejects them. Annotations do not change the book, so they are allowed in Plan mode too.",
     MODEL_REFERENCE,
-    /- [RG]-\d+/.test(g) ? `RULES FOR ALL BOOKS (written by the author):\n<global-rules>\n${g.slice(0, RULES_LIMIT)}\n</global-rules>` : "",
+    /- [RG]-\d+/.test(g) ? `RULES FOR ALL BOOKS (written by the author; they hold in every book unless the rules of this book say otherwise):\n<global-rules>\n${g.slice(0, RULES_LIMIT)}\n</global-rules>` : "",
     "RECORDING RULES: when the author states or confirms a rule (readers, language, tone, length, terminology, an answer to your question about such things), save it at once with rules_add (scope 'global' only when they say it holds for all books); change an outdated one with rules_update. This works in Plan mode too.",
     r ? `RULES OF THIS BOOK (written by the author; follow them as requirements):\n<rules>\n${r.slice(0, RULES_LIMIT)}\n</rules>` : "The author has written no rules for this book yet. If the readers or the style are unclear for what you are asked, ask once.",
     sources.length ? `Materials (${sources.length}): ${sources.slice(0, 30).map((s) => `${s.title} [${s.id}, ${s.kind}]`).join("; ")}.` : "There are no materials yet.",

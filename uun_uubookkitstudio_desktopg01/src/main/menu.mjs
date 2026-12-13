@@ -66,6 +66,9 @@ export function buildMenuTemplate({ platform = process.platform, appName = "uuBo
       item(L("Stáhnout z uuBookKit", "Pull from uuBookKit"), "book:pull", { accelerator: "Shift+CmdOrCtrl+R", enabled: has }),
       item(L("Publikovat do uuBookKit…", "Publish to uuBookKit…"), "book:publish", { accelerator: "Shift+CmdOrCtrl+P", enabled: has }),
       item(L("Otevřít v uuBookKit", "Open in uuBookKit"), "book:openRemote", { enabled: has }),
+      sep,
+      item(L("Pravidla knihy…", "Book Rules…"), "book:view:rules", { accelerator: "Alt+CmdOrCtrl+R", enabled: has }),
+      item(L("Pravidla pro všechny knihy…", "Rules for All Books…"), "rules:global"),
     ],
   };
 

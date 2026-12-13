@@ -12,6 +12,7 @@ import SignInWait from "@uun/uustudio-ui/SignInWait.jsx";
 import { call, on, useMenuAction } from "./api.js";
 import Dashboard from "./Dashboard.jsx";
 import BookScreen from "./BookScreen.jsx";
+import RulesDialog from "./RulesDialog.jsx";
 
 /** "Check for Updates…" of the menu: asks GitHub and tells the result (inside the toast provider). */
 function MenuUpdateCheck() {
@@ -26,6 +27,7 @@ export default function App() {
   const [project, setProject] = useState(null); // { dir, name, autoPull? }
   const [settings, setSettings] = useState(false);
   const [about, setAbout] = useState(false);
+  const [globalRules, setGlobalRules] = useState(false); // the rules of all books, from the menu with no book open
   const [createRequest, setCreateRequest] = useState(0); // "Add a book from uuBookKit…" from the menu
   useEffect(() => { announceUiLang(); refreshAgents(); }, []);
   // "Settings…" from a note that an agent is missing (NoAgentNote in ui.jsx)
@@ -35,6 +37,7 @@ export default function App() {
     if (id === "settings:open") setSettings(true);
     else if (id === "app:about") setAbout(true);
     else if (id === "project:close") setProject(null);
+    else if (id === "rules:global" && !project) setGlobalRules(true);
     else if (id === "project:new") { setProject(null); setCreateRequest((n) => n + 1); }
     else if (id.startsWith("project:open:")) {
       const dir = id.slice("project:open:".length);
@@ -62,6 +65,7 @@ export default function App() {
         {project ? <BookScreen key={project.dir} {...shared} project={project} onBack={() => setProject(null)} onOpenProject={(p) => setProject({ dir: p.dir, name: p.name })} onNewProject={() => { setProject(null); setCreateRequest((n) => n + 1); }} /> : <Dashboard {...shared} onOpen={setProject} createRequest={createRequest} />}
         {settings && <SettingsDialog theme={theme} onClose={() => { setSettings(false); refreshAgents(); }} />}
         {about && <About onClose={() => setAbout(false)} />}
+        {globalRules && !project && <RulesDialog dir={null} onClose={() => setGlobalRules(false)} />}
       </ToastProvider>
     </BackgroundProvider>
     </AppBackgroundProvider>

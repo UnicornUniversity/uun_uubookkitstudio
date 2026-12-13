@@ -1,5 +1,5 @@
 // uuBookKit Studio — Electron main process (the shell of uuCourseKit Studio, for books).
-import { setUiLang } from "@uun/uustudio-core/uiLang";
+import { setUiLang, L } from "@uun/uustudio-core/uiLang";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, safeStorage, session, shell } from "electron";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -108,6 +108,8 @@ app.whenReady().then(async () => {
       const r = await dialog.showOpenDialog(win, { properties: ["openFile"], filters: [{ name: "Obrázky", extensions: ["png", "jpg", "jpeg", "gif", "webp", "svg"] }] });
       return r.canceled ? null : r.filePaths[0];
     },
+    pickRulesFile: async () => (await dialog.showOpenDialog(win, { title: L("Importovat pravidla", "Import rules"), properties: ["openFile"], filters: [{ name: L("Pravidla", "Rules"), extensions: ["zip", "md", "txt"] }] })).filePaths?.[0] ?? null,
+    saveFile: async (opts) => (await dialog.showSaveDialog(win, opts)).filePath || null,
     userDataDir: app.getPath("userData"), safeStorage,
     openPath: (p) => shell.openPath(p),
     openUrl: (u) => { if (/^https:\/\//.test(u)) { shell.openExternal(u); return true; } return false; },

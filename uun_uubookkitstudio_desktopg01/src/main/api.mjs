@@ -1,7 +1,7 @@
 // The channels of the window (preload.cjs → ipcMain), as in uuCourseKit Studio: each returns data or throws; main.mjs wraps them into
 // { ok, data } | { ok: false, error }. No Electron import here, so the channels can be tested with plain Node.
 import path from "node:path";
-import { realpath } from "node:fs/promises";
+import { realpath, stat as statFile } from "node:fs/promises";
 import { listSnapshots, createSnapshot } from "@uun/uustudio-core/snapshots";
 import { readJournal, journalEntry, objectOf, recordChange } from "@uun/uustudio-core/journal";
 import { L } from "@uun/uustudio-core/uiLang";
@@ -10,7 +10,8 @@ import { listAgents, readLimits } from "@uun/uustudio-core";
 import { saveChatImages, readChatImage } from "@uun/uustudio-core/attachments";
 import { listSources, addFileSource, addLinkSource, removeSource, readSource, refreshLinkSource, saveSourceText, sourceFile, linkKind } from "@uun/uustudio-core/sources";
 import { bookBase, downloadBook, previewBook, mkTarget, downloadMkDocument, previewMkDocument } from "@uun/uustudio-core/bookDownload";
-import { readRules, writeRules, readGlobalRules, writeGlobalRules, appendRule, appendGlobalRule, rulesTemplate, globalRulesTemplate } from "@uun/uustudio-core/rules";
+import { readRules, writeRules, readGlobalRules, writeGlobalRules, appendRule, appendGlobalRule, rulesTemplate, globalRulesTemplate } from "./rules.mjs";
+import { packRules, readRulesPackage, mergeRules, renumber } from "./rulesShare.mjs";
 import { parseRules, editItem } from "@uun/uustudio-core/rulesDoc";
 import { createAgentSessions } from "./agentSession.mjs";
 import { createBookKitClient } from "./bookKitClient.mjs";
@@ -42,7 +43,7 @@ import { listProjects, createProject, linkedBook, projectsRoot, setProjectOrder,
  * auth: { status(), login(), logout(), tokenFor(uri, { interactive }), peekToken?(uri), cancel?(), reopen?(), photo?() } (plus4uAuth of the core).
  * emit(channel, payload) sends an event to the window.
  */
-export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = () => ({}), root = projectsRoot(), clientFor = null, pickFiles = async () => [], pickImage = async () => null, userDataDir = null, safeStorage = null, openPath = async () => "", openUrl = () => false, trash = null, onAgents = () => {}, agentList = listAgents, limits = readLimits, agents = null }) {
+export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = () => ({}), root = projectsRoot(), clientFor = null, pickFiles = async () => [], pickImage = async () => null, pickRulesFile = async () => null, saveFile = async () => null, userDataDir = null, safeStorage = null, openPath = async () => "", openUrl = () => false, trash = null, onAgents = () => {}, agentList = listAgents, limits = readLimits, agents = null }) {
   const tokenOf = async (baseUri) => {
     // no token for this book yet: the sign-in may open the browser; the window shows a strip meanwhile
     const signing = !(await auth.peekToken?.(baseUri).catch(() => null));
@@ -546,6 +547,38 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       if (global) await writeGlobalRules(root, next); else await writeRules(d, next);
       emit("rules:changed", { dir });
       return { id, content: next };
+    },
+    // sharing rules: a zip to send to another author, and importing such a zip (or an .md with rules), as in uuCourseKit Studio
+    "rules:export": async (dir, scope, title) => {
+      const global = scope === "global";
+      const text = global ? await readGlobalRules(root) : await readRules(await inRoot(dir));
+      const count = (text.match(/^\s*[-*]\s+\S/gm) ?? []).length;
+      if (!count) throw new Error(L("Nejsou žádná pravidla k exportu.", "There are no rules to export."));
+      const slug = String(title || (global ? "vsechny-knihy" : "kniha")).normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w]+/g, "-").replace(/^-|-$/g, "").toLowerCase().slice(0, 40);
+      const dest = await saveFile({ title: L("Exportovat pravidla", "Export rules"), defaultPath: `${L("pravidla", "rules")}-${slug}-${new Date().toISOString().slice(0, 10)}.zip`, filters: [{ name: "ZIP", extensions: ["zip"] }] });
+      if (!dest) return null;
+      await writeText(dest, await packRules({ scope: global ? "global" : "course", text, title, appVersion: appInfo().version ?? "" }));
+      return { path: dest, count };
+    },
+    /** What a zip / .md of rules holds: { scope ("global" | "book"), title, text, count, rules, exportedAt, name }, or null (no file picked). */
+    "rules:importRead": async (file) => {
+      const f = typeof file === "string" && path.isAbsolute(file) ? file : await pickRulesFile();
+      if (!f) return null;
+      if ((await statFile(f)).size > 5 * 1024 * 1024) throw new Error(L("Soubor je na pravidla příliš velký.", "The file is too large for rules."));
+      const pkg = await readRulesPackage(await readText(f), path.basename(f));
+      return { ...pkg, scope: pkg.scope === "global" ? "global" : "book", name: path.basename(f) };
+    },
+    /** Writes imported rules into the book (target "book") or all books ("global"): mode "merge" adds the missing ones, "replace" all. */
+    "rules:importApply": async (dir, { text, target, mode } = {}) => {
+      const global = target === "global", prefix = global ? "G" : "R";
+      const d = global ? null : await inRoot(dir);
+      const cur = global ? await readGlobalRules(root) : await readRules(d);
+      let out, added, skipped = 0;
+      if (mode === "replace") { out = renumber(String(text ?? ""), prefix); added = (out.match(new RegExp(`\\b${prefix}-\\d+`, "g")) ?? []).length; }
+      else ({ out, added, skipped } = mergeRules(cur || (global ? globalRulesTemplate() : rulesTemplate()), String(text ?? ""), prefix));
+      if (global) await writeGlobalRules(root, out); else await writeRules(d, out);
+      emit("rules:changed", { dir: d ?? dir ?? null });
+      return { added, skipped };
     },
 
     "journal:list": async (dir, opts = {}) => readJournal(await inRoot(dir), opts),
