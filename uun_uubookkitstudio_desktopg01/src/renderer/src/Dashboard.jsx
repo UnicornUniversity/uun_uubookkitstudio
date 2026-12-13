@@ -20,6 +20,7 @@ export default function Dashboard({ account, onAccountChange, onOpen, onSettings
   const [projects, setProjects] = useState(null);
   const [root, setRoot] = useState("");
   const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState(null); // the book whose removal is being confirmed
   const [query, setQuery] = useState("");
   const toast = useToast();
 
@@ -68,14 +69,40 @@ export default function Dashboard({ account, onAccountChange, onOpen, onSettings
                       <div className="dc-tags">{p.pulledAt ? <span className="dc-tag">{t("staženo", "downloaded")} {formatTs(p.pulledAt)}</span> : <span className="dc-tag plan">{t("zatím nestaženo", "not downloaded yet")}</span>}</div>
                     </div>
                   </button>
+                  <button type="button" className="dc-rm" title={t("Odebrat knihu ze Studia", "Remove the book from Studio")} aria-label={t(`Odebrat knihu ${p.name}`, `Remove the book ${p.name}`)} onClick={() => setRemoving(p)}><Ico name="trash" /></button>
                 </div>
               ))}
             </div>
           </section>
         </main></div>
       </section>
+      {removing && <RemoveProjectDialog project={removing} onClose={() => setRemoving(null)} onRemoved={() => { setRemoving(null); toast(t(`Kniha „${removing.name}“ je odebraná. Její složka je v Koši.`, `The book “${removing.name}” is removed. Its folder is in the Trash.`)); load(); }} />}
       {adding && <AddBookDialog signedIn={Boolean(account?.signedIn)} onClose={() => setAdding(false)} onAdded={(p) => { setAdding(false); load(); onOpen({ dir: p.dir, name: p.name, autoPull: true }); }} />}
     </div>
+  );
+}
+
+/** Removing a linked book from Studio: its folder goes to the trash; the book in uuBookKit stays as it is. */
+function RemoveProjectDialog({ project, onClose, onRemoved }) {
+  const [info, setInfo] = useState(null); // { unpublished, busy } | { error }
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => { call("projects:removeInfo", project.dir).then(setInfo, (e) => setInfo({ error: e.message })); }, [project.dir]);
+  async function submit() {
+    setBusy(true); setErr("");
+    try { await call("projects:remove", project.dir); onRemoved(); } catch (e) { setErr(e.message); setBusy(false); }
+  }
+  const n = info?.unpublished;
+  return (
+    <Dialog boxId="dialog" as="form" title={t("Odebrat propojenou knihu", "Remove the linked book")} onClose={onClose} onSubmit={submit}>
+      <p>{t(`Kniha „${project.name}“ zmizí ze Studia. Její složka se přesune do Koše, odkud ji můžete vrátit. Kniha v uuBookKit zůstane, jak je, a můžete ji kdykoli přidat znovu.`, `The book “${project.name}” disappears from Studio. Its folder goes to the Trash, from where you can put it back. The book in uuBookKit stays as it is, and you can add it again at any time.`)}</p>
+      {info == null ? <p className="mute">{t("Zjišťuji nepublikované změny…", "Checking for unpublished changes…")}</p>
+        : n > 0 ? <p className="warn"><b>{t(`Kniha má ${n} nepublikovaných změn.`, `The book has ${n} unpublished changes.`)}</b> {t("V uuBookKit nejsou; po odebrání zůstanou jen ve složce v Koši.", "They are not in uuBookKit; after the removal they stay only in the folder in the Trash.")}</p>
+        : n == null && !info.error ? <p className="mute">{t("Nepublikované změny se nepodařilo zjistit (kniha možná ještě nebyla stažena).", "Unpublished changes could not be checked (the book may not be downloaded yet).")}</p> : null}
+      {info?.busy && <p className="warn">{t("S knihou teď běží stahování, publikace nebo agent. Počkejte, až skončí.", "A download, publishing or the agent is running on the book now. Wait until it ends.")}</p>}
+      <p id="dlg-err" className="mute">{err || info?.error || ""}</p>
+      <div className="row"><button type="button" onClick={onClose} autoFocus>{t("Zrušit", "Cancel")}</button><button id="dlg-ok" type="submit" className="danger" disabled={busy || info == null || info.busy || Boolean(info.error)}>{busy ? t("Odebírám…", "Removing…") : t("Odebrat knihu", "Remove book")}</button></div>
+    </Dialog>
   );
 }
 

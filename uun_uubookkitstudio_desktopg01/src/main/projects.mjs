@@ -65,6 +65,19 @@ export async function createProject({ root = projectsRoot(), name, bookUrl, now 
   return { dir, ...project };
 }
 
+/**
+ * Removes a linked book from Studio: its folder (with everything Studio keeps of it, .studio/ too) goes to the trash of the system, from
+ * where it can be put back; nothing changes in uuBookKit. `trash(path)` moves a path to the trash (Electron's shell.trashItem).
+ */
+export async function removeProject(root, dir, { trash }) {
+  if (path.dirname(path.resolve(dir)) !== path.resolve(root)) throw new Error("Only a book folder of the projects folder can be removed.");
+  try { JSON.parse(await readFile(path.join(dir, ".studio", "project.json"), "utf8")); } catch { throw new Error("The folder is not a linked book."); }
+  await trash(dir);
+  const order = await readOrder(root), name = path.basename(dir);
+  if (order.includes(name)) await writeFile(path.join(root, ORDER_FILE), JSON.stringify(order.filter((n) => n !== name), null, 2));
+  return true;
+}
+
 /** The order of the books on the dashboard: `dirs` = the project folders in the new order (only folders of `root` are kept). */
 export async function setProjectOrder(root, dirs) {
   const names = (Array.isArray(dirs) ? dirs : []).filter((d) => typeof d === "string" && path.dirname(d) === root).map((d) => path.basename(d));

@@ -35,13 +35,13 @@ import * as imageGen from "@uun/uustudio-core/imageGen";
 import { readFile as readText, writeFile as writeText, mkdir as mkdirp } from "node:fs/promises";
 import { checkEdit } from "./uu5String.mjs";
 import { fingerprint as fingerprintOf } from "../renderer/src/anchors.js";
-import { listProjects, createProject, linkedBook, projectsRoot, setProjectOrder } from "./projects.mjs";
+import { listProjects, createProject, linkedBook, projectsRoot, setProjectOrder, removeProject } from "./projects.mjs";
 
 /**
  * auth: { status(), login(), logout(), tokenFor(uri, { interactive }), peekToken?(uri), cancel?(), reopen?(), photo?() } (plus4uAuth of the core).
  * emit(channel, payload) sends an event to the window.
  */
-export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = () => ({}), root = projectsRoot(), clientFor = null, pickFiles = async () => [], pickImage = async () => null, userDataDir = null, safeStorage = null, openPath = async () => "", openUrl = () => false, onAgents = () => {}, agentList = listAgents, limits = readLimits, agents = null }) {
+export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = () => ({}), root = projectsRoot(), clientFor = null, pickFiles = async () => [], pickImage = async () => null, userDataDir = null, safeStorage = null, openPath = async () => "", openUrl = () => false, trash = null, onAgents = () => {}, agentList = listAgents, limits = readLimits, agents = null }) {
   const tokenOf = async (baseUri) => {
     // no token for this book yet: the sign-in may open the browser; the window shows a strip meanwhile
     const signing = !(await auth.peekToken?.(baseUri).catch(() => null));
@@ -217,6 +217,23 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       // a failure (signed out, offline) is tried again on the next ask; a book without a logo is not
       try { const project = await readProject(dir); await saveBookLogo(dir, client(project.book.baseUri)); } catch { logoTried.delete(dir); }
       return readBookLogo(dir);
+    },
+    /** What removing a book would leave behind: its local changes not published (null when they cannot be told) and whether something runs. */
+    "projects:removeInfo": async (dir) => {
+      dir = await inRoot(dir);
+      const unpublished = await Promise.all([readModel(dir), readRemote(dir)]).then(([m, r]) => (r ? localChanges(m, r).length : null), () => null);
+      return { unpublished, busy: busy.has(dir) || Boolean(sessions.busy?.(dir)) };
+    },
+    /** Removes a linked book from Studio: its folder goes to the trash (it can be put back from there); uuBookKit is not touched. */
+    "projects:remove": async (dir) => {
+      dir = await inRoot(dir);
+      if (!trash) throw new Error(L("Odebrání knihy tu není k dispozici.", "Removing a book is not available here."));
+      if (busy.has(dir)) throw new Error(L("S knihou se právě synchronizuje: počkejte, až skončí.", "The book is being synchronized: wait until it ends."));
+      if (sessions.busy?.(dir)) throw new Error(L("Agent na knize pracuje: nejdřív ho zastavte.", "The agent is working on the book: stop it first."));
+      await removeProject(await realpath(root).catch(() => path.resolve(root)), dir, { trash });
+      changes.history.clear(dir);
+      prepared.delete(dir);
+      return true;
     },
     "projects:order": (dirs) => setProjectOrder(root, dirs),
     "projects:reveal": (dir) => reveal(dir ? dir : root),

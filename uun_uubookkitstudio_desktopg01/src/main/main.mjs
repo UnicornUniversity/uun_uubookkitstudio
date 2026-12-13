@@ -98,6 +98,7 @@ app.whenReady().then(async () => {
     auth: { ...auth, ...(fake?.status ? { status: fake.status } : {}), login: async () => auth.login({ audiences: (await listProjects()).map((p) => p.book?.baseUri).filter(Boolean) }) },
     emit: (ch, payload) => win?.webContents.send(ch, payload),
     reveal: (p) => shell.openPath(p),
+    trash: (p) => shell.trashItem(p),
     appInfo: () => ({ version: app.getVersion(), packaged: app.isPackaged, platform: process.platform }),
     pickFiles: async () => {
       const r = await dialog.showOpenDialog(win, { properties: ["openFile", "multiSelections"], filters: [{ name: "Podklady", extensions: ["md", "txt", "markdown", "html", "htm", "docx", "pptx"] }] });

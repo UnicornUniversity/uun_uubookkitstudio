@@ -2201,8 +2201,9 @@ body[data-glass] .bk-card { background: var(--glass-thick); border-color: var(--
 .bk-bookrev { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--panel); font-size: 13px; }
 #picdlg .grow{flex:1}
 #picdlg .pic-row button{align-self:flex-start}
-.dc-pic.has-logo { background: #fff; padding: 0; }
-.dc-pic.has-logo img { width: 100%; height: 100%; object-fit: contain; display: block; }
+/* the tile as high as the logo (16:9, as in uuCourseKit Studio): no gap under it, no line, the card clips the corners */
+.dc-pic.has-logo { display: block; aspect-ratio: auto; height: auto; padding: 0; line-height: 0; border-bottom: 0; background: transparent; }
+.dc-pic.has-logo img { display: block; width: 100%; height: auto; aspect-ratio: 16 / 9; object-fit: cover; border-radius: 0; }
 
 /* ---- preview and review over the whole window (BookReader.jsx), as the preview of uuCourseKit Studio ---- */
 #bookreader{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;gap:14px;background:var(--canvas,var(--bg));padding:22px 28px 0;overflow:hidden}
@@ -2335,3 +2336,7 @@ body[data-glass] #bookreader .fsbtn.on{background:var(--acc);color:#fff}
 .pm-av.pm-logo{object-fit:cover;padding:0}
 .bk-rules h2{margin:0 0 6px;font-size:18px}
 .bk-rules textarea{width:100%;box-sizing:border-box}
+/* removing a book: the warning is one paragraph (not the flex row of an icon and text), the confirm button red, not the primary blue */
+#dialog p.warn{display:block}
+#dialog .row button#dlg-ok.danger{background:#d64545;border-color:#d64545;color:#fff}
+#dialog .row button#dlg-ok.danger:hover:not(:disabled){background:#c03a3a;border-color:#c03a3a}
