@@ -214,7 +214,8 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       const have = await readBookLogo(dir);
       if (have || logoTried.has(dir)) return have;
       logoTried.add(dir);
-      try { const project = await readProject(dir); await saveBookLogo(dir, client(project.book.baseUri)); } catch { /* without the logo */ }
+      // a failure (signed out, offline) is tried again on the next ask; a book without a logo is not
+      try { const project = await readProject(dir); await saveBookLogo(dir, client(project.book.baseUri)); } catch { logoTried.delete(dir); }
       return readBookLogo(dir);
     },
     "projects:order": (dirs) => setProjectOrder(root, dirs),

@@ -9,9 +9,10 @@ import { t } from "@uun/uustudio-ui/i18n.js";
 import UpdateStrips from "@uun/uustudio-ui/UpdateStrips.jsx";
 
 /** The logo of the book (downloaded with the book), else its initial. */
-function BookPic({ dir, name }) {
+function BookPic({ dir, name, signedIn }) {
   const [src, setSrc] = useState(null);
-  useEffect(() => { call("projects:logo", dir).then(setSrc, () => setSrc(null)); }, [dir]);
+  // asked again after sign-in: a logo that could not be downloaded signed out comes then
+  useEffect(() => { call("projects:logo", dir).then(setSrc, () => setSrc(null)); }, [dir, signedIn]);
   return <div className={`dc-pic${src ? " has-logo" : ""}`}>{src ? <img src={src} alt="" /> : <span className="dc-initial">{(name || "?").trim()[0]?.toUpperCase()}</span>}</div>;
 }
 
@@ -60,7 +61,7 @@ export default function Dashboard({ account, onAccountChange, onOpen, onSettings
               ) : shown.map((p) => (
                 <div key={p.dir} className="dcw">
                   <button type="button" className="dc" onClick={() => onOpen({ dir: p.dir, name: p.name })} title={p.dir}>
-                    <BookPic dir={p.dir} name={lsiText(p.bookName) || p.name} />
+                    <BookPic dir={p.dir} name={lsiText(p.bookName) || p.name} signedIn={Boolean(account?.signedIn)} />
                     <div className="dc-meta">
                       <b>{p.name}</b>
                       <span className="mute">{lsiText(p.bookName) || p.book?.awid}</span>

@@ -68,6 +68,13 @@ export function createBookKitClient({ baseUri, token, fetch = globalThis.fetch, 
     return { type: (res.headers.get("content-type") || "").split(";")[0], data: Buffer.from(await res.arrayBuffer()) };
   }
 
+  /** The logo of the book (getBookLogo { type: "16x9" | …, language }): not a binary of the book, its code is unknown to getBinaryData. */
+  async function getBookLogo(type, language) {
+    const res = await fetch(`${baseUri}/getBookLogo?${new URLSearchParams({ type, language })}`, { headers: { Authorization: `Bearer ${await token()}` }, signal: AbortSignal.timeout(timeout) });
+    if (!res.ok) throw new BookKitError(`getBookLogo ${type}/${language}: HTTP ${res.status}`, { cmd: "getBookLogo", status: res.status });
+    return { type: (res.headers.get("content-type") || "").split(";")[0], data: Buffer.from(await res.arrayBuffer()) };
+  }
+
   /** A command with a file (multipart): binary = { name, type, data: Buffer, field }. */
   async function postFile(cmd, dtoIn, binary) {
     const { body, contentType } = ebcClient.multipart(dtoIn, binary);
@@ -93,7 +100,7 @@ export function createBookKitClient({ baseUri, token, fetch = globalThis.fetch, 
   }
 
   return {
-    baseUri, get, post, listAll, getBinaryData, postFile,
+    baseUri, get, post, listAll, getBinaryData, getBookLogo, postFile,
     // ---- reading
     /** The book with its states, profiles and texts: { data: book, sysData, territoryData }. */
     loadWorkspace: () => get("sys/uuAppWorkspace/load"),

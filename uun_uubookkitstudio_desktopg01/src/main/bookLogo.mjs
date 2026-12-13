@@ -9,6 +9,18 @@ const TYPE = Object.fromEntries(Object.entries(EXT).map(([k, v]) => [v, k]));
 const ORDER = ["16x9", "3x2", "4x3", "2x3", "10x1", "1x10"];
 const MAX = 4 * 1024 * 1024;
 
+/** The kind of a picture from its first bytes (png, jpg, gif, webp, svg), or undefined. */
+export function sniff(buf) {
+  const b = Buffer.from(buf ?? []);
+  if (b.length < 4) return undefined;
+  if (b[0] === 0x89 && b.toString("latin1", 1, 4) === "PNG") return "png";
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "jpg";
+  if (b.toString("latin1", 0, 4) === "GIF8") return "gif";
+  if (b.toString("latin1", 0, 4) === "RIFF" && b.toString("latin1", 8, 12) === "WEBP") return "webp";
+  if (/<svg[\s>]/i.test(b.toString("utf8", 0, Math.min(b.length, 2048)).replace(/^\uFEFF/, ""))) return "svg";
+  return undefined;
+}
+
 /** The code of the logo to show: the preferred aspect ratio, in the language asked for, else the primary one, else any. */
 export function pickLogo(logos, langs = []) {
   for (const type of [...ORDER, ...Object.keys(logos ?? {})]) {
@@ -28,8 +40,9 @@ export async function saveBookLogo(dir, client, { langs = [] } = {}) {
   await mkdir(studio, { recursive: true });
   const old = (await readdir(studio)).filter((n) => /^logo\.\w+$/.test(n));
   if (!pick) { for (const n of old) await rm(path.join(studio, n), { force: true }); return null; }
-  const img = await client.getBinaryData(pick.code);
-  const ext = EXT[img.type];
+  const img = client.getBookLogo ? await client.getBookLogo(pick.type, pick.lang) : await client.getBinaryData(pick.code);
+  // the binary store may answer application/octet-stream (or the type of the upload): the bytes say what the picture is
+  const ext = EXT[img.type] ?? sniff(img.data);
   if (!ext || img.data.length > MAX) return null;
   for (const n of old) if (n !== `logo.${ext}`) await rm(path.join(studio, n), { force: true });
   await writeFile(path.join(studio, `logo.${ext}`), img.data);
