@@ -2340,3 +2340,18 @@ body[data-glass] #bookreader .fsbtn.on{background:var(--acc);color:#fff}
 #dialog p.warn{display:block}
 #dialog .row button#dlg-ok.danger{background:#d64545;border-color:#d64545;color:#fff}
 #dialog .row button#dlg-ok.danger:hover:not(:disabled){background:#c03a3a;border-color:#c03a3a}
+
+/* ---- the content of the book on a light sheet, as uuBookKit shows it (also in the dark theme) ---- */
+.bk-paper{color-scheme:light;--bg:#f3f4f6;--panel:#ffffff;--line:#dcdfe5;--fg:#1d1f24;--mute:#667085;--acc:#2f6df6;--code:#eceff4;--pre:#f0f2f6;background:#fff;color:#212121;font-family:Roboto,"Segoe UI",system-ui,sans-serif;font-size:16px;line-height:1.5}
+.bk-page.bk-paper{max-width:980px;padding:24px 28px 32px;border-radius:14px;border:1px solid var(--line);box-shadow:0 8px 28px rgba(0,0,0,.12);box-sizing:border-box}
+.bk-page-wrap > .bk-page.bk-paper{margin-top:8px}
+.bk-paper .bk-desc{opacity:1}
+.bk-paper .bk-uu5 h1,.bk-paper .bk-uu5 h2,.bk-paper .bk-uu5 h3,.bk-paper .bk-uu5 h4,.bk-paper .bk-uu5 h5{color:inherit}
+/* in-place editing: the section looks as it does in the book; the editable texts show where the caret can go */
+.bk-ip{outline:none;border-radius:6px;box-shadow:0 0 0 1px var(--line);padding:6px 8px;margin:0 -8px;caret-color:var(--acc)}
+.bk-ip:focus-within{box-shadow:0 0 0 2px color-mix(in srgb,var(--acc) 45%,transparent)}
+.bk-ip [data-ip-ro]{cursor:default}
+.bk-ip-foot{font-size:12.5px;margin-top:6px;text-align:right}
+.bk-paper-box{min-width:0}
+.bk-page-wrap > .bk-paper-box{flex:1}
+.bk-page-wrap > .bk-paper-box > .bk-page{margin-left:auto;margin-right:auto}

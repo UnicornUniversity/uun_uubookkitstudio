@@ -7,7 +7,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "uu5g05";
 import { call, lsiText } from "./api.js";
 import { Ico, useToast } from "@uun/uustudio-ui/ui.jsx";
 import { t, plural } from "@uun/uustudio-ui/i18n.js";
-import { Shown, pageFingerprint } from "./PageView.jsx";
+import { Shown, Paper, pageFingerprint } from "./PageView.jsx";
 import { ReviewLayer, isOpen } from "./Review.jsx";
 
 const bookmarksKey = (dir) => `bkstudio.bookmarks:${dir}`;
@@ -152,14 +152,14 @@ export default function BookReader({ dir, book, lang, languages = [], onLang, st
                 <span>{at + 1} / {pages.length}</span>
                 <button type="button" className="icon" aria-label={t("Další", "Next")} title={at < pages.length - 1 ? `${t("Další", "Next")}: ${nameOf(pages[at + 1])} (→)` : ""} disabled={at >= pages.length - 1} onClick={() => go(1)}><Ico name="chevR" /></button>
               </div>
-              <article className="br-sheet" ref={pageRef}>
+              <Paper><article className="br-sheet bk-paper" ref={pageRef}>
                 {!page ? <p className="mute">{t("Načítám stránku…", "Loading the page…")}</p> : <>
                   <h1 className="br-title">{nameOf(page)}</h1>
                   {hasText(page.desc) && <div className="br-perex"><Shown text={page.desc} img={img} lang={lang} fallback={fallback} /></div>}
                   {data.sections.map((s) => <div key={s.code} className="br-sec" data-annot-section={mode === "review" ? s.code : undefined}><Shown text={s.content ?? ""} img={img} lang={lang} fallback={fallback} /></div>)}
                   {data.sections.length === 0 && <p className="mute">{t("Stránka nemá žádné sekce.", "The page has no sections.")}</p>}
                 </>}
-              </article>
+              </article></Paper>
               <div className="br-next">
                 {at > 0 && <button type="button" onClick={() => go(-1)}><Ico name="back" /><span>{nameOf(pages[at - 1])}</span></button>}
                 <span className="grow" />
