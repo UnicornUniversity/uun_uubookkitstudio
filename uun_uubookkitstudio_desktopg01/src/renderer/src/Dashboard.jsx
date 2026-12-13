@@ -6,14 +6,23 @@ import { call, lsiText, formatTs } from "./api.js";
 import { Ico, Dialog, useToast } from "@uun/uustudio-ui/ui.jsx";
 import AccountButton from "@uun/uustudio-ui/AccountButton.jsx";
 import { t } from "@uun/uustudio-ui/i18n.js";
+import UpdateStrips from "@uun/uustudio-ui/UpdateStrips.jsx";
 
-export default function Dashboard({ account, onAccountChange, onOpen }) {
+/** The logo of the book (downloaded with the book), else its initial. */
+function BookPic({ dir, name }) {
+  const [src, setSrc] = useState(null);
+  useEffect(() => { call("projects:logo", dir).then(setSrc, () => setSrc(null)); }, [dir]);
+  return <div className={`dc-pic${src ? " has-logo" : ""}`}>{src ? <img src={src} alt="" /> : <span className="dc-initial">{(name || "?").trim()[0]?.toUpperCase()}</span>}</div>;
+}
+
+export default function Dashboard({ account, onAccountChange, onOpen, onSettings, createRequest = 0 }) {
   const [projects, setProjects] = useState(null);
   const [root, setRoot] = useState("");
   const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState("");
   const toast = useToast();
 
+  useEffect(() => { if (createRequest) setAdding(true); }, [createRequest]);
   const load = useCallback(() => call("projects:list").then(setProjects, (e) => { setProjects([]); toast(e.message, { err: true }); }), [toast]);
   useEffect(() => { load(); call("app:info").then((i) => setRoot(i.root), () => {}); }, [load]);
   const shown = useMemo(() => (projects ?? []).filter((p) => !query || `${p.name} ${lsiText(p.bookName)}`.toLowerCase().includes(query.toLowerCase())), [projects, query]);
@@ -38,6 +47,7 @@ export default function Dashboard({ account, onAccountChange, onOpen }) {
             <AccountButton account={account} onChange={onAccountChange} />
           </div>
         </header>
+        <div id="updates"><UpdateStrips /></div>
         <div id="dash-scroll"><main id="dash-main">
           <section id="dash-recent" style={{ marginTop: 8 }}>
             <div className="dash-head">
@@ -50,7 +60,7 @@ export default function Dashboard({ account, onAccountChange, onOpen }) {
               ) : shown.map((p) => (
                 <div key={p.dir} className="dcw">
                   <button type="button" className="dc" onClick={() => onOpen({ dir: p.dir, name: p.name })} title={p.dir}>
-                    <div className="dc-pic"><span className="dc-initial">{(lsiText(p.bookName) || p.name || "?").trim()[0]?.toUpperCase()}</span></div>
+                    <BookPic dir={p.dir} name={lsiText(p.bookName) || p.name} />
                     <div className="dc-meta">
                       <b>{p.name}</b>
                       <span className="mute">{lsiText(p.bookName) || p.book?.awid}</span>

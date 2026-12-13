@@ -1,19 +1,47 @@
 import React from "react";
 import { useState, useEffect, useCallback, useRef, BackgroundProvider, AppBackgroundProvider } from "uu5g05";
 import { announceUiLang } from "@uun/uustudio-ui/i18n.js";
+import { refreshAgents } from "@uun/uustudio-ui/agentAvailability.js";
+import { checkNow } from "@uun/uustudio-ui/UpdateStrips.jsx";
+import SettingsDialog from "@uun/uustudio-ui/SettingsDialog.jsx";
+import { appEvent } from "@uun/uustudio-ui/config.js";
+import About from "./About.jsx";
 import { useTheme } from "@uun/uustudio-ui/useTheme.js";
-import { ToastProvider } from "@uun/uustudio-ui/ui.jsx";
+import { ToastProvider, useToast } from "@uun/uustudio-ui/ui.jsx";
 import SignInWait from "@uun/uustudio-ui/SignInWait.jsx";
 import { call, on, useMenuAction } from "./api.js";
 import Dashboard from "./Dashboard.jsx";
 import BookScreen from "./BookScreen.jsx";
 
+/** "Check for Updates…" of the menu: asks GitHub and tells the result (inside the toast provider). */
+function MenuUpdateCheck() {
+  const toast = useToast();
+  useMenuAction(async (id) => { if (id === "update:check") await checkNow(toast); }, useRef, useEffect);
+  return null;
+}
+
 export default function App() {
   const theme = useTheme();
   const [account, setAccount] = useState(null);
   const [project, setProject] = useState(null); // { dir, name, autoPull? }
-  useEffect(() => { announceUiLang(); }, []);
-  useMenuAction((id) => { if (id === "project:close") setProject(null); }, useRef, useEffect);
+  const [settings, setSettings] = useState(false);
+  const [about, setAbout] = useState(false);
+  const [createRequest, setCreateRequest] = useState(0); // "Add a book from uuBookKit…" from the menu
+  useEffect(() => { announceUiLang(); refreshAgents(); }, []);
+  // "Settings…" from a note that an agent is missing (NoAgentNote in ui.jsx)
+  useEffect(() => { const open = () => setSettings(true); const ev = appEvent("settings"); addEventListener(ev, open); return () => removeEventListener(ev, open); }, []);
+  useEffect(() => { call("app:menuContext", project?.dir ?? null).catch(() => {}); }, [project?.dir]);
+  useMenuAction(async (id) => {
+    if (id === "settings:open") setSettings(true);
+    else if (id === "app:about") setAbout(true);
+    else if (id === "project:close") setProject(null);
+    else if (id === "project:new") { setProject(null); setCreateRequest((n) => n + 1); }
+    else if (id.startsWith("project:open:")) {
+      const dir = id.slice("project:open:".length);
+      const p = (await call("projects:list").catch(() => [])).find((x) => x.dir === dir);
+      if (p) setProject(p);
+    }
+  }, useRef, useEffect);
 
   const loadAccount = useCallback(() => call("account:status").then(setAccount, () => setAccount({ signedIn: false })), []);
   useEffect(() => {
@@ -23,14 +51,17 @@ export default function App() {
     return () => { off(); removeEventListener("focus", loadAccount); };
   }, [loadAccount]);
 
-  const shared = { account, onAccountChange: loadAccount };
+  const shared = { account, onAccountChange: loadAccount, onSettings: () => setSettings(true) };
   const bg = theme.theme === "dark" ? "dark" : "light";
   return (
     <AppBackgroundProvider background={bg}>
     <BackgroundProvider background={bg}>
       <ToastProvider>
+        <MenuUpdateCheck />
         <SignInWait />
-        {project ? <BookScreen key={project.dir} {...shared} project={project} onBack={() => setProject(null)} /> : <Dashboard {...shared} onOpen={setProject} />}
+        {project ? <BookScreen key={project.dir} {...shared} project={project} onBack={() => setProject(null)} onOpenProject={(p) => setProject({ dir: p.dir, name: p.name })} onNewProject={() => { setProject(null); setCreateRequest((n) => n + 1); }} /> : <Dashboard {...shared} onOpen={setProject} createRequest={createRequest} />}
+        {settings && <SettingsDialog theme={theme} onClose={() => { setSettings(false); refreshAgents(); }} />}
+        {about && <About onClose={() => setAbout(false)} />}
       </ToastProvider>
     </BackgroundProvider>
     </AppBackgroundProvider>

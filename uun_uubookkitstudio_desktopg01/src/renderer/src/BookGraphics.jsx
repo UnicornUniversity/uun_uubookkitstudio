@@ -1,0 +1,110 @@
+// The view Graphics of a book (as the tab Graphics of uuCourseKit Studio): the logo of the book, then every picture of the book's sections
+// grouped by page (book:pictures), with what misses a description (alt). A tile opens its page; the agent can fill the missing alts.
+import React from "react";
+import { useState, useEffect, useCallback } from "uu5g05";
+import { call, on, lsiText } from "./api.js";
+import { Ico } from "@uun/uustudio-ui/ui.jsx";
+import { t } from "@uun/uustudio-ui/i18n.js";
+import { useBookImages } from "./useBookImages.js";
+
+const noAlt = (p) => !String(p.alt ?? "").trim();
+const fileOf = (src) => decodeURIComponent(String(src).replace(/[?#].*$/, "").split("/").pop() || "");
+const codeOf = (src) => /[?&](?:amp;)?code=([\w.-]+)/.exec(src)?.[1] ?? null;
+
+/** The logo of the book as uuBookKit keeps it (projects:logo), or "bez loga". */
+function LogoCard({ dir, name }) {
+  const [logo, setLogo] = useState(undefined);
+  useEffect(() => { let live = true; call("projects:logo", dir).then((l) => live && setLogo(l), () => live && setLogo(null)); return () => { live = false; }; }, [dir]);
+  return (
+    <div className="cv-card bg-logo">
+      <div className="gv-head"><b>{t("Logo knihy", "Book logo")}</b></div>
+      <div className="bg-logo-body">
+        <div className={`bg-logo-stage${logo ? "" : " empty"}`}>
+          {logo === undefined ? <span className="mute">{t("Načítám…", "Loading…")}</span>
+            : logo ? <img src={logo} alt={t(`Logo knihy ${name}`, `Logo of the book ${name}`)} />
+              : <span className="mute">{t("bez loga", "no logo")}</span>}
+        </div>
+        <p className="mute">{logo
+          ? t("Logo z vizuálního nastavení uuBookKit (16:9, jinak jiný poměr). Mění se v uuBookKit.", "The logo from the uuBookKit visual settings (16:9, else another ratio). It is changed in uuBookKit.")
+          : t("Kniha nemá v uuBookKit nastavené logo, nebo se ho nepodařilo stáhnout.", "The book has no logo set in uuBookKit, or it could not be downloaded.")}</p>
+      </div>
+    </div>
+  );
+}
+
+/** One picture as the window shows the book's pictures (a uuBookKit binary through the main process, a project asset as it is). */
+function Pic({ src, img, alt }) {
+  // the hook reads pictures in a uu5string: the src goes in as an image of its own and comes back resolved
+  const { shown: tag } = useBookImages(`<uu5string/><UU5.Bricks.Image src="${String(src).replace(/"/g, "&quot;")}"/>`, img);
+  const shown = (/src="([^"]*)"/.exec(tag)?.[1] ?? src).replace(/&amp;/g, "&").replace(/#cd=.*$/, "");
+  const [broken, setBroken] = useState(false);
+  useEffect(() => setBroken(false), [shown]);
+  if (broken) return <span className="bg-pic-none mute">{t("obrázek nelze zobrazit", "picture cannot be shown")}</span>;
+  return <img src={shown} alt={alt ?? ""} loading="lazy" onError={() => setBroken(true)} />;
+}
+
+export default function BookGraphics({ dir, book, lang, onOpenPage, onAsk }) {
+  const [pics, setPics] = useState(null);
+  const [err, setErr] = useState(null);
+  const load = useCallback(() => call("book:pictures", dir).then((p) => { setPics(p); setErr(null); }, (e) => setErr(e.message)), [dir]);
+  useEffect(() => { load(); return on("book:changed", (e) => { if (e.dir === dir) load(); }); }, [load]);
+
+  const ref = book?.project?.book ?? {};
+  const img = { baseUri: ref.baseUri, awid: ref.awid };
+  const bookName = lsiText(book?.book?.name, lang);
+  const pages = book?.pages ?? [];
+  const byPage = new Map();
+  for (const p of pics ?? []) { if (!byPage.has(p.page)) byPage.set(p.page, []); byPage.get(p.page).push(p); }
+  const groups = [...byPage].map(([code, list]) => ({ code, page: pages.find((x) => x.code === code), list }));
+  const missing = (pics ?? []).filter(noAlt);
+  const missingPages = new Set(missing.map((p) => p.page));
+
+  const ask = () => {
+    const list = groups.filter((g) => g.list.some(noAlt)).map((g) => `- page ${g.code} "${lsiText(g.page?.name, "en") || lsiText(g.page?.name, lang)}": sections ${[...new Set(g.list.filter(noAlt).map((p) => p.section))].join(", ")}`).join("\n");
+    onAsk(`Add the missing alt texts (picture descriptions) to the pictures of this book. Go page by page; for each page read the sections listed below, look at each picture without an alt (or with an empty one) and write a short, factual alt text in the language of the section text, then save it with a section edit (change only the alt attribute of the image component, keep everything else of the section as it is). ${missing.length} pictures on ${missingPages.size} pages miss an alt:\n${list}`);
+  };
+
+  return (
+    <div className="graphics-view">
+      <LogoCard dir={dir} name={bookName} />
+
+      <div className="gv-bar">
+        <b>{t("Obrázky v knize", "Pictures in the book")}</b>
+        {pics && <>
+          <span className="bg-count"><b>{pics.length}</b> {t("obrázků", "pictures")}</span>
+          <span className="bg-count"><b>{byPage.size}</b> {t("stránek s obrázky", "pages with pictures")}</span>
+          <span className={`bg-count${missing.length ? " warn" : ""}`}><b>{missing.length}</b> {t("bez popisku (alt)", "without alt text")}</span>
+        </>}
+        <span className="grow" />
+        {onAsk && <button type="button" className="primary" disabled={!missing.length} onClick={ask} title={t("Agent doplní chybějící popisky obrázků stránku po stránce", "The agent adds the missing picture descriptions page by page")}><Ico name="sparkle" />{t("Doplnit popisky (alt) agentem", "Add alt texts with the agent")}</button>}
+      </div>
+
+      {err && <p className="mute">{err}</p>}
+      {!err && pics == null && <p className="mute">{t("Načítám…", "Loading…")}</p>}
+      {pics?.length === 0 && <p className="mute">{t("Kniha nemá v sekcích žádné obrázky.", "The book has no pictures in its sections.")}</p>}
+
+      {groups.map((g) => (
+        <section key={g.code} className="bg-page">
+          <div className="gv-bar">
+            <button type="button" className="link bg-page-name" onClick={() => onOpenPage?.(g.code)} title={t("Otevřít stránku", "Open the page")}>{lsiText(g.page?.name, lang) || g.code}</button>
+            <span className="mute">{g.list.length} {t(g.list.length === 1 ? "obrázek" : g.list.length < 5 ? "obrázky" : "obrázků", g.list.length === 1 ? "picture" : "pictures")}</span>
+          </div>
+          <div className="gv-grid">
+            {g.list.map((p) => (
+              <div key={`${p.section}/${p.index}`} className={`gv-tile${noAlt(p) ? " missing" : ""}`}>
+                <button type="button" className="gv-pic bg-pic" onClick={() => onOpenPage?.(p.page)} title={t("Otevřít stránku s obrázkem", "Open the page with the picture")}>
+                  <Pic src={p.src} img={img} alt={p.alt} />
+                  {noAlt(p) && <span className="ans-badge bg-warn" title={t("Obrázek nemá popisek (alt)", "The picture has no alt text")}><Ico name="alert" />{t("bez alt", "no alt")}</span>}
+                </button>
+                <div className="gv-name">
+                  <b title={p.alt ?? ""}>{noAlt(p) ? <span className="mute">{t("(bez popisku)", "(no alt text)")}</span> : p.alt}</b>
+                  <small className="mute" title={p.src}>{codeOf(p.src) ?? fileOf(p.src)} · {p.tag}</small>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}

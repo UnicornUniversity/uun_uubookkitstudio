@@ -3,17 +3,19 @@ const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 const CHANNELS = new Set([
   "annotations:list", "annotations:add", "annotations:update", "annotations:reply", "annotations:editMessage", "annotations:remove", "annotations:reviewed", "annotations:setLabel", "annotations:accept",
-  "app:info", "app:menuContext", "app:setLang", "theme:set",
+  "app:info", "app:meta", "app:menuContext",
+  "setup:claude", "setup:claudeInstallPlugins", "setup:claudeCheckUpdates", "setup:claudeUpdatePlugins", "setup:claudeLogin", "setup:codex", "setup:codexEnsurePlugins", "setup:codebaseCheck", "setup:codebaseTrust", "setup:codebaseKey", "setup:codebaseStoreKey",
+  "help:openUrl", "update:check", "update:state", "update:install", "update:later", "update:open", "app:setLang", "theme:set",
   "account:status", "account:login", "account:logout", "account:cancelLogin", "account:reopenLogin", "account:photo",
-  "projects:list", "projects:order", "projects:reveal", "projects:peek", "projects:create",
-  "book:open", "book:page", "book:pull", "publish:prepare", "publish:takeTheirs", "publish:replan", "publish:run", "comments:plan", "comments:send", "translation:status", "translation:compare", "translation:markDone", "translation:copyToBook", "glossary:list", "glossary:set", "assets:pickFile", "assets:addPath", "assets:generate", "imagegen:status", "imagegen:save", "imagegen:clearKey", "book:mutate", "book:undo", "book:redo", "book:history", "book:entities",
+  "projects:list", "projects:order", "projects:reveal", "projects:peek", "projects:create", "projects:logo",
+  "book:open", "book:rights", "book:page", "book:pull", "publish:prepare", "publish:takeTheirs", "publish:replan", "publish:run", "comments:plan", "comments:send", "translation:status", "translation:compare", "translation:markDone", "translation:copyToBook", "glossary:list", "glossary:set", "assets:pickFile", "assets:addPath", "assets:generate", "imagegen:status", "imagegen:save", "imagegen:clearKey", "book:mutate", "book:undo", "book:redo", "book:history", "book:entities", "book:pictures",
   "uu5:check", "journal:list", "journal:groupEntry", "journal:revert", "snapshots:list",
   "agent:models", "agent:available", "agent:limits", "agent:chats", "agent:newChat", "agent:switchChat", "agent:deleteChat", "agent:plans", "agent:saveEntries", "agent:send", "agent:stop",
   "chat:saveImages", "chat:readImage",
   "sources:list", "sources:addFiles", "sources:addPaths", "sources:read", "sources:refresh", "sources:addLink", "sources:preview", "sources:remove", "sources:open",
   "rules:get", "rules:set", "rules:add", "rules:update",
 ]);
-const EVENTS = new Set(["auth:signing", "auth:browser", "account:changed", "pull:progress", "publish:progress", "book:changed", "menu:action", "agent:event", "agent:availability", "sources:changed", "sources:progress", "rules:changed", "journal:changed", "annotations:changed"]);
+const EVENTS = new Set(["auth:signing", "auth:browser", "account:changed", "pull:progress", "publish:progress", "book:changed", "menu:action", "agent:event", "agent:availability", "sources:changed", "sources:progress", "rules:changed", "journal:changed", "annotations:changed", "setup:progress", "update:event"]);
 
 contextBridge.exposeInMainWorld("studio", {
   async call(channel, ...args) {
@@ -31,3 +33,6 @@ contextBridge.exposeInMainWorld("studio", {
     return () => ipcRenderer.removeListener(event, h);
   },
 });
+
+// the page knows the platform (the reader leaves room for the window buttons of macOS)
+window.addEventListener("DOMContentLoaded", () => { document.documentElement.dataset.platform = process.platform; });

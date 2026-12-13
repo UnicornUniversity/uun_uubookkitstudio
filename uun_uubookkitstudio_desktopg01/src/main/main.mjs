@@ -1,16 +1,21 @@
 // uuBookKit Studio — Electron main process (the shell of uuCourseKit Studio, for books).
 import { setUiLang } from "@uun/uustudio-core/uiLang";
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, safeStorage, session, shell } from "electron";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { existsSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { createPlus4uAuth } from "@uun/uustudio-core";
 import { configureCore, APP_NAME } from "./appConfig.mjs";
 import { createApi } from "./api.mjs";
-import { listProjects } from "./projects.mjs";
+import { listProjects, projectsRoot } from "./projects.mjs";
+import { buildMenuTemplate } from "./menu.mjs";
+import { createAppUpdater } from "./appUpdate.mjs";
+import { createSetup } from "./setup.mjs";
 
 const RENDERER = path.resolve(import.meta.dirname, "../renderer");
 const ORIGIN = "app://studio";
+const ICON = path.resolve(import.meta.dirname, "../../build/icon.png");
 
 // The window is served from app://studio/ (not localhost), so the uu5 loader config uses the production library registry.
 protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } }]);
@@ -39,22 +44,28 @@ function serveRenderer(binary, asset) {
   });
 }
 
-/** The default menu of the platform for now (Edit, View, Window); the menu of the app comes with the agent (phase 4). */
-function buildMenu() {
-  const isMac = process.platform === "darwin";
-  Menu.setApplicationMenu(Menu.buildFromTemplate([
-    ...(isMac ? [{ role: "appMenu" }] : []),
-    { label: "File", submenu: [{ label: "Dashboard", accelerator: "CmdOrCtrl+Shift+D", click: () => win?.webContents.send("menu:action", "project:close") }, { type: "separator" }, isMac ? { role: "close" } : { role: "quit" }] },
-    { role: "editMenu" },
-    { role: "viewMenu" },
-    { role: "windowMenu" },
-  ]));
+let currentProject = null; // the dir of the book open in the window (for the menu)
+let agentsOk = null; // whether Claude Code or Codex can be used; the Agent menu follows it
+let uiLang = "cs";
+
+/** The application menu (as uuCourseKit Studio): built again when the open book or the list of books changes. */
+async function rebuildMenu() {
+  const projects = await listProjects().catch(() => []);
+  Menu.setApplicationMenu(Menu.buildFromTemplate(buildMenuTemplate({
+    platform: process.platform, appName: APP_NAME, projects: projects.map((p) => ({ dir: p.dir, name: p.name })), current: currentProject, isDev: !app.isPackaged, lang: uiLang, agents: agentsOk !== false,
+    send: (id) => {
+      if (id === "project:reveal" && currentProject) shell.openPath(currentProject);
+      else if (id === "folder:reveal") shell.openPath(projectsRoot());
+      else win?.webContents.send("menu:action", id);
+    },
+  })));
 }
 
 function createWindow() {
   win = new BrowserWindow({
     width: 1400, height: 900, minWidth: 960, minHeight: 600, title: APP_NAME, show: false,
     ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset", trafficLightPosition: { x: 18, y: 22 } } : {}),
+    ...(process.platform !== "darwin" ? { icon: ICON } : {}),
     backgroundColor: nativeTheme.shouldUseDarkColors ? "#18181b" : "#f3f4f6",
     webPreferences: { preload: path.join(import.meta.dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
@@ -67,8 +78,8 @@ function createWindow() {
 }
 
 app.whenReady().then(async () => {
+  if (process.platform === "darwin" && !app.isPackaged) try { app.dock.setIcon(ICON); } catch { /* no icon in dev */ }
   configureCore();
-  buildMenu();
   const auth = createPlus4uAuth({
     appName: APP_NAME,
     file: path.join(app.getPath("userData"), "plus4u-tokens.enc"),
@@ -99,8 +110,19 @@ app.whenReady().then(async () => {
     userDataDir: app.getPath("userData"), safeStorage,
     openPath: (p) => shell.openPath(p),
     openUrl: (u) => { if (/^https:\/\//.test(u)) { shell.openExternal(u); return true; } return false; },
-    onAgents: (r) => win?.webContents.send("agent:availability", r),
+    onAgents: (r) => { const ok = Boolean(r?.any); win?.webContents.send("agent:availability", r); if (ok !== agentsOk) { agentsOk = ok; rebuildMenu().catch(() => {}); } },
   });
+  // Settings… (Claude Code, Codex, their plugins, uuCodebase) and the updates of the app from its releases on GitHub
+  Object.assign(api, createSetup({ userDataDir: app.getPath("userData"), auth, emit: (ch, payload) => win?.webContents.send(ch, payload) }));
+  for (const ch of ["setup:claude", "setup:claudeLogin", "setup:claudeInstallPlugins", "setup:codex", "setup:codexEnsurePlugins"]) {
+    const fn = api[ch];
+    api[ch] = async (...a) => { const r = await fn(...a); api["agent:available"]?.(true)?.catch?.(() => {}); return r; };
+  }
+  // a link in Settings (https only, in the browser)
+  api["help:openUrl"] = (url) => { if (typeof url !== "string" || !/^https:\/\//.test(url)) throw new Error("Only https links can be opened."); shell.openExternal(url); return true; };
+  const updater = createAppUpdater({ app, net, shell, emit: (ch, payload) => win?.webContents.send(ch, payload), file: path.join(app.getPath("userData"), "update.json") });
+  Object.assign(api, updater.channels);
+  updater.start();
   app.on("before-quit", () => { api._closeAgents?.(); });
   serveRenderer(api._binary, api._asset);
   for (const [channel, fn] of Object.entries(api)) {
@@ -112,8 +134,17 @@ app.whenReady().then(async () => {
       }
     });
   }
-  ipcMain.handle("app:menuContext", () => ({ ok: true, data: null }));
-  ipcMain.handle("app:setLang", (_e, l) => { setUiLang(l === "en" ? "en" : "cs"); return { ok: true, data: null }; });
+  ipcMain.handle("app:menuContext", async (_e, dir) => { currentProject = typeof dir === "string" ? dir : null; await rebuildMenu(); return { ok: true, data: null }; });
+  ipcMain.handle("app:setLang", async (_e, l) => { uiLang = l === "en" ? "en" : "cs"; setUiLang(uiLang); await rebuildMenu(); return { ok: true, data: null }; });
+  // versions of what the app is built from (the About dialog)
+  const depVersion = (name) => { try { return JSON.parse(readFileSync(path.join(app.getAppPath(), "node_modules", name, "package.json"), "utf8")).version; } catch { return null; } };
+  ipcMain.handle("app:meta", () => ({ ok: true, data: {
+    version: app.getVersion(), platform: process.platform,
+    runtime: { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node },
+    deps: Object.fromEntries(["@anthropic-ai/claude-agent-sdk", "@uun/uustudio-core", "@uun/uustudio-ui", "zod"].map((n) => [n, depVersion(n)])),
+  } }));
+  app.setAboutPanelOptions({ applicationName: APP_NAME, applicationVersion: app.getVersion(), copyright: "Unicorn" });
+  await rebuildMenu();
   ipcMain.handle("theme:set", (_e, pref) => { nativeTheme.themeSource = ["light", "dark"].includes(pref) ? pref : "system"; return { ok: true, data: null }; });
   createWindow();
   // debugging aid (as in uuCourseKit Studio): STUDIO_SCRIPT=<file.mjs> runs `export default async ({ win, js, capture, wait, api }) => …`

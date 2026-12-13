@@ -27,6 +27,8 @@ import { createBookChanges } from "./bookChanges.mjs";
 import { createAnnotations, sectionText } from "./annotations.mjs";
 import { replaceAnchored } from "../renderer/src/anchors.js";
 import { bookImage } from "./bookImages.mjs";
+import { bookPictures } from "./bookPictures.mjs";
+import { saveBookLogo, readBookLogo } from "./bookLogo.mjs";
 import { addAssetFile, assetUrl, imageTag, readAsset, downloadImages, saveAsset as saveAssetBuf } from "./bookAssets.mjs";
 import * as imageGen from "@uun/uustudio-core/imageGen";
 import { readFile as readText, writeFile as writeText, mkdir as mkdirp } from "node:fs/promises";
@@ -87,6 +89,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     return { enabled: Boolean(x.enabled), model: x.model || "", defaultModel: imageGen.DEFAULT_MODEL, models: imageGen.MODELS, ...(await keyStore.status()) };
   };
   /** Downloads the pictures of the book into the project (after a download of the book); a failure does not spoil the download. */
+  const logoTried = new Set();
   const pullImages = async (dir, baseUri) => {
     try { return await downloadImages({ dir, baseUri, download: (c) => client(baseUri).getBinaryData(c), onProgress: (x) => emit("pull:progress", { dir, ...x }) }); } catch (e) { return { error: e.message }; }
   };
@@ -194,6 +197,15 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     "account:photo": () => auth.photo?.() ?? null,
 
     "projects:list": () => listProjects(root),
+    // a book downloaded before the logo was kept gets it now (once per run, quietly: offline or signed out it stays without)
+    "projects:logo": async (dir) => {
+      dir = await inRoot(dir);
+      const have = await readBookLogo(dir);
+      if (have || logoTried.has(dir)) return have;
+      logoTried.add(dir);
+      try { const project = await readProject(dir); await saveBookLogo(dir, client(project.book.baseUri)); } catch { /* without the logo */ }
+      return readBookLogo(dir);
+    },
     "projects:order": (dirs) => setProjectOrder(root, dirs),
     "projects:reveal": (dir) => reveal(dir ? dir : root),
     /** Before linking: is the address a book, is it linked already, and its name (needs the sign-in). */
@@ -225,6 +237,28 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       const sections = page.sectionOrderList.map((c) => ({ ...model.section[`${code}/${c}`], meta: remote?.entities?.[keyOf.section(code, c)] ?? null }));
       return { page, sections, meta: remote?.entities?.[keyOf.page(code)] ?? null };
     },
+    /**
+     * What the signed-in user may do with the book: sys/uuAppWorkspace/load › uuIdentityProfileList (asked on every open and
+     * download, kept in .studio/rights.json for offline). → { profiles, at, offline? }
+     */
+    "book:rights": async (dir) => {
+      dir = await inRoot(dir);
+      const file = path.join(dir, ".studio", "rights.json");
+      try {
+        const project = await readProject(dir);
+        const ws = await client(project.book.baseUri).loadWorkspace();
+        const profiles = ws?.sysData?.profileData?.uuIdentityProfileList ?? null;
+        const r = { profiles, at: new Date().toISOString() };
+        await mkdirp(path.join(dir, ".studio"), { recursive: true });
+        await writeText(file, JSON.stringify(r, null, 2));
+        return r;
+      } catch (e) {
+        const kept = await readText(file, "utf8").then(JSON.parse, () => null);
+        if (kept) return { ...kept, offline: true, error: e.message };
+        const remote = await readRemote(dir).catch(() => null);
+        return { profiles: remote?.book?.profiles ?? null, offline: true, error: e.message };
+      }
+    },
     "book:pull": async (dir) => {
       dir = await inRoot(dir);
       if (busy.has(dir)) throw new Error("S knihou se právě synchronizuje (stahování nebo publikace).");
@@ -239,6 +273,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
         try { emit("pull:progress", { dir, step: "comments" }); r.comments = await annotations.importThreads(dir, await c.listCommentThreads()); } catch (e) { r.commentsError = e.message; }
         await reanchorAll(dir);
         r.images = await pullImages(dir, project.book.baseUri);
+        try { r.logo = await saveBookLogo(dir, c); } catch (e) { r.logoError = e.message; }
         emit("pull:progress", { dir, step: "done" });
         emit("book:changed", { dir, keys: [] });
         return r;
@@ -367,6 +402,8 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     "book:redo": async (dir) => changes.travel(await inRoot(dir), "redo"),
     "book:history": async (dir) => changes.history.state(await inRoot(dir)),
     "book:entities": async (dir) => Object.keys(entityMap(await readModel(await inRoot(dir)))).length,
+    /** Every picture of the book in reading order: [{ page, section, index, src, alt, tag }] (the Graphics view). */
+    "book:pictures": async (dir) => { const model = await readModel(await inRoot(dir)); return bookPictures(model, [model.book?.primaryLanguage].filter(Boolean)); },
 
     /** Checks a section before it is saved: only errors the edit added stop it (uu5String.mjs). */
     "uu5:check": (before, after) => checkEdit(before, after),

@@ -11,8 +11,8 @@ import { RichEditor } from "@uun/uustudio-ui/RichEditor.jsx";
 import { t } from "@uun/uustudio-ui/i18n.js";
 import { forDisplay } from "./display.js";
 import { useBookImages } from "./useBookImages.js";
-import { textParts, setPart, plainText } from "./textBlocks.js";
-import { emptySection, languagesOf } from "./lsi.js";
+import { textParts, setPart, setPartRich, plainText } from "./textBlocks.js";
+import { emptySection, languagesOf, splitLsi, lsiGet, lsiSet } from "./lsi.js";
 import { inLanguage } from "./translation.js";
 import { ReviewLayer } from "./Review.jsx";
 import { projectUu5, fingerprint } from "./anchors.js";
@@ -32,7 +32,7 @@ function useDebouncedSave(save, ms = 600) {
 /** The fingerprint of the text of a page (as the main process counts it for "zrevidováno"). */
 export const pageFingerprint = (sections, lang) => fingerprint(sections.map((s) => projectUu5(s.content ?? "", lang).text).join("\n"));
 
-export default function PageView({ dir, code, lang, book, mutate, review = null }) {
+export default function PageView({ dir, code, lang, book, mutate, review = null, readOnly = false }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState("");
   const [modes, setModes] = useState({}); // section code → mode
@@ -81,8 +81,12 @@ export default function PageView({ dir, code, lang, book, mutate, review = null 
       )}
       <h2 className="bk-title">
         <StateDot state={page.state} size={10} />
-        <PageName key={page.code} value={lsiText(page.name, lang) || ""} placeholder={page.code} onSave={(name) => mutate("updatePage", code, { name, lang })} />
+        {readOnly ? <span className="bk-name">{pageName}</span> : <PageName key={page.code} value={lsiText(page.name, lang) || ""} placeholder={page.code} onSave={(name) => mutate("updatePage", code, { name, lang })} />}
       </h2>
+      {readOnly ? <>
+        {(plainText(page.desc ?? "") || textParts(page.desc ?? "").some((p) => plainText(p.value))) && <div className="bk-desc"><Shown text={page.desc} img={img} lang={lang} fallback={book?.book?.primaryLanguage} /></div>}
+        {sections.map((s) => <section key={s.code} className="bk-section bk-view bk-ro"><div className="bk-shown" data-annot-section={s.code}><Shown text={s.content ?? ""} img={img} lang={lang} fallback={book?.book?.primaryLanguage} /></div></section>)}
+      </> : <>
       <Desc value={page.desc ?? ""} img={img} lang={lang} fallback={book?.book?.primaryLanguage} onSave={(desc) => mutate("updatePage", code, { desc })} />
       {sections.length === 0 && <p className="mute">{t("Stránka nemá žádné sekce.", "The page has no sections.")}</p>}
       {sections.map((s, i) => (
@@ -94,6 +98,7 @@ export default function PageView({ dir, code, lang, book, mutate, review = null 
         </React.Fragment>
       ))}
       {sections.length === 0 && <div className="bk-add"><button type="button" className="link" onClick={() => addSection(0)}><Ico name="plus" /> {t("Sekce", "Section")}</button></div>}
+      </>}
     </article>
     {picFor && <PictureDialog dir={dir} onClose={() => setPicFor(null)} onPicture={async (p) => { const s = picFor; if (await mutate("updateSection", code, s.code, `${s.content ?? "<uu5string/>"}${p.tag}`)) reload(); }} />}
     {review && <ReviewLayer dir={dir} page={code} pageName={pageName} lang={lang} rootRef={rootRef} items={review.items.filter((a) => a.page === code)} labels={review.labels} focus={review.focus} onAsk={review.onAsk ? (a, q) => review.onAsk(a, pageName, q) : null} mutateDone={() => reload()} />}
@@ -108,17 +113,35 @@ function PageName({ value, placeholder, onSave }) {
   return <input className="bk-name" value={v} placeholder={placeholder} aria-label={t("Název stránky", "Page name")} onChange={(e) => setV(e.target.value)} onBlur={done} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") { setV(value); e.currentTarget.blur(); } }} />;
 }
 
-/** The perex of the page: shown as uuBookKit shows it, a click opens it in the editor. */
+/**
+ * The perex of the page: shown as uuBookKit shows it, a click opens it in the editor. The editor gets what is inside the Lsi item of the
+ * language (its text blocks, WYSIWYG), never the Lsi wrapper; the other languages stay as they were.
+ */
 function Desc({ value, img, lang, fallback, onSave }) {
   const [edit, setEdit] = useState(false);
+  const [content, setContent] = useState(value);
+  const latest = useRef(value);
+  useEffect(() => { if (!edit) { latest.current = value; setContent(value); } }, [value, edit]);
   const save = useDebouncedSave(onSave);
-  const empty = !value.replace(/<uu5string\s*\/>/g, "").trim();
+  const change = (v) => { latest.current = v; setContent(v); save(v); };
+  const empty = !plainText(value) && !textParts(value).some((p) => plainText(p.value)) && !/<(img|UU5\.Bricks\.Image|Uu5Elements\.Image)/i.test(value);
+  const open = () => {
+    // an empty perex starts as uuBookKit writes it: an Lsi item of the language with one text block
+    if (empty && !splitLsi(value)) { latest.current = emptySection(lang); setContent(latest.current); }
+    setEdit(true);
+  };
   if (!edit) return empty
-    ? <div className="bk-desc"><button type="button" className="link mute" onClick={() => setEdit(true)}>{t("+ Perex stránky", "+ Page perex")}</button></div>
-    : <div className="bk-desc bk-click" title={t("Upravit perex", "Edit the perex")} onClick={() => setEdit(true)}><Shown text={value} img={img} lang={lang} fallback={fallback} /></div>;
+    ? <div className="bk-desc"><button type="button" className="link mute" onClick={open}>{t("+ Perex stránky", "+ Page perex")}</button></div>
+    : <div className="bk-desc bk-click" title={t("Upravit perex", "Edit the perex")} onClick={open}><Shown text={value} img={img} lang={lang} fallback={fallback} /></div>;
+  const hasParts = textParts(content).some((p) => !p.lang || p.lang === lang);
+  const item = !hasParts && splitLsi(content) ? lsiGet(content, lang) ?? "<uu5string/>" : null;
   return (
     <div className="bk-desc">
-      <BookEditor value={value} img={img} onChange={save} placeholder={t("Perex stránky", "Page perex")} autoFocus />
+      {hasParts
+        ? <PartsEditor content={content} latest={latest} lang={lang} img={img} onChange={change} toEdit={() => setEdit(false)} />
+        : item != null
+          ? <BookEditor value={item} img={img} onChange={(v) => change(lsiSet(latest.current, lang, v || "<uu5string/>"))} placeholder={t("Perex stránky", "Page perex")} autoFocus />
+          : <BookEditor value={content} img={img} onChange={change} placeholder={t("Perex stránky", "Page perex")} autoFocus />}
       <div className="bk-done"><button type="button" className="btn" onClick={() => setEdit(false)}>{t("Hotovo", "Done")}</button></div>
     </div>
   );
@@ -157,7 +180,7 @@ function SectionView({ page, section, lang, fallback, img, mode, setMode, first,
   );
 }
 
-/** The texts and headers of the section in `lang` (or of no language), each with the components it sits in. */
+/** The texts and headers of the section in `lang` (or of no language), each with the components it sits in; columns of a row side by side. */
 function PartsEditor({ content, latest, lang, img, onChange, toEdit }) {
   const all = textParts(content);
   const langs = [...new Set(all.map((p) => p.lang).filter(Boolean))];
@@ -165,20 +188,39 @@ function PartsEditor({ content, latest, lang, img, onChange, toEdit }) {
   const idx = all.map((p, i) => [p, i]).filter(([p]) => !p.lang || p.lang === shownLang);
   // positions move as the text changes: a part is found again by its index in the latest text
   const set = (i, value) => { const p = textParts(latest.current)[i]; if (p) onChange(setPart(latest.current, p, value)); };
+  // the editor gets the text as the book shows it (a line break in the source is a space there); a change only in white space is none
+  const ws = (x) => String(x ?? "").replace(/^\s*<uu5string\s*\/>/, "").replace(/\s+/g, " ").trim();
+  const setRich = (i, uu5) => { const p = textParts(latest.current)[i]; if (p && ws(uu5) !== ws(p.raw)) onChange(setPartRich(latest.current, p, uu5)); };
   if (!idx.length) return (
     <div className="bk-noparts mute">{t("Sekce nemá text, který jde upravit tady (obsah, rejstřík, seznam z komponent). Upravte ji ve zdroji.", "The section has no text to edit here (contents, an index, a list made of components). Edit it in the source.")} <button type="button" className="link" onClick={toEdit}>{t("Zdroj", "Source")}</button></div>
   );
+  const one = ([p, i], inRow) => (
+    <div key={i} className={`bk-part bk-part-${p.kind}`}>
+      {!inRow && p.path.length > 0 && <div className="bk-path mute">{p.path.join(" › ")}</div>}
+      {p.kind === "header"
+        ? <input className="bk-header" value={p.value} aria-label={t("Nadpis", "Header")} onChange={(e) => set(i, e.target.value)} />
+        : p.kind === "plain"
+          ? <BookEditor value={`<uu5string/>${ws(p.raw)}`} img={img} inline onChange={(v) => setRich(i, v)} />
+          : <BookEditor value={p.value} img={img} onChange={(v) => set(i, v)} />}
+    </div>
+  );
+  // consecutive parts of one row: the columns side by side, each with its icon (as the book shows them)
+  const groups = [];
+  for (const x of idx) {
+    const g = groups[groups.length - 1];
+    if (x[0].row != null && g?.row === x[0].row) g.items.push(x);
+    else groups.push({ row: x[0].row ?? null, items: [x] });
+  }
   return (
     <div className="bk-parts">
       {shownLang && shownLang !== lang && <div className="bk-note mute">{t(`Sekce nemá jazyk ${lang}, zobrazuji ${shownLang}.`, `The section has no ${lang}, showing ${shownLang}.`)}</div>}
-      {idx.map(([p, i]) => (
-        <div key={i} className={`bk-part bk-part-${p.kind}`}>
-          {p.path.length > 0 && <div className="bk-path mute">{p.path.join(" › ")}</div>}
-          {p.kind === "header"
-            ? <input className="bk-header" value={p.value} aria-label={t("Nadpis", "Header")} onChange={(e) => set(i, e.target.value)} />
-            : p.kind === "plain"
-              ? <textarea className="bk-plain" value={p.value} rows={Math.max(1, Math.ceil(p.value.length / 70), p.value.split("\n").length)} aria-label={p.tag} onChange={(e) => set(i, e.target.value)} />
-              : <BookEditor value={p.value} img={img} onChange={(v) => set(i, v)} />}
+      {groups.map((g, gi) => g.row == null ? g.items.map((x) => one(x, false)) : (
+        <div key={`r${gi}`} className="bk-row">
+          {[...new Set(g.items.map(([p]) => p.col))].map((col) => {
+            const items = g.items.filter(([p]) => p.col === col);
+            const icon = items[0][0].icon;
+            return <div key={col} className="bk-col">{icon && <span className={`bk-col-icon ${icon.startsWith("mdi-") ? `mdi ${icon}` : icon}`} aria-hidden="true" />}{items.map((x) => one(x, true))}</div>;
+          })}
         </div>
       ))}
     </div>

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- uuBookKit Studio: the family look of uu5Mock Studio and uuCourseKit Studio (rounded square, gradient, sheen, the two arcs) with an open book -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#9d8cff"/><stop offset="1" stop-color="#4a2bd0"/></linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".18"/><stop offset=".5" stop-color="#fff" stop-opacity="0"/></linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#bg)"/>
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="url(#sheen)"/>
+  <g fill="#fff" stroke="#fff" stroke-linejoin="round" stroke-linecap="round">
+    <!-- the two pages of an open book -->
+    <path d="M492 290 Q392 236 252 250 V530 Q392 518 492 568 Z" stroke-width="36"/>
+    <path d="M532 290 Q632 236 772 250 V530 Q632 518 532 568 Z" stroke-width="36"/>
+  </g>
+  <g fill="none" stroke="#5a3be0" stroke-width="22" stroke-linecap="round" opacity=".55">
+    <path d="M310 330 Q380 324 440 344"/><path d="M310 392 Q380 386 440 406"/><path d="M310 454 Q380 448 440 468"/>
+    <path d="M584 344 Q644 324 714 330"/><path d="M584 406 Q644 386 714 392"/>
+  </g>
+  <!-- the two arcs of the family -->
+  <g fill="none" stroke="#fff" stroke-width="62" stroke-linecap="round">
+    <path d="M326 660 Q512 768 698 660"/>
+    <path d="M264 748 Q512 888 760 748"/>
+  </g>
+</svg>

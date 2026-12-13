@@ -3,7 +3,8 @@
 // The page and its sections: PageView.jsx.
 import React from "react";
 import { useState, useEffect, useCallback, useMemo, useRef } from "uu5g05";
-import { call, on, lsiText, formatTs } from "./api.js";
+import { call, on, lsiText, formatTs, useMenuAction } from "./api.js";
+import UpdateStrips from "@uun/uustudio-ui/UpdateStrips.jsx";
 import { Ico, useToast } from "@uun/uustudio-ui/ui.jsx";
 import { StateDot, StateMenu, stateLabel } from "@uun/uustudio-ui/states.jsx";
 import AccountButton from "@uun/uustudio-ui/AccountButton.jsx";
@@ -19,10 +20,16 @@ import PublishPanel, { CommentsToBook } from "./PublishPanel.jsx";
 import TranslationPanel from "./TranslationPanel.jsx";
 import BookReader from "./BookReader.jsx";
 import { useAnnotations, ReviewPanel, askText, isOpen } from "./Review.jsx";
+import BookOverview from "./BookOverview.jsx";
+import BookStructureView from "./BookStructureView.jsx";
+import BookGraphics from "./BookGraphics.jsx";
+import BookStates from "./BookStates.jsx";
+import BookHistory from "./BookHistory.jsx";
+import { roleOf, rightsOf } from "./rights.js";
 
 const STEP = { comments: t("komentáře", "comments"), book: t("kniha", "book"), structure: t("struktura", "structure"), pages: t("stránky", "pages"), write: t("ukládám", "saving"), done: t("hotovo", "done") };
 
-export default function BookScreen({ project, account, onAccountChange, onBack }) {
+export default function BookScreen({ project, account, onAccountChange, onBack, onOpenProject, onNewProject }) {
   const dir = project.dir;
   const [book, setBook] = useState(null);
   const [current, setCurrent] = useState(null); // page code
@@ -31,7 +38,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
   const [hist, setHist] = useState({ undo: null, redo: null });
   const [rev, setRev] = useState(0);
   const toast = useToast();
-  const [view, setView] = useState("page"); // page | sources | review | publish | translation
+  const [view, setView] = useState("overview"); // overview | structure | sources | graphics | review | translation | states | history | rules | publish | page
   const [reading, setReading] = useState(null); // { start } while the book is read over the whole window
   const [editLang, setEditLang] = useState(() => { try { return localStorage.getItem(`bkstudio.lang:${dir}`); } catch { return null; } });
   const ann = useAnnotations(dir);
@@ -49,6 +56,50 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
   useEffect(() => { refreshPlans(); }, [refreshPlans]);
 
   const load = useCallback(() => call("book:open", dir).then((b) => { setBook(b); setCurrent((c) => c ?? b.pages[0]?.code ?? null); }, (e) => toast(e.message, { err: true })), [dir, toast]);
+  // what the user may do with the book: asked in uuBookKit on every open and download (sys/uuAppWorkspace/load)
+  const [rights, setRights] = useState(() => rightsOf("unknown"));
+  const loadRights = useCallback(() => call("book:rights", dir).then((r) => setRights(rightsOf(roleOf(r?.profiles))), () => {}), [dir]);
+  useEffect(() => { loadRights(); }, [loadRights, account?.signedIn]);
+  const [logo, setLogo] = useState(null);
+  const [srcCount, setSrcCount] = useState(null);
+  useEffect(() => { call("projects:logo", dir).then(setLogo, () => setLogo(null)); call("sources:list", dir).then((l) => setSrcCount(l.length), () => {}); }, [dir, book?.remote?.pulledAt]);
+  // the book switcher in the header (as the course switcher of uuCourseKit Studio)
+  const [projMenu, setProjMenu] = useState(null);
+  useEffect(() => {
+    if (!projMenu) return undefined;
+    const close = (e) => { if (!e.target.closest?.("#projpick")) setProjMenu(null); };
+    const esc = (e) => { if (e.key === "Escape") setProjMenu(null); };
+    document.addEventListener("mousedown", close); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", esc); };
+  }, [projMenu]);
+  const toggleProj = async () => { if (projMenu) return setProjMenu(null); setProjMenu(await call("projects:list").catch(() => [])); };
+  const bookDo = (fn) => () => { setProjMenu(null); setReading(null); fn(); };
+  // the structure: pinned next to the content, or folded to a rail that slides it out on hover / click
+  const [treePinned, setTreePinned] = useState(() => { try { return localStorage.getItem("bkstudio.tree") !== "0"; } catch { return true; } });
+  useEffect(() => { try { localStorage.setItem("bkstudio.tree", treePinned ? "1" : "0"); } catch { /* per viewer */ } }, [treePinned]);
+  const [peek, setPeek] = useState(false);
+  const [narrowPane, setNarrowPane] = useState(false);
+  const peekTimer = useRef(null);
+  const showPeek = () => { clearTimeout(peekTimer.current); setPeek(true); };
+  const hidePeek = (ms = 350) => { clearTimeout(peekTimer.current); peekTimer.current = setTimeout(() => setPeek(false), ms); };
+  useEffect(() => {
+    const pane = document.getElementById("dash-pane");
+    if (!pane) return undefined;
+    const ro = new ResizeObserver(() => setNarrowPane(pane.offsetWidth < 820));
+    ro.observe(pane);
+    return () => ro.disconnect();
+  }, [book == null, rights.readOnly]);
+  const docked = treePinned && !narrowPane;
+  const [treeFilter, setTreeFilter] = useState("");
+  const findRef = useRef(null);
+  useEffect(() => {
+    const k = (e) => {
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "f" || e.altKey || e.shiftKey || document.querySelector("[aria-modal=true]")) return;
+      e.preventDefault(); showPeek(); setTimeout(() => findRef.current?.focus(), 0);
+    };
+    document.addEventListener("keydown", k);
+    return () => document.removeEventListener("keydown", k);
+  });
   useEffect(() => { load(); }, [load]);
   // an edit made in this window only refreshes the tree (the open editors keep their state); undo, a pull or the agent re-open the page
   useEffect(() => on("book:changed", (e) => { if (e.dir === dir) { load(); if (e.origin !== "edit") setRev((r) => r + 1); call("book:history", dir).then(setHist, () => {}); } }), [dir, load]);
@@ -58,17 +109,18 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
     setPulling({ step: "book" });
     try {
       const r = await call("book:pull", dir);
+      loadRights();
       toast(t(`Kniha je stažená: ${r.counts.pages} stránek, ${r.counts.sections} sekcí.`, `The book is downloaded: ${r.counts.pages} pages, ${r.counts.sections} sections.`) + (r.comments?.added ? t(` Nové komentáře z uuBookKit: ${r.comments.added}.`, ` New comments from uuBookKit: ${r.comments.added}.`) : "") + (r.commentsError ? t(` Komentáře se nepodařilo načíst: ${r.commentsError}`, ` Comments could not be loaded: ${r.commentsError}`) : "") + (r.localChangesKept ? t(` Vaše lokální změny (${r.localChangesKept}) jsou uložené ve verzi.`, ` Your local changes (${r.localChangesKept}) are kept in a version.`) : "") + (r.issues.length ? t(` ${r.issues.length} položek neodpovídá modelu.`, ` ${r.issues.length} items don’t match the model.`) : ""));
     } catch (e) { toast(e.message, { err: true }); }
     setPulling(null);
-  }, [dir, toast]);
+  }, [dir, toast, loadRights]);
   useEffect(() => { if (project.autoPull) pull(); }, []);
 
   const mutate = async (op, ...args) => { try { const r = await call("book:mutate", dir, op, ...args); setHist({ undo: r.undo, redo: r.redo }); return r; } catch (e) { toast(e.message, { err: true }); return null; } };
   const travel = async (which) => { try { const r = await call(`book:${which}`, dir); setHist({ undo: r.undo, redo: r.redo }); } catch (e) { toast(e.message, { err: true }); } };
   useEffect(() => {
     const k = (e) => {
-      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "z" || /INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? "")) return;
+      if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "z" || /INPUT|TEXTAREA/.test(document.activeElement?.tagName ?? "") || document.activeElement?.isContentEditable) return;
       e.preventDefault(); travel(e.shiftKey ? "redo" : "undo");
     };
     document.addEventListener("keydown", k);
@@ -81,6 +133,23 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
   const pickLang = (l) => { setEditLang(l); try { localStorage.setItem(`bkstudio.lang:${dir}`, l); } catch { /* per viewer */ } };
   const name = lsiText(book?.book?.name, lang) || project.name;
   const pulled = Boolean(book?.remote);
+  // the menu: Edit › Undo / Redo (in a text field the typing, elsewhere the last change of the book) and the Book menu
+  const menuRef = useRef(null);
+  menuRef.current = (id) => {
+    if (id === "edit:undo" || id === "edit:redo") {
+      const el = document.activeElement;
+      if (el && (el.isContentEditable || /INPUT|TEXTAREA/.test(el.tagName))) document.execCommand(id === "edit:undo" ? "undo" : "redo");
+      else travel(id === "edit:undo" ? "undo" : "redo");
+    }
+    else if (id === "book:preview" && pulled) setReading((r) => (r ? null : { start: view === "page" ? current : null, n: Date.now() }));
+    else if (id.startsWith("book:view:")) { setReading(null); setView(id.slice("book:view:".length)); }
+    else if (id === "book:pull") pull();
+    else if (id === "book:publish" && pulled && rights.publish) { setReading(null); setView("publish"); }
+    else if (id === "book:openRemote" && book?.project?.book?.baseUri) call("help:openUrl", book.project.book.url ?? `${book.project.book.baseUri}/book`).catch(() => {});
+    else if (id === "chat:toggle" && rights.agent) setChatOpen((o) => !o);
+  };
+  useMenuAction((id) => menuRef.current?.(id), useRef, useEffect);
+
   const changes = book?.localChanges?.length ?? 0;
   const pageOf = useMemo(() => Object.fromEntries((book?.pages ?? []).map((p) => [p.code, p])), [book]);
 
@@ -112,7 +181,8 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
   const selected = [...sel].filter((c) => pageOf[c]);
   // what the agent is told the author has open
   const context = view === "sources" ? "the materials of the book" : view === "review" ? "the list of review annotations of the book" : view === "translation" ? "the translation overview of the book (languages, what is translated)" : current && pageOf[current] ? `the page ${current} „${lsiText(pageOf[current].name, lang)}“${selected.length > 1 ? ` (selected pages: ${selected.join(", ")})` : ""}` : "";
-  const withChat = chatOpen && pulled && hasAgent;
+  const withChat = chatOpen && pulled && hasAgent && rights.agent;
+  const openCount = ann.items.filter(isOpen).length;
   // an annotation for the agent: it answers in the thread (and may change the text)
   const askAgent = hasAgent ? (a, pageName, question) => {
     setChatOpen(true);
@@ -137,88 +207,234 @@ export default function BookScreen({ project, account, onAccountChange, onBack }
   };
   const review = { items: ann.items, labels: ann.labels, reviewed: ann.reviewed, focus, onAsk: askAgent, onLanguageReview: languageReview };
 
+  // ---- the layout of uuCourseKit Studio: the switcher in the header, the structure pinned or folded to a rail, the views as tabs
+  const views = [
+    ["overview", t("Přehled", "Overview")],
+    ...(pulled ? [["structure", t("Struktura", "Structure")]] : []),
+    ["sources", t("Materiály", "Materials"), srcCount ? { n: srcCount } : null],
+    ...(pulled ? [
+      ["graphics", t("Grafika", "Graphics")],
+      ...(rights.review ? [["review", t("Revize", "Review"), openCount ? { n: openCount, warn: true, title: t(`otevřené komentáře: ${openCount}`, `open comments: ${openCount}`) } : null]] : []),
+      ["translation", t("Překlad", "Translation")],
+      ...(rights.edit ? [["states", t("Stavy", "States")]] : []),
+    ] : []),
+    ...(rights.edit ? [["history", t("Historie", "History"), changes ? { n: changes, title: t(`nepublikované změny: ${changes}`, `unpublished changes: ${changes}`) } : null]] : []),
+  ];
+  // the way to the open page: its parents in the structure
+  const crumbs = (() => {
+    if (view !== "page" || !current || !book) return null;
+    const ps = book.pages, j = ps.findIndex((p) => p.code === current);
+    if (j < 0) return null;
+    const out = [ps[j]];
+    for (let k = j - 1, d = ps[j].indent; k >= 0 && d > 0; k--) if (ps[k].indent < d) { out.unshift(ps[k]); d = ps[k].indent; }
+    return out;
+  })();
+  const reviewedCount = (book?.pages ?? []).filter((p) => ann.reviewed?.[p.code]).length;
+  /** Continue the review: the preview in review mode at the first page not reviewed, from the open one on. */
+  const resumeReview = () => {
+    const ps = book?.pages ?? [], from = Math.max(0, ps.findIndex((p) => p.code === current));
+    const next = [...ps.slice(from), ...ps.slice(0, from)].find((p) => !ann.reviewed?.[p.code]);
+    try { localStorage.setItem("bkstudio.readMode", "review"); } catch { /* per viewer */ }
+    setReading({ start: next?.code ?? null, n: Date.now() });
+  };
+  const filterText = treeFilter.trim().toLowerCase();
+  const shownPages = (book?.pages ?? []).map((p, j) => [p, j]).filter(([p]) => !filterText || (lsiText(p.name, lang) || p.code).toLowerCase().includes(filterText));
+  const tree = (
+    <>
+      <div className="cs-tree-head">
+        <span className="ct-head">{t("Struktura knihy", "Book structure")}</span>
+        {pulled && rights.edit && <button type="button" className="icon" title={t("Přidat stránku za vybranou", "Add a page after the selected one")} onClick={async () => { const r = await mutate("addPage", { after: current, lang }); if (r) { setCurrent(r.result); setView("page"); } }}><Ico name="plus" /></button>}
+        <button type="button" className={`icon cs-pin${treePinned ? " on" : ""}`} title={treePinned ? t("Odepnout: schovat k okraji, vyjede po najetí myší", "Unpin: hide at the edge, slides out on hover") : t("Připnout vedle obsahu", "Pin next to the content")} aria-pressed={treePinned} onClick={() => { setTreePinned(!treePinned); setPeek(false); }}>
+          <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 6 3 3v2H7v-2l3-3z" /><line x1="12" y1="15" x2="12" y2="21" /></svg>
+        </button>
+      </div>
+      <div id="course-tree" role="tree">
+        {pulled && <label className="cs-find"><Ico name="search" /><input ref={findRef} type="search" value={treeFilter} placeholder={t("Hledat v knize (⌘F)", "Search the book (⌘F)")} aria-label={t("Hledat stránku", "Search a page")} spellCheck={false} autoComplete="off" onChange={(e) => setTreeFilter(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { if (treeFilter) { e.stopPropagation(); setTreeFilter(""); } else e.currentTarget.blur(); } }} />{filterText && <span className="cs-find-n mute">{shownPages.length}</span>}</label>}
+        {pulled && rights.edit && <button type="button" className={`ct-row${view === "rules" ? " on" : ""}`} onClick={() => { setView("rules"); if (!docked) setPeek(false); }}><span className="ct-tw"><Ico name="book" /></span><span className="ct-label">{t("Pravidla knihy", "Book rules")}</span></button>}
+        {pulled && rights.review && (
+          <button type="button" className="ct-row ct-resume" title={t("Otevřít náhled v režimu Revidovat u další nezrevidované stránky", "Open the preview in Review mode at the next page not reviewed")} onClick={resumeReview}>
+            <span className="ct-tw"><Ico name="eye" /></span>
+            <span className="ct-label">{reviewedCount === 0 ? t("Začít revizi", "Start review") : reviewedCount === book.pages.length ? t("Revize hotová", "Review done") : t("Pokračovat v revizi", "Continue review")}</span>
+            <span className="ct-rvbar" aria-hidden="true"><i style={{ width: `${book.pages.length ? (100 * reviewedCount) / book.pages.length : 0}%` }} /></span>
+            <span className="ct-n">{reviewedCount}/{book.pages.length}</span>
+          </button>
+        )}
+        {!book ? <p className="mute" style={{ padding: "4px 10px" }}>{t("Načítám…", "Loading…")}</p> : !pulled ? <p className="mute" style={{ padding: "4px 10px" }}>{t("Strom se zobrazí po stažení knihy.", "The tree appears once the book is downloaded.")}</p> : shownPages.map(([p, j]) => (
+          <button key={p.code} type="button" role="treeitem" aria-selected={sel.has(p.code)} draggable={rights.edit && !filterText}
+            className={`ct-row${p.code === current && view === "page" ? " on" : ""}${sel.has(p.code) && sel.size > 1 ? " sel" : ""}${p.visible ? "" : " mute"}${drag?.code === p.code ? " dragging" : ""}`} style={{ paddingLeft: 10 + (filterText ? 0 : p.indent * 14) }}
+            title={`${p.code} · ${stateLabel(p.state)}${p.visible ? "" : t(" · skrytá", " · hidden")}`}
+            onClick={(e) => { pick(p.code, j, e); setView("page"); if (!docked && !(e.metaKey || e.ctrlKey || e.shiftKey)) setPeek(false); }}
+            onContextMenu={(e) => { e.preventDefault(); if (!rights.edit) return; const codes = sel.has(p.code) ? [...sel] : [p.code]; if (!sel.has(p.code)) setSel(new Set([p.code])); setMenu({ x: e.clientX, y: e.clientY, key: p.code, codes, state: p.state, name: codes.length > 1 ? t(`${codes.length} stránek`, `${codes.length} pages`) : lsiText(p.name, lang), count: codes.length > 1 ? codes.length : 0 }); }}
+            onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", p.code); setDrag({ code: p.code, from: j, x: e.clientX }); }}
+            onDragEnd={() => { setDrag(null); setDrop(null); }}
+            onDragOver={(e) => { if (!drag) return; const d = dropAt(e, j); if (d) { e.preventDefault(); setDrop(d); } else setDrop(null); }}
+            onDrop={(e) => { e.preventDefault(); const d = drop; setDrag(null); setDrop(null); if (d) mutate("movePage", drag.code, { index: d.index, indent: d.indent }); }}
+            onKeyDown={(e) => { if (rights.edit && e.altKey && (e.key === "ArrowRight" || e.key === "ArrowLeft")) { e.preventDefault(); mutate("indentPage", p.code, e.key === "ArrowRight" ? 1 : -1); } }}>
+            {drop?.row === j && <span className={`ct-drop ${drop.after ? "after" : "before"}`} style={{ left: 10 + drop.indent * 14 }} />}
+            <StateDot state={p.state} />
+            <span className="ct-label">{lsiText(p.name, lang) || p.code}</span>
+            {!p.visible && <Ico name="hidden" />}
+            {ann.reviewed?.[p.code] && <span className="ct-reviewed" title={t("Zrevidováno", "Reviewed")}><Ico name="check" /></span>}
+            {openByPage[p.code] ? <span className="ct-ann" title={t(`Otevřené komentáře: ${openByPage[p.code]}`, `Open comments: ${openByPage[p.code]}`)}>{openByPage[p.code]}</span> : <span className="ct-n">{p.sections}</span>}
+          </button>
+        ))}
+      </div>
+      {rights.edit && selected.length > 1 && (
+        <div className="ct-selbar" role="toolbar" aria-label={t("Vybrané stránky", "Selected pages")}>
+          <span>{t(`${selected.length} stránek`, `${selected.length} pages`)}</span>
+          <span className="grow" />
+          <button type="button" className="link" title={t("Stav vybraných stránek", "State of the selected pages")} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.top - 8, key: selected[0], codes: selected, state: pageOf[selected[0]].state, name: t(`${selected.length} stránek`, `${selected.length} pages`), count: selected.length }); }}>{t("Stav…", "State…")}</button>
+          <button type="button" className="link" onClick={() => mutate("setVisible", selected, false)}>{t("Skrýt", "Hide")}</button>
+          <button type="button" className="link" onClick={() => mutate("setVisible", selected, true)}>{t("Zobrazit", "Show")}</button>
+          <button type="button" className="icon" title={t("Zrušit výběr", "Clear the selection")} onClick={() => setSel(new Set(current ? [current] : []))}><Ico name="cross" /></button>
+        </div>
+      )}
+    </>
+  );
+  const openPage = (c) => { if (pageOf[c]) { setCurrent(c); setView("page"); } };
+  const ask = hasAgent && rights.agent ? (text) => { planHandle?.close(); setChatOpen(true); setSendReq({ n: Date.now(), text }); } : null;
+  const content = () => {
+    if (!book) return <div className="cs-loading" role="status"><span className="cs-spin" aria-hidden="true" /><span>{t("Otevírám knihu…", "Opening the book…")}</span></div>;
+    if (!pulled && view !== "sources") return <div className="cv-card">{t("Kniha zatím není stažená. Přihlaste se do Plus4U a stáhněte ji tlačítkem „Stáhnout knihu“. Uloží se do počítače a můžete s ní pracovat offline.", "The book isn’t downloaded yet. Sign in to Plus4U and download it with the “Download book” button. It’s saved to your computer and you can work with it offline.")}</div>;
+    switch (view) {
+      case "overview": return <BookOverview dir={dir} book={book} lang={lang} ann={ann} onOpenPage={openPage} onOpenView={setView} />;
+      case "structure": return <BookStructureView book={book} lang={lang} mutate={rights.edit ? mutate : null} onOpenPage={openPage} />;
+      case "graphics": return <BookGraphics dir={dir} book={book} lang={lang} onOpenPage={openPage} onAsk={ask} />;
+      case "states": return <BookStates book={book} lang={lang} onSetState={async (codes, state) => Boolean(await mutate("setStates", codes, state))} onOpenPage={openPage} />;
+      case "history": return <BookHistory dir={dir} lang={lang} onOpenPage={openPage} onChanged={() => { load(); setRev((x) => x + 1); }} />;
+      case "rules": return <RulesView dir={dir} />;
+      case "translation": return <TranslationPanel dir={dir} signedIn={Boolean(account?.signedIn)} mutate={mutate} onTranslate={hasAgent && rights.agent ? translate : null} onOpenPage={openPage} />;
+      case "publish": return <PublishPanel key={`pub:${dir}`} dir={dir} lang={lang} onOpenPage={openPage} onDone={(r) => { load(); setRev((x) => x + 1); if (r.remap && current && r.remap[current]) setCurrent(r.remap[current]); }} />;
+      case "review": return <><CommentsToBook dir={dir} signedIn={Boolean(account?.signedIn)} /><ReviewPanel ann={ann} pages={book?.pages ?? []} lang={lang} onBookReview={hasAgent && rights.agent ? bookReview : null} onOpen={(c, id) => { openPage(c); if (id) setFocus({ id, n: Date.now() }); }} /></>;
+      case "sources": return <SourcesPanel dir={dir} pages={book?.pages ?? []} lang={lang} onOpenPage={openPage} />;
+      default: return current && pageOf[current] ? <PageView key={`${current}:${rev}`} dir={dir} code={current} lang={lang} book={book} mutate={mutate} review={rights.review ? review : null} readOnly={!rights.edit} /> : null;
+    }
+  };
+
+  // a reader only reads: the preview over the whole window, closing it goes back to the books
+  if (rights.readOnly) return book ? <BookReader dir={dir} book={book} lang={lang} languages={languages} onLang={pickLang} start={null} review={null} onClose={onBack} onEdit={null} /> : <div className="cs-loading" role="status"><span className="cs-spin" aria-hidden="true" /><span>{t("Otevírám knihu…", "Opening the book…")}</span></div>;
+
   return (
-    <div id="dash" className={`cs with-tree${withChat ? " with-chat" : ""}`}>
-      {reading && <BookReader dir={dir} book={book} lang={lang} start={reading.start} review={review} onClose={(c) => { setReading(null); if (c && pageOf[c]) setCurrent(c); }} onEdit={(c) => { setReading(null); setCurrent(c); setView("page"); }} />}
-      {withChat && <ChatPanel profile={bookChatProfile} onPlan={setPlanHandle} onPlansChanged={refreshPlans} openPlanRequest={planReq} sendRequest={sendReq} dir={dir} context={context} lang={lang} onClose={() => setChatOpen(false)} onOpenSources={() => { planHandle?.close(); setView("sources"); }} onOpenHistory={() => planHandle?.close()} />}
+    <div id="dash" className={`cs${withChat ? " with-chat" : ""}${docked ? " with-tree" : ""}`}>
+      {reading && <BookReader key={reading.n ?? 0} dir={dir} book={book} lang={lang} languages={languages} onLang={pickLang} start={reading.start} review={rights.review ? review : null} onClose={(c) => { setReading(null); if (c && pageOf[c]) setCurrent(c); }} onEdit={rights.edit ? (c) => { setReading(null); openPage(c); } : null} />}
+      {withChat && <ChatPanel profile={bookChatProfile} onPlan={setPlanHandle} onPlansChanged={refreshPlans} openPlanRequest={planReq} sendRequest={sendReq} dir={dir} context={context} lang={lang} onClose={() => setChatOpen(false)} onOpenSources={() => { planHandle?.close(); setView("sources"); }} onOpenHistory={() => { planHandle?.close(); setView("history"); }} />}
       <section id="dash-pane">
         <header id="dash-top" className="drag">
-          <button type="button" className="icon" title={t("Zpět na knihy", "Back to books")} aria-label={t("Zpět na knihy", "Back to books")} onClick={onBack}><Ico name="back" /></button>
-          <h1 style={{ marginLeft: 8 }}>{name}</h1>
           <span className="grow" />
           <div className="dash-tools">
-            {waiting && !planHandle && <button type="button" className="secondary" onClick={() => { setChatOpen(true); setPlanReq({ chatId: waiting.chatId, index: waiting.index, n: Date.now() }); }}><Ico name="list" /><span>{t("Plán čeká na schválení", "A plan is waiting")}</span></button>}
-            <div className="tbgroup" role="group" aria-label={t("Pohled", "View")}>
-              <button type="button" className={view === "page" ? "on" : ""} aria-pressed={view === "page"} onClick={() => setView("page")}><Ico name="file" /><span>{t("Stránka", "Page")}</span></button>
-              <button type="button" className={view === "review" ? "on" : ""} aria-pressed={view === "review"} onClick={() => setView("review")}><Ico name="comment" /><span>{t("Revize", "Review")}</span>{ann.items.some(isOpen) ? <span className="pubcount">{ann.items.filter(isOpen).length}</span> : null}</button>
-              <button type="button" className={view === "translation" ? "on" : ""} aria-pressed={view === "translation"} onClick={() => setView("translation")}><Ico name="book" /><span>{t("Překlad", "Translation")}</span></button>
-              <button type="button" className={view === "sources" ? "on" : ""} aria-pressed={view === "sources"} onClick={() => setView("sources")}><Ico name="layers" /><span>{t("Podklady", "Materials")}</span></button>
-            </div>
-            {pulled && <button type="button" className="secondary" title={t("Číst a revidovat knihu přes celé okno (←/→ stránky, B záložka, R zrevidováno a další)", "Read and review the book over the whole window (←/→ pages, B bookmark, R reviewed and next)")} onClick={() => setReading({ start: current })}><Ico name="eye" /><span>{t("Číst", "Read")}</span></button>}
-            {languages.length > 1 && <select className="langpick" value={lang} onChange={(e) => pickLang(e.target.value)} title={t("Jazyk úprav: v něm se stránky zobrazují, upravují a v něm píše agent", "Editing language: pages are shown and edited in it, and the agent writes in it")} aria-label={t("Jazyk úprav", "Editing language")}>{languages.map((l) => <option key={l} value={l}>{l.toUpperCase()}{l === book?.book?.primaryLanguage ? " ★" : ""}</option>)}</select>}
-            {!withChat && agentsNow && pulled && <button type="button" disabled={!hasAgent} title={hasAgent ? t("Zobrazit agenta", "Show agent") : t("Agent není k dispozici: nainstalujte a přihlaste Claude Code nebo Codex", "No agent available: install and sign in to Claude Code or Codex")} onClick={() => setChatOpen(true)}><Ico name="sparkle" /><span>Agent</span></button>}
-            <div className="tbgroup" role="group" aria-label={t("Úpravy", "Edits")}>
-              <button type="button" disabled={!hist.undo} title={hist.undo ? t(`Zpět: ${hist.undo} (⌘Z)`, `Undo: ${hist.undo} (⌘Z)`) : t("Není co vrátit", "Nothing to undo")} onClick={() => travel("undo")}><Ico name="undo" /></button>
-            </div>
-            <div className="tbgroup" role="group" aria-label="uuBookKit">
-              <button id="syncbtn" type="button" className={pulling ? "spin" : ""} disabled={Boolean(pulling) || !account?.signedIn} title={account?.signedIn ? t("Stáhnout aktuální stav knihy z uuBookKit", "Download the current state of the book from uuBookKit") : t("Nejdřív se přihlaste do Plus4U", "Sign in to Plus4U first")} onClick={pull}>
-                <Ico name={pulling ? "sync" : "cloudDown"} /><span>{pulled ? t("Stáhnout", "Download") : t("Stáhnout knihu", "Download book")}</span>
+            <div id="projpick" className="tbgroup" role="group" aria-label={t("Kniha", "Book")}>
+              <button id="projbtn" type="button" aria-haspopup="menu" aria-expanded={Boolean(projMenu)} title={t(`Kniha: ${name}`, `Book: ${name}`)} onClick={toggleProj}>
+                {logo ? <img className="proj-logo bk-proj-logo" src={logo} alt="" /> : <Ico name="book" />}<span id="projname">{name}</span><svg className="zcar" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" /></svg>
               </button>
-              <button type="button" className={`pubbtn${changes ? " has" : ""}${view === "publish" ? " on" : ""}`} disabled={!pulled || Boolean(pulling) || !account?.signedIn} title={!account?.signedIn ? t("Nejdřív se přihlaste do Plus4U", "Sign in to Plus4U first") : changes ? t(`Porovnat s uuBookKit a publikovat lokální změny (${changes})`, `Compare with uuBookKit and publish the local changes (${changes})`) : t("Porovnat s uuBookKit", "Compare with uuBookKit")} onClick={() => setView("publish")}><Ico name="cloudUp" /><span>{t("Publikovat", "Publish")}</span>{changes ? <span className="pubcount">{changes}</span> : null}</button>
+              {projMenu && (
+                <div id="projmenu" role="menu" aria-label={t("Kniha", "Book")}>
+                  <div className="pm-course">
+                    {logo ? <img className="pm-av pm-logo" src={logo} alt="" /> : <span className="pm-av" aria-hidden="true">{(name || "?").trim()[0]?.toUpperCase()}</span>}
+                    <span className="pm-cn"><b title={name}>{name}</b><small>{pulled ? t(`staženo ${formatTs(book?.remote?.pulledAt)}`, `downloaded ${formatTs(book?.remote?.pulledAt)}`) : t("zatím nestaženo", "not downloaded yet")}{changes ? t(` · ${changes} změn`, ` · ${changes} changes`) : ""} · {ROLE_LABEL[rights.role] ?? ""}</small></span>
+                  </div>
+                  <div className="pm-grp">
+                    {rights.edit && <button type="button" role="menuitem" onClick={bookDo(() => setView("rules"))}><Ico name="book" /><span>{t("Pravidla knihy", "Book rules")}</span></button>}
+                    <button type="button" role="menuitem" onClick={bookDo(() => setView("sources"))}><Ico name="layers" /><span>{t("Studijní materiály", "Study materials")}</span>{srcCount ? <b className="pm-n">{srcCount}</b> : srcCount === 0 ? <small>{t("žádné", "none")}</small> : null}</button>
+                    {rights.edit && <button type="button" role="menuitem" onClick={bookDo(() => setView("history"))}><Ico name="history" /><span>{t("Historie změn", "Change history")}</span></button>}
+                  </div>
+                  <div className="pm-grp">
+                    <div className="pm-h">uuBookKit</div>
+                    <button type="button" role="menuitem" disabled={Boolean(pulling) || !account?.signedIn} onClick={bookDo(pull)}><Ico name="cloudDown" /><span>{pulled ? t("Stáhnout znovu", "Download again") : t("Stáhnout knihu", "Download book")}</span><kbd>⇧⌘R</kbd></button>
+                    {book?.project?.book?.url && <button type="button" role="menuitem" onClick={bookDo(() => call("help:openUrl", book.project.book.url).catch(() => {}))}><Ico name="open" /><span>{t("Otevřít v uuBookKit", "Open in uuBookKit")}</span></button>}
+                  </div>
+                  <div className="pm-grp">
+                    <div className="pm-h">{t("Přepnout knihu", "Switch book")}</div>
+                    {projMenu.filter((p) => p.dir !== dir).map((p) => <button key={p.dir} type="button" role="menuitem" onClick={() => { setProjMenu(null); onOpenProject?.(p); }}><span className="pm-av sm" aria-hidden="true">{(lsiText(p.bookName) || p.name || "?").trim()[0]?.toUpperCase()}</span><span>{lsiText(p.bookName) || p.name}</span></button>)}
+                    {projMenu.length <= 1 && <p className="pm-none">{t("Jinou knihu zatím nemáte propojenou.", "You have no other book linked yet.")}</p>}
+                  </div>
+                  <div className="pm-grp pm-foot">
+                    <button type="button" role="menuitem" onClick={() => { setProjMenu(null); onBack(); }}><Ico name="grid" /><span>{t("Všechny knihy", "All books")}</span><kbd>⇧⌘D</kbd></button>
+                    <button type="button" role="menuitem" onClick={() => { setProjMenu(null); onNewProject?.(); }}><Ico name="plus" /><span>{t("Přidat knihu", "Add a book")}</span></button>
+                  </div>
+                </div>
+              )}
+            </div>
+            {waiting && !planHandle && rights.agent && (
+              <button id="planwait" type="button" title={t(`Agent navrhl plán a čeká na vaše schválení: ${waiting.title}`, `The agent proposed a plan and is waiting for your approval: ${waiting.title}`)} onClick={() => { setChatOpen(true); setPlanReq({ chatId: waiting.chatId, index: waiting.index, n: Date.now() }); }}>
+                <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5" /><path d="M9 13h7M9 17h5" /></svg><span>{t("Plán ke schválení", "Plan to approve")}</span>
+              </button>
+            )}
+            <div id="projsw" className="tbgroup" role="group" aria-label={t("Kniha", "Book")}>
+              {!withChat && agentsNow && pulled && rights.agent && <button type="button" disabled={!hasAgent} title={hasAgent ? t("Zobrazit agenta (⇧⌘L)", "Show agent (⇧⌘L)") : t("Agent není k dispozici: nainstalujte a přihlaste Claude Code nebo Codex (Nastavení…)", "No agent available: install and sign in to Claude Code or Codex (Settings…)")} onClick={() => setChatOpen(true)}><svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg><span>Agent</span></button>}
+              {pulled && <button id="previewbtn" type="button" className={reading ? "on" : ""} aria-pressed={Boolean(reading)} title={t("Náhled a revize: kniha očima čtenáře, projít stránky, označit a okomentovat (⌥⌘V)", "Preview and review: the book as a reader sees it, go through pages, mark and comment (⌥⌘V)")} onClick={() => (reading ? setReading(null) : setReading({ start: view === "page" ? current : null, n: Date.now() }))}><Ico name="eye" /><span>{t("Náhled", "Preview")}</span></button>}
+              {pulled && <button id="syncbtn" type="button" className={pulling ? "spin" : ""} disabled={Boolean(pulling) || !account?.signedIn} title={account?.signedIn ? t(`Stáhnout aktuální stav z uuBookKit (⇧⌘R) · staženo ${formatTs(book.remote.pulledAt)}`, `Download the current state from uuBookKit (⇧⌘R) · downloaded ${formatTs(book.remote.pulledAt)}`) : t("Pro stažení se přihlaste do Plus4U", "Sign in to Plus4U to download")} onClick={pull}><Ico name={pulling ? "sync" : "cloudDown"} /><span>{t("Stáhnout", "Download")}</span></button>}
+              {!book ? null : pulled
+                ? rights.publish && <button type="button" className={`pubbtn${changes ? " has" : ""}${view === "publish" ? " cur" : ""}`} aria-current={view === "publish" ? "page" : undefined} disabled={Boolean(pulling)} title={account?.signedIn ? t("Zkontrolovat a publikovat změny do uuBookKit (⇧⌘P)", "Review and publish changes to uuBookKit (⇧⌘P)") : t("Pro publikaci se přihlaste do Plus4U", "Sign in to Plus4U to publish")} onClick={() => { planHandle?.close(); setView("publish"); }}><Ico name="cloudUp" /><span>{t("Publikovat", "Publish")}</span>{changes ? <span className="pubcount">{changes}</span> : null}</button>
+                : <button type="button" className="pubbtn has" disabled={Boolean(pulling) || !account?.signedIn} title={account?.signedIn ? t("Načíst aktuální stav knihy z uuBookKit", "Load the current state of the book from uuBookKit") : t("Nejdřív se přihlaste do Plus4U", "Sign in to Plus4U first")} onClick={pull}><Ico name={pulling ? "sync" : "cloudDown"} /><span>{t("Stáhnout knihu", "Download book")}</span></button>}
             </div>
             <div id="acctgrp"><AccountButton account={account} onChange={onAccountChange} /></div>
           </div>
         </header>
+        <div id="updates"><UpdateStrips /></div>
         <div className="cs-body">
           {planHandle && <PlanCanvas handle={planHandle} model={bookPlanModel} />}
-          <aside className="cs-tree" aria-label={t("Struktura knihy", "Book structure")}>
-            <div className="cs-tree-head">
-              <span className="ct-head">{t("Struktura knihy", "Book structure")}</span>
-              {pulled && <button type="button" className="icon" title={t("Přidat stránku za vybranou", "Add a page after the selected one")} onClick={async () => { const r = await mutate("addPage", { after: current, lang }); if (r) setCurrent(r.result); }}><Ico name="plus" /></button>}
-            </div>
-            <div id="course-tree" role="tree">
-              {!book ? <p className="mute" style={{ padding: "4px 10px" }}>{t("Načítám…", "Loading…")}</p> : !pulled ? <p className="mute" style={{ padding: "4px 10px" }}>{t("Strom se zobrazí po stažení knihy.", "The tree appears once the book is downloaded.")}</p> : book.pages.map((p, j) => (
-                <button key={p.code} type="button" role="treeitem" aria-selected={sel.has(p.code)} draggable
-                  className={`ct-row${p.code === current ? " on" : ""}${sel.has(p.code) && sel.size > 1 ? " sel" : ""}${p.visible ? "" : " mute"}${drag?.code === p.code ? " dragging" : ""}`} style={{ paddingLeft: 10 + p.indent * 14 }}
-                  title={`${p.code} · ${stateLabel(p.state)}${p.visible ? "" : t(" · skrytá", " · hidden")}`}
-                  onClick={(e) => { pick(p.code, j, e); setView("page"); }}
-                  onContextMenu={(e) => { e.preventDefault(); const codes = sel.has(p.code) ? [...sel] : [p.code]; if (!sel.has(p.code)) setSel(new Set([p.code])); setMenu({ x: e.clientX, y: e.clientY, key: p.code, codes, state: p.state, name: codes.length > 1 ? t(`${codes.length} stránek`, `${codes.length} pages`) : lsiText(p.name, lang), count: codes.length > 1 ? codes.length : 0 }); }}
-                  onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", p.code); setDrag({ code: p.code, from: j, x: e.clientX }); }}
-                  onDragEnd={() => { setDrag(null); setDrop(null); }}
-                  onDragOver={(e) => { if (!drag) return; const d = dropAt(e, j); if (d) { e.preventDefault(); setDrop(d); } else setDrop(null); }}
-                  onDrop={(e) => { e.preventDefault(); const d = drop; setDrag(null); setDrop(null); if (d) mutate("movePage", drag.code, { index: d.index, indent: d.indent }); }}
-                  onKeyDown={(e) => { if (e.altKey && (e.key === "ArrowRight" || e.key === "ArrowLeft")) { e.preventDefault(); mutate("indentPage", p.code, e.key === "ArrowRight" ? 1 : -1); } }}>
-                  {drop?.row === j && <span className={`ct-drop ${drop.after ? "after" : "before"}`} style={{ left: 10 + drop.indent * 14 }} />}
-                  <StateDot state={p.state} />
-                  <span className="ct-label">{lsiText(p.name, lang) || p.code}</span>
-                  {!p.visible && <Ico name="hidden" />}
-                  {ann.reviewed?.[p.code] && <span className="ct-reviewed" title={t("Zrevidováno", "Reviewed")}><Ico name="check" /></span>}
-                  {openByPage[p.code] ? <span className="ct-ann" title={t(`Otevřené komentáře: ${openByPage[p.code]}`, `Open comments: ${openByPage[p.code]}`)}>{openByPage[p.code]}</span> : <span className="ct-n">{p.sections}</span>}
-                </button>
-              ))}
-            </div>
-            {selected.length > 1 && (
-              <div className="ct-selbar" role="toolbar" aria-label={t("Vybrané stránky", "Selected pages")}>
-                <span>{t(`${selected.length} stránek`, `${selected.length} pages`)}</span>
-                <span className="grow" />
-                <button type="button" className="link" title={t("Stav vybraných stránek", "State of the selected pages")} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu({ x: r.left, y: r.top - 8, key: selected[0], codes: selected, state: pageOf[selected[0]].state, name: t(`${selected.length} stránek`, `${selected.length} pages`), count: selected.length }); }}>{t("Stav…", "State…")}</button>
-                <button type="button" className="link" onClick={() => mutate("setVisible", selected, false)}>{t("Skrýt", "Hide")}</button>
-                <button type="button" className="link" onClick={() => mutate("setVisible", selected, true)}>{t("Zobrazit", "Show")}</button>
-                <button type="button" className="icon" title={t("Zrušit výběr", "Clear the selection")} onClick={() => setSel(new Set(current ? [current] : []))}><Ico name="cross" /></button>
+          {!docked && book && (
+            // folded: a rail on the left edge; hovering or clicking it slides the structure out over the content
+            <nav className={`cs-rail${peek ? " on" : ""}`} aria-label={t("Kniha", "Book")}>
+              {rights.edit && <button type="button" className={view === "rules" ? "cur" : ""} title={t("Pravidla knihy", "Book rules")} aria-label={t("Pravidla knihy", "Book rules")} onClick={() => { setPeek(false); setView("rules"); }}><Ico name="book" /></button>}
+              <span className="cs-rail-sep" />
+              <button type="button" className={peek ? "cur" : ""} title={t("Struktura knihy (najeďte myší nebo klikněte)", "Book structure (hover or click)")} aria-label={t("Struktura knihy", "Book structure")} aria-expanded={peek}
+                onMouseEnter={() => { clearTimeout(peekTimer.current); peekTimer.current = setTimeout(() => setPeek(true), 150); }} onMouseLeave={() => hidePeek(500)} onClick={() => (peek ? setPeek(false) : showPeek())}>
+                <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="6" height="5" rx="1" /><rect x="11" y="10" width="10" height="4" rx="1" /><rect x="11" y="17" width="10" height="4" rx="1" /><path d="M6 8v11h5M6 12h5" /></svg>
+              </button>
+              {pulled && rights.edit && <button type="button" title={t("Přidat stránku", "Add a page")} aria-label={t("Přidat stránku", "Add a page")} onClick={async () => { setPeek(false); const r = await mutate("addPage", { after: current, lang }); if (r) { setCurrent(r.result); setView("page"); } }}><Ico name="plus" /></button>}
+            </nav>
+          )}
+          {book && <aside className={`cs-tree${docked ? "" : ` drawer${peek ? " open" : ""}`}`} aria-label={t("Struktura knihy", "Book structure")} onMouseEnter={docked ? undefined : showPeek} onMouseLeave={docked ? undefined : () => hidePeek()}>{tree}</aside>}
+          <div id="dash-scroll"><div className="cv-main">
+            {book && (
+              <div className="cv-sub cv-row"><span className="grow">
+                {pulled ? <button type="button" className="link" disabled={Boolean(pulling) || !account?.signedIn} onClick={pull} title={t("Stáhnout znovu (⇧⌘R)", "Download again (⇧⌘R)")}>{t(`staženo ${formatTs(book.remote.pulledAt)}`, `downloaded ${formatTs(book.remote.pulledAt)}`)}</button> : t("zatím nestaženo", "not downloaded yet")}
+                {book.project?.book?.url && <> · <a className="link" href={book.project.book.url} target="_blank" rel="noreferrer">{t("otevřít v uuBookKit ↗", "open in uuBookKit ↗")}</a></>}
+                {changes > 0 && rights.edit && <> · <button type="button" className="link" onClick={() => setView("publish")}>{t(`lokální změny: ${changes}`, `local changes: ${changes}`)}</button></>}
+                {rights.role !== "author" && rights.role !== "unknown" && <> · <span className="warn-t">{ROLE_LABEL[rights.role]}</span></>}
+              </span>
+              {languages.length > 1 && (
+                <span className="ef-seg" role="radiogroup" aria-label={t("Jazyk úprav", "Editing language")} title={t("Jazyk, ve kterém upravujete texty", "The language in which you edit texts")}>
+                  {languages.map((l) => <button key={l} type="button" role="radio" aria-checked={lang === l} onClick={() => pickLang(l)}>{l}</button>)}
+                </span>
+              )}
               </div>
             )}
-          </aside>
-          <div id="dash-scroll"><div className="cv-main">
-            <div className="cv-sub cv-row"><span className="grow">
-              {pulled ? <>{t(`staženo ${formatTs(book.remote.pulledAt)}`, `downloaded ${formatTs(book.remote.pulledAt)}`)} · {book.pages.length} {t("stránek", "pages")}{changes ? <> · {t(`lokální změny: ${changes}`, `local changes: ${changes}`)}</> : null}</> : t("Kniha zatím není stažená.", "The book is not downloaded yet.")}
-              {" · "}<a className="link" href={book?.project?.book?.url} target="_blank" rel="noreferrer">{t("otevřít v uuBookKit ↗", "open in uuBookKit ↗")}</a>
-            </span></div>
             {pulling && <div className="cv-progress"><span className="st run" />{STEP[pulling.step] ?? pulling.step}{pulling.total ? ` ${pulling.done}/${pulling.total}` : ""}…</div>}
-            {view === "translation" ? <TranslationPanel dir={dir} signedIn={Boolean(account?.signedIn)} mutate={mutate} onTranslate={hasAgent ? translate : null} onOpenPage={(c) => { setCurrent(c); setView("page"); }} /> : view === "publish" ? <PublishPanel key={`pub:${dir}`} dir={dir} lang={lang} onOpenPage={(c) => { if (pageOf[c]) { setCurrent(c); setView("page"); } }} onDone={(r) => { load(); setRev((x) => x + 1); if (r.remap && current && r.remap[current]) setCurrent(r.remap[current]); }} /> : view === "review" ? <><CommentsToBook dir={dir} signedIn={Boolean(account?.signedIn)} /><ReviewPanel ann={ann} pages={book?.pages ?? []} lang={lang} onBookReview={hasAgent ? bookReview : null} onOpen={(c, id) => { setCurrent(c); setView("page"); if (id) setFocus({ id, n: Date.now() }); }} /></> : view === "sources" ? <SourcesPanel dir={dir} pages={book?.pages ?? []} lang={lang} onOpenPage={(c) => { setCurrent(c); setView("page"); }} /> : pulled && current && pageOf[current] && <PageView key={`${current}:${rev}`} dir={dir} code={current} lang={lang} book={book} mutate={mutate} review={review} />}
+            {book && <div className="cv-tabsbar"><div className="cv-tabs" role="tablist" aria-label={t("Pohledy na knihu", "Views of the book")}>
+              {views.map(([id, label, badge]) => <button key={id} type="button" role="tab" aria-selected={view === id} className={view === id ? "on" : ""} onClick={() => setView(id)}>{label}{badge && <span className={`cv-tab-n${badge.warn ? " warn" : ""}`} title={badge.title}>{badge.n}</span>}</button>)}
+            </div></div>}
+            {crumbs && crumbs.length > 1 && (
+              <nav className="cv-crumbs" aria-label={t("Kde jste", "Where you are")}><ol>
+                {crumbs.map((c, i) => <li key={c.code}>{i < crumbs.length - 1 ? <button type="button" onClick={() => openPage(c.code)}>{lsiText(c.name, lang) || c.code}</button> : <b aria-current="page">{lsiText(c.name, lang) || c.code}</b>}</li>)}
+              </ol></nav>
+            )}
+            {content()}
           </div></div>
         </div>
       </section>
       {menu && <StateMenu at={menu} onClose={() => setMenu(null)} onPick={(state) => { setMenu(null); mutate("setStates", menu.codes ?? [menu.key], state); }} />}
+    </div>
+  );
+}
+
+const ROLE_LABEL = { author: t("autor", "author"), reviewer: t("jen revize (Reviewers)", "review only (Reviewers)"), reader: t("jen čtení", "read only"), none: t("bez oprávnění v knize", "no rights in the book"), unknown: "" };
+
+/** The rules of the book (rules.md): what the agent follows when it writes and reviews. */
+function RulesView({ dir }) {
+  const [text, setText] = useState(null);
+  const [saved, setSaved] = useState(true);
+  const toast = useToast();
+  useEffect(() => { call("rules:get", dir, "book").then(setText, (e) => toast(e.message, { err: true })); return on("rules:changed", (p) => { if (p?.dir === dir) call("rules:get", dir, "book").then(setText, () => {}); }); }, [dir]);
+  const save = async () => { try { await call("rules:set", dir, "book", text); setSaved(true); toast(t("Pravidla knihy jsou uložená.", "The book rules are saved.")); } catch (e) { toast(e.message, { err: true }); } };
+  if (text == null) return <p className="mute">{t("Načítám…", "Loading…")}</p>;
+  return (
+    <div className="cv-card bk-rules">
+      <h2>{t("Pravidla knihy", "Book rules")}</h2>
+      <p className="mute">{t("Podle těchto pravidel agent píše, překládá a kontroluje stránky knihy (Markdown, jedno pravidlo na řádek „- R-1 …“).", "The agent writes, translates and reviews the pages of the book by these rules (Markdown, one rule per line “- R-1 …”).")}</p>
+      <textarea className="bk-src-edit" spellCheck={false} value={text} rows={Math.min(30, Math.max(10, text.split("\n").length + 2))} onChange={(e) => { setText(e.target.value); setSaved(false); }} />
+      <div className="bk-done"><button type="button" className="btn primary" disabled={saved} onClick={save}>{t("Uložit", "Save")}</button></div>
     </div>
   );
 }
