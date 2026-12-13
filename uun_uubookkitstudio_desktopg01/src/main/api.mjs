@@ -28,6 +28,7 @@ import { createAnnotations, sectionText } from "./annotations.mjs";
 import { replaceAnchored } from "../renderer/src/anchors.js";
 import { bookImage } from "./bookImages.mjs";
 import { bookPictures } from "./bookPictures.mjs";
+import { courseTarget, previewCourse, downloadCourse, NO_BRANCH } from "./courseSource.mjs";
 import { saveBookLogo, readBookLogo } from "./bookLogo.mjs";
 import { addAssetFile, assetUrl, imageTag, readAsset, downloadImages, saveAsset as saveAssetBuf } from "./bookAssets.mjs";
 import * as imageGen from "@uun/uustudio-core/imageGen";
@@ -113,6 +114,16 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     const onProgress = (p) => emit("sources:progress", { dir, id, ...p });
     const only = Array.isArray(src.pages) ? src.pages : null;
     let r;
+    if (src.kind === "coursekit") {
+      const c = courseTarget(src.url); if (!c) throw new Error("Not an address of a uuCourseKit course.");
+      if (!c.bid) throw new Error(L("Adresa nemá větev kurzu: otevřete kurz v uuCourseKit a zkopírujte adresu s ?bid=…", NO_BRANCH));
+      const lang = (await readModel(dir).catch(() => null))?.book?.primaryLanguage ?? null;
+      r = await downloadCourse(uuAppGet(c.base), { bid: c.bid, lang, only, onProgress, t: L });
+      if (!r.pages && r.failed.length) throw new Error(r.failed[0].error);
+      const saved = await saveSourceText(dir, id, r.text, { title: src.title && src.title !== src.url ? src.title : r.title, pages: only ?? undefined, pageCount: r.pages, bookPages: r.total, failedPages: r.failed.length });
+      emit("sources:changed", { dir });
+      return saved;
+    }
     if (src.kind === "managementkit") { const t = mkTarget(src.url); if (!t) throw new Error("Not an address of a uuManagementKit document."); r = await downloadMkDocument(uuAppGet(t.base), { oid: t.oid, onProgress, only }); }
     else { const base = bookBase(src.url); if (!base) throw new Error("Not an address of a uuBookKit book."); r = await downloadBook(uuAppGet(base), { onProgress, only }); }
     if (!r.pages) throw new Error(r.failed[0]?.error ?? "The book has no pages that could be read.");
@@ -437,6 +448,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     "sources:preview": async (url) => {
       const u = String(url ?? "").trim(), kind = linkKind(u);
       if (kind === "bookkit") { const base = bookBase(u); if (!base) throw new Error(L("Neplatná adresa knihy uuBookKit.", "Not an address of a uuBookKit book.")); return { kind, ...(await previewBook(uuAppGet(base))) }; }
+      if (kind === "coursekit") { const c = courseTarget(u); if (!c) throw new Error(L("Neplatná adresa kurzu uuCourseKit.", "Not an address of a uuCourseKit course.")); if (!c.bid) throw new Error(L("Adresa nemá větev kurzu: otevřete kurz v uuCourseKit a zkopírujte adresu s ?bid=…", NO_BRANCH)); return { kind, ...(await previewCourse(uuAppGet(c.base), { bid: c.bid })) }; }
       if (kind === "managementkit") { const t = mkTarget(u); if (!t) throw new Error(L("Neplatná adresa dokumentu uuManagementKit.", "Not an address of a uuManagementKit document.")); return { kind, ...(await previewMkDocument(uuAppGet(t.base), { oid: t.oid })) }; }
       return { kind, title: u, pages: [] };
     },

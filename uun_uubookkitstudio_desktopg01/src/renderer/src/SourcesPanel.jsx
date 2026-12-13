@@ -8,9 +8,9 @@ import { t } from "@uun/uustudio-ui/i18n.js";
 import LinkPreview from "@uun/uustudio-ui/LinkPreview.jsx";
 
 /** A book of uuBookKit or a document of uuManagementKit: first the structure to pick pages from. */
-const isDoc = (u) => /uu-bookkit-maing\d+|uu-managementkit-maing\d+/i.test(u);
+const isDoc = (u) => /uu-bookkit-maing\d+|uu-managementkit-maing\d+|uu-coursekit-maing\d+/i.test(u);
 
-const KIND = { file: t("soubor", "file"), bookkit: "uuBookKit", managementkit: "uuManagementKit", web: t("web", "web") };
+const KIND = { file: t("soubor", "file"), bookkit: "uuBookKit", managementkit: "uuManagementKit", coursekit: "uuCourseKit", web: t("web", "web") };
 
 export default function SourcesPanel({ dir, pages = [], lang, onOpenPage }) {
   const [list, setList] = useState(null);
@@ -42,7 +42,7 @@ export default function SourcesPanel({ dir, pages = [], lang, onOpenPage }) {
       <p className="mute">{t("Agent z nich píše stránky a ověřuje fakta. Prezentace (pptx) čte po snímcích i s poznámkami. Soubory můžete také přetáhnout do chatu.", "The agent writes pages from them and checks facts. A presentation (pptx) is read slide by slide with its notes. You can also drop files into the chat.")}</p>
       {preview && <LinkPreview url={preview} onCancel={() => setPreview(null)} onAdd={(picked) => { setPreview(null); addLink(picked); }} />}
       <form className="cv-row" onSubmit={(e) => { e.preventDefault(); if (url.trim()) addLink(); }}>
-        <input className="field grow" value={url} placeholder={t("Odkaz na knihu uuBookKit, dokument uuManagementKit nebo webovou stránku", "Link to a uuBookKit book, a uuManagementKit document or a web page")} onChange={(e) => setUrl(e.target.value)} />
+        <input className="field grow" value={url} placeholder={t("Odkaz na knihu uuBookKit, kurz uuCourseKit (s ?bid=), dokument uuManagementKit nebo webovou stránku", "Link to a uuBookKit book, a uuCourseKit course (with ?bid=), a uuManagementKit document or a web page")} onChange={(e) => setUrl(e.target.value)} />
         <button type="submit" disabled={busy || !url.trim()}>{t("Přidat odkaz", "Add link")}</button>
       </form>
       {!list ? <p className="mute">{t("Načítám…", "Loading…")}</p> : list.length === 0 ? <p className="mute">{t("Zatím žádné podklady.", "No materials yet.")}</p> : (
