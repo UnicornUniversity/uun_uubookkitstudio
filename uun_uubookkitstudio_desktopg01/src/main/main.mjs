@@ -18,9 +18,15 @@ app.setName(APP_NAME);
 
 let win = null;
 
-function serveRenderer(binary) {
+function serveRenderer(binary, asset) {
   protocol.handle("app", async (req) => {
     const url = new URL(req.url);
+    // a new picture of a project (assets/), until it is published
+    const own = /^\/project-asset\/([^/]+)\/([\w.-]+)$/.exec(url.pathname);
+    if (own) {
+      try { const r = await asset(own[1], own[2]); return new Response(r.data, { headers: { "Content-Type": r.type } }); }
+      catch { return new Response("Not found", { status: 404 }); }
+    }
     // a picture of a linked book: through the main process (it has the token), cached in the project
     const bin = /^\/book-binary\/((?:\d+-)?[0-9a-f]{32})\/([\w.-]+)$/i.exec(url.pathname);
     if (bin) {
@@ -86,12 +92,17 @@ app.whenReady().then(async () => {
       const r = await dialog.showOpenDialog(win, { properties: ["openFile", "multiSelections"], filters: [{ name: "Podklady", extensions: ["md", "txt", "markdown", "html", "htm", "docx", "pptx"] }] });
       return r.canceled ? [] : r.filePaths;
     },
+    pickImage: async () => {
+      const r = await dialog.showOpenDialog(win, { properties: ["openFile"], filters: [{ name: "Obrázky", extensions: ["png", "jpg", "jpeg", "gif", "webp", "svg"] }] });
+      return r.canceled ? null : r.filePaths[0];
+    },
+    userDataDir: app.getPath("userData"), safeStorage,
     openPath: (p) => shell.openPath(p),
     openUrl: (u) => { if (/^https:\/\//.test(u)) { shell.openExternal(u); return true; } return false; },
     onAgents: (r) => win?.webContents.send("agent:availability", r),
   });
   app.on("before-quit", () => { api._closeAgents?.(); });
-  serveRenderer(api._binary);
+  serveRenderer(api._binary, api._asset);
   for (const [channel, fn] of Object.entries(api)) {
     if (channel.startsWith("_")) continue;
     ipcMain.handle(channel, async (_e, ...args) => {

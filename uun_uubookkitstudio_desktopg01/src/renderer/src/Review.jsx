@@ -48,6 +48,8 @@ const canHighlight = typeof CSS !== "undefined" && CSS.highlights && typeof High
 export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels, focus, onAsk, mutateDone }) {
   const toast = useToast();
   const [showResolved, setShowResolved] = useState(false);
+  const [folded, setFolded] = useState(() => { try { return localStorage.getItem("bkstudio.reviewFolded") === "1"; } catch { return false; } });
+  const fold = (v) => { setFolded(v); try { localStorage.setItem("bkstudio.reviewFolded", v ? "1" : "0"); } catch { /* per viewer */ } };
   const [only, setOnly] = useState(null); // a colour
   const [active, setActive] = useState(null);
   const [bubble, setBubble] = useState(null); // { x, y, section, anchor, range }
@@ -160,6 +162,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
     setBubble(null);
     window.getSelection()?.removeAllRanges();
     if (what === "highlight") return add({ kind: "highlight", section: b.section, anchor: b.anchor, color });
+    if (folded) fold(false);
     setDraft({ section: b.section, anchor: b.anchor, kind: what === "suggestion" ? "suggestion" : "comment", body: what === "agent" ? "@agent " : "", replacement: what === "suggestion" ? b.anchor.exact : null });
   };
   const saveDraft = async () => {
@@ -202,12 +205,19 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
           {onAsk && <button type="button" onClick={() => fromBubble("agent")}><Ico name="sparkle" /><span>{t("Zeptat se agenta", "Ask the agent")}</span></button>}
         </div>
       )}
+      {folded ? (
+        <aside className="bk-margin bk-folded" aria-label={t("Revize stránky", "Page review")}>
+          <button type="button" className="icon" title={t("Ukázat revizi stránky", "Show the page review")} onClick={() => fold(false)}><Ico name="comment" /></button>
+          {counts.open > 0 && <span className="bk-folded-n">{counts.open}</span>}
+        </aside>
+      ) : (
       <aside className="bk-margin" ref={marginRef} aria-label={t("Revize stránky", "Page review")}>
         <div className="bk-margin-head">
           <span className="ct-head" style={{ padding: 0 }}>{t("Revize", "Review")} <span className="mute">{counts.open}{counts.all > counts.open ? ` / ${counts.all}` : ""}</span></span>
           <span className="grow" />
           <span className="bk-filter-colors">{COLORS.map((c) => <button key={c} type="button" className={`bk-dot bk-c-${c}${only === c ? " on" : ""}`} title={t(`Jen ${labelOf(labels, c)}`, `Only ${labelOf(labels, c)}`)} aria-pressed={only === c} onClick={() => setOnly(only === c ? null : c)} />)}</span>
           <button type="button" className={`icon${showResolved ? " on" : ""}`} title={showResolved ? t("Skrýt vyřešené", "Hide resolved") : t("Ukázat i vyřešené", "Show resolved too")} aria-pressed={showResolved} onClick={() => setShowResolved(!showResolved)}><Ico name="check" /></button>
+          <button type="button" className="icon" title={t("Sbalit panel revize", "Collapse the review panel")} onClick={() => fold(true)}><Ico name="chevR" /></button>
         </div>
         {!items.length && !draft && <p className="mute bk-margin-empty">{t("Označte text v náhledu sekce a přidejte komentář, barvu nebo návrh úpravy.", "Select text in a section preview to add a comment, a colour or a suggested edit.")}</p>}
         {orphans.length > 0 && (
@@ -221,6 +231,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
           {draft && <Draft draft={draft} top={places.__draft ?? 0} setDraft={setDraft} onSave={saveDraft} onCancel={() => setDraft(null)} />}
         </div>
       </aside>
+      )}
     </>
   );
 }
@@ -268,6 +279,7 @@ function Card({ a, dir, labels, top, active, setActive, onAsk, orphan = false, m
         <span className="bk-kind">{a.kind === "highlight" && a.color ? labelOf(labels, a.color) : KIND[a.kind]}{a.origin?.bookThreadId ? " · uuBookKit" : ""}{a.byAgent ? " · Agent" : ""}</span>
         {!isOpen(a) && <span className="mute"> · {STATUS[a.status]}</span>}
         <span className="grow" />
+        <button type="button" className="icon sm bk-del" title={t("Smazat", "Delete")} onClick={(e) => { e.stopPropagation(); if (a.thread.length < 2 || window.confirm(t("Smazat i s odpověďmi?", "Delete with its replies?"))) run(call("annotations:remove", dir, a.id)); }}><Ico name="trash" /></button>
         <button type="button" className="icon sm" title={t("Další", "More")} onClick={(e) => { e.stopPropagation(); setMenu(!menu); }}><Ico name="more" /></button>
       </div>
       {menu && (
@@ -275,7 +287,6 @@ function Card({ a, dir, labels, top, active, setActive, onAsk, orphan = false, m
           {a.kind !== "suggestion" && <div className="bk-card-colors">{COLORS.map((c) => <button key={c} type="button" className={`bk-dot bk-c-${c}${a.color === c ? " on" : ""}`} title={labelOf(labels, c)} onClick={() => { setMenu(false); set({ color: a.color === c && a.kind !== "highlight" ? null : c }); }} />)}</div>}
           {a.kind === "comment" && <button type="button" className="link" onClick={() => { setMenu(false); set({ kind: "task" }); }}>{t("Udělat z toho úkol", "Make it a task")}</button>}
           {a.kind === "task" && <button type="button" className="link" onClick={() => { setMenu(false); set({ kind: "comment" }); }}>{t("Jen komentář", "Just a comment")}</button>}
-          <button type="button" className="link danger" onClick={() => { setMenu(false); if (a.thread.length < 2 || window.confirm(t("Smazat i s odpověďmi?", "Delete with its replies?"))) run(call("annotations:remove", dir, a.id)); }}>{t("Smazat", "Delete")}</button>
         </div>
       )}
       {quote && <div className={`bk-quote${orphan ? " bk-gone" : ""}`} title={orphan ? t("Text, ke kterému se vztahuje, už na stránce není", "Its text is no longer on the page") : undefined}>„{quote.length > 140 ? `${quote.slice(0, 140)}…` : quote}“</div>}
@@ -314,7 +325,7 @@ function Card({ a, dir, labels, top, active, setActive, onAsk, orphan = false, m
 }
 
 /** All annotations of the book: filters, counts, a click opens the page at the annotation. */
-export function ReviewPanel({ ann, pages, lang, onOpen }) {
+export function ReviewPanel({ ann, pages, lang, onOpen, onBookReview = null }) {
   const [status, setStatus] = useState("open");
   const [kind, setKind] = useState("");
   const [color, setColor] = useState("");
@@ -336,6 +347,14 @@ export function ReviewPanel({ ann, pages, lang, onOpen }) {
         <div><strong>{ann.items.filter((a) => !a.anchor).length}</strong><span className="mute">{t("bez místa v textu", "not in the text")}</span></div>
         <div><strong>{reviewed} / {pages.length}</strong><span className="mute">{t("stránek zrevidováno", "pages reviewed")}</span></div>
       </div>
+      {onBookReview && (
+        <div className="bk-bookrev">
+          <Ico name="sparkle" />
+          <span className="grow">{t("Jazyková kontrola celé knihy: agent projde stránky jednu po druhé a nálezy zapíše jako návrhy úprav. Mezitím můžete dál pracovat.", "Language review of the whole book: the agent goes through the pages one by one and writes its findings as suggested edits. You can keep working meanwhile.")}</span>
+          <button type="button" className="secondary" onClick={() => onBookReview("unreviewed")} disabled={reviewed >= pages.length}>{t(`Nezrevidované (${pages.length - reviewed})`, `Not reviewed (${pages.length - reviewed})`)}</button>
+          <button type="button" className="secondary" onClick={() => onBookReview("all")}>{t(`Všechny stránky (${pages.length})`, `All pages (${pages.length})`)}</button>
+        </div>
+      )}
       <div className="bk-review-filters">
         <div className="seg">{[["open", t("Otevřené", "Open")], ["closed", t("Uzavřené", "Closed")], ["all", t("Vše", "All")]].map(([k, l]) => <button key={k} type="button" className={status === k ? "on" : ""} onClick={() => setStatus(k)}>{l}</button>)}</div>
         <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label={t("Druh", "Kind")}>

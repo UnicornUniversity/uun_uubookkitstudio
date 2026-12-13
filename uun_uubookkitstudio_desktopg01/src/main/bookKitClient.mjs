@@ -115,6 +115,12 @@ export function createBookKitClient({ baseUri, token, fetch = globalThis.fetch, 
     lockPageSection: (page, code) => post("lockPageSection", { page, code }),
     updatePageSection: (page, code, content, rev) => post("updatePageSection", { page, code, content, sys: { rev } }),
     unlockPageSection: (page, code) => post("unlockPageSection", { page, code }),
+    // texts of the book (desc, intro, textPage*): book sections with their own lock
+    lockBookSection: (code) => post("lockBookSection", { code }),
+    updateBookSection: (code, content, rev) => post("updateBookSection", { code, content, sys: { rev } }),
+    unlockBookSection: (code) => post("unlockBookSection", { code }),
+    /** A new binary (a picture): { name, filename, contentType, data: Buffer, code? } → the binary with its code. */
+    createBinary: ({ data, filename, contentType, ...dto }) => postFile("createBinary", { filename, contentType, ...dto }, { name: filename, type: contentType, data, field: "data" }),
     trashPageSection: (page, code) => post("trashPageSection", { page, code }),
     // ---- comments (the optional step "Odeslat do uuBookKit")
     createCommentThread: (dto) => post("createCommentThread", dto),

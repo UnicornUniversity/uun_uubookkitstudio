@@ -57,7 +57,7 @@ test("book-studio: outline, add a page with sections, edit, states, one journal 
     assert.equal(d.diagram.nodes, 2);
     assert.match((await readModel(dir)).section[`${a.code}/${d.code}`].content, /UuBml\.Draw\.Diagram/);
     const sg = await call("section_get", { page: a.code, code: secs[0] });
-    assert.deepEqual(sg.texts, []);
+    assert.deepEqual(sg.texts, [{ kind: "plain", path: "p", text: "Úvodní" }]); // a text right in <p>
     assert.match(sg.content, /Úvodní/);
     const j = (await readJournal(dir)).entries;
     assert.equal(new Set(j.filter((e) => e.source === "agent").map((e) => e.group)).size, 1);

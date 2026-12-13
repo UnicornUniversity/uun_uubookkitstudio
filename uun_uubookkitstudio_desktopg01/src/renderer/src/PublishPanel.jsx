@@ -18,12 +18,12 @@ const OP = {
   addSection: [t("Nové sekce", "New sections"), "plus"],
   trashSection: [t("Odebrané sekce", "Removed sections"), "trash"],
   orderSections: [t("Pořadí sekcí", "Order of sections"), "list"],
+  pageDesc: [t("Perexy stránek", "Page perexes"), "file"],
   book: [t("Vlastnosti knihy", "Book properties"), "book"],
+  bookText: [t("Texty knihy", "Texts of the book"), "book"],
 };
 const REASON = {
   invalidUu5: t("uu5string obsahuje chybu, kterou úprava přidala", "the uu5string has an error the edit added"),
-  descNotSupported: t("popis (perex) stránky studio zatím neumí publikovat", "the studio cannot publish page descriptions yet"),
-  bookTextNotSupported: t("tento text knihy studio zatím neumí publikovat", "the studio cannot publish this text of the book yet"),
 };
 const CONFLICT = {
   section: t("Sekci jste upravili vy i někdo v uuBookKit.", "The section was changed both here and in uuBookKit."),

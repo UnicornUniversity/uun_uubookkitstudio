@@ -17,16 +17,31 @@ export const escapeAttr = (s) => String(s).replace(/\\/g, "\\\\").replace(/"/g, 
 const short = (name) => name.replace(/^(UU5\.Bricks\.|Uu5Bricks\.|UuContentKit\.Bricks\.|Uu5RichTextBricks\.|UU5\.RichText\.)/, "");
 
 /**
- * → [{ kind: "text" | "header", start, end (of the value without quotes), value (unescaped), lang, path: ["Section", …], tag }].
+ * → [{ kind: "text" | "header" | "plain", start, end (of the value without quotes), value (unescaped), lang, path: ["Section", …], tag }].
  * Only the parts of the section's own level: a block written inside another block's uu5String is part of that text.
+ * "plain" = the text inside a component that has nothing but text (UU5.Bricks.Text, P, Header, Li…): edited as plain text.
  */
 export function textParts(content) {
   const s = String(content ?? "");
   const out = [], stack = [];
+  let prev = null; // the tag before this one: { name, end, open }
   for (const m of s.matchAll(TAG)) {
     const [whole, close, name, attrs, selfClose] = m;
-    if (name === "uu5string" || name === "uu5json") continue;
-    if (close) { const i = stack.findLastIndex((x) => x.name === name); if (i >= 0) stack.length = i; continue; }
+    if (name === "uu5string" || name === "uu5json") { prev = null; continue; }
+    if (close) {
+      // the text between <X …> and </X> with no tag in between
+      if (prev?.open && prev.name === name && !/Lsi/.test(name)) {
+        const raw = s.slice(prev.end, m.index), lead = raw.length - raw.trimStart().length, core = raw.trim();
+        if (core && !/^[\[{]/.test(core)) {
+          const lang = [...stack].reverse().find((x) => x.lang)?.lang ?? null;
+          const path = stack.filter((x) => !/Lsi/.test(x.name)).map((x) => short(x.name));
+          out.push({ kind: "plain", start: prev.end + lead, end: prev.end + lead + core.length, value: decodeText(core), lang, path, tag: short(name) });
+        }
+      }
+      const i = stack.findLastIndex((x) => x.name === name); if (i >= 0) stack.length = i;
+      prev = { name, end: m.index + whole.length, open: false };
+      continue;
+    }
     const lang = [...stack].reverse().find((x) => x.lang)?.lang ?? null;
     const path = stack.filter((x) => !/Lsi/.test(x.name)).map((x) => short(x.name));
     const attrsAt = m.index + 1 + name.length; // where `attrs` starts in s
@@ -43,15 +58,20 @@ export function textParts(content) {
         if (!/^<uu5(string|json)\s*\/>/.test(v)) out.push({ kind: "header", start, end, value: v, lang, path, tag: short(name) });
       }
     }
-    if (!selfClose && !whole.endsWith("/>")) stack.push({ name, lang: myLang });
+    const open = !selfClose && !whole.endsWith("/>");
+    if (open) stack.push({ name, lang: myLang });
+    prev = { name, end: m.index + whole.length, open };
   }
   return out;
 }
 
-/** The section with the value of `part` replaced by `value` (the attribute is escaped back). */
+const decodeText = (x) => x.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&nbsp;/g, "\u00a0").replace(/&amp;/g, "&");
+const encodeText = (x) => String(x).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\u00a0/g, "&nbsp;");
+
+/** The section with the value of `part` replaced by `value` (the attribute is escaped back; a plain text gets its entities). */
 export function setPart(content, part, value) {
   const s = String(content ?? "");
-  return s.slice(0, part.start) + escapeAttr(value) + s.slice(part.end);
+  return s.slice(0, part.start) + (part.kind === "plain" ? encodeText(value) : escapeAttr(value)) + s.slice(part.end);
 }
 
 /** The text of a uu5string without tags (for the label of a part, a search, a count of words). */

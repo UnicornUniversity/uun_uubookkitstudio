@@ -3,8 +3,8 @@
 //    app://studio/book-binary/<awid>/<code>
 //  - UuBookKit.References.Caption (needs the context of uuBookKit) becomes the caption text; the indexes and the table of contents a note.
 const LABEL = {
-  cs: { figure: "Obrázek", diagram: "Diagram", table: "Tabulka", index: "Rejstřík", contents: "Obsah knihy (vytvoří uuBookKit)" },
-  en: { figure: "Figure", diagram: "Diagram", table: "Table", index: "Index", contents: "Table of contents (made by uuBookKit)" },
+  cs: { figure: "Obrázek", diagram: "Diagram", table: "Tabulka", index: "Rejstřík", contents: "Obsah knihy (vytvoří uuBookKit)", app: "komponenta aplikace, zobrazí ji uuBookKit" },
+  en: { figure: "Figure", diagram: "Diagram", table: "Table", index: "Index", contents: "Table of contents (made by uuBookKit)", app: "an app component, shown by uuBookKit" },
 };
 
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
@@ -36,5 +36,7 @@ export function forDisplay(text, { baseUri, awid, lang = "cs" } = {}) {
   });
   s = s.replace(/<UuBookKit\.References\.CaptionIndex\b([^>]*?)\/>/g, (tag) => `<em>[${esc(L.index)}: ${esc(L[attrs(tag).type] ?? "")}]</em>`);
   s = s.replace(/<UuBookKit\.Bricks\.Contents\b[^>]*?\/>/g, () => `<em>[${esc(L.contents)}]</em>`);
+  // components that need the context of a uuApp (uuFLS: "report an issue" needs the address of the FLS the book is linked with)
+  s = s.replace(/<(UuFls\.[\w.]+)\b(?:[^>"]|"(?:[^"\\]|\\.)*")*?(?:\/>|>[\s\S]*?<\/\1>)/g, (_, name) => `<em>[${esc(name)}: ${esc(L.app)}]</em>`);
   return s;
 }

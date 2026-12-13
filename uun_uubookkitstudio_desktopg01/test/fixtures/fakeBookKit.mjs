@@ -16,10 +16,11 @@ export function fakeBookKit({ me = "6-11-1", data = { workspace, structure, page
   const pg = structuredClone(data.pages);
   const threads = [];
   const calls = [];
+  const binaries = {}; // code → { name, filename, contentType, data }
   let structureRev = structure.sys.rev, pageSeq = 90000000;
   const log = (cmd, dto) => calls.push({ cmd, dto: structuredClone(dto) });
   const page = (code) => { const p = pg[code]; if (!p || p.deleted) throw Object.assign(new Error(`pageDoesNotExist ${code}`), { code: "pageDoesNotExist" }); return p; };
-  const section = (p, code) => { const s = page(p).body.find((x) => x.code === code); if (!s) throw new Error(`sectionDoesNotExist ${code}`); return s; };
+  const section = (p, code) => { const pg = page(p); const s = pg.body.find((x) => x.code === code) ?? (pg.desc?.code === code ? Object.assign(pg.desc, { lock: pg.desc.lock ?? null, sys: pg.desc.sys ?? { rev: 0 } }) : null); if (!s) throw new Error(`sectionDoesNotExist ${code}`); return s; };
   const place = (code, { previous, next } = {}) => {
     const item = order.splice(order.findIndex((o) => o.code === code), 1)[0];
     let at = order.length;
@@ -30,7 +31,8 @@ export function fakeBookKit({ me = "6-11-1", data = { workspace, structure, page
   const bump = (p) => { p.sys.rev++; structureRev++; };
 
   const api = {
-    calls, pages: pg, order, threads,
+    calls, pages: pg, order, threads, binaries, workspace: ws,
+    getBinaryData: async (code) => { const b = binaries[code]; if (!b) throw new Error(`binaryDoesNotExist ${code}`); return { type: b.contentType, data: b.data }; },
     loadWorkspace: async () => structuredClone(ws),
     getBookStructure: async () => {
       const itemMap = {};
@@ -87,6 +89,17 @@ export function fakeBookKit({ me = "6-11-1", data = { workspace, structure, page
     },
     unlockPageSection: async (p, code) => { log("unlockPageSection", { page: p, code }); section(p, code).lock = null; return {}; },
     trashPageSection: async (p, code) => { log("trashPageSection", { page: p, code }); const pp = page(p); pp.body = pp.body.filter((s) => s.code !== code); pp.sys.rev++; return {}; },
+    lockBookSection: async (code) => { log("lockBookSection", { code }); return {}; },
+    updateBookSection: async (code, content, rev) => {
+      log("updateBookSection", { code, content, rev });
+      const k = Object.keys(ws.data).find((x) => ws.data[x]?.code === code);
+      if (!k) throw new Error("bookSectionDoesNotExist");
+      if ((ws.data[k].sys?.rev ?? 0) !== rev) throw conflict("updateBookSection");
+      ws.data[k] = { ...ws.data[k], content, sys: { rev: rev + 1 } };
+      return {};
+    },
+    unlockBookSection: async (code) => { log("unlockBookSection", { code }); return {}; },
+    createBinary: async (dto) => { log("createBinary", { name: dto.name, filename: dto.filename }); const code = hex32(); binaries[code] = dto; return { code }; },
     updateBook: async (dto) => { log("updateBook", dto); for (const [k, v] of Object.entries(dto)) ws.data[k] = k === "desc" ? { ...ws.data.desc, content: v.content } : v; ws.data.sys.rev++; return {}; },
     // ---- comments
     listCommentThreads: async () => structuredClone(threads),

@@ -16,6 +16,7 @@ import { emptySection, languagesOf } from "./lsi.js";
 import { inLanguage } from "./translation.js";
 import { ReviewLayer } from "./Review.jsx";
 import { projectUu5, fingerprint } from "./anchors.js";
+import PictureDialog from "./PictureDialog.jsx";
 
 const MODES = [["view", t("Náhled", "Preview")], ["edit", t("Upravit", "Edit")], ["source", t("Zdroj", "Source")]];
 
@@ -35,6 +36,7 @@ export default function PageView({ dir, code, lang, book, mutate, review = null 
   const [data, setData] = useState(null);
   const [err, setErr] = useState("");
   const [modes, setModes] = useState({}); // section code → mode
+  const [picFor, setPicFor] = useState(null); // the section a picture goes into
   const toast = useToast();
   const rootRef = useRef(null);
   const reload = useCallback(() => call("book:page", dir, code).then(setData, (e) => setErr(e.message)), [dir, code]);
@@ -86,13 +88,14 @@ export default function PageView({ dir, code, lang, book, mutate, review = null 
       {sections.map((s, i) => (
         <React.Fragment key={s.code}>
           <SectionView page={code} section={s} lang={lang} fallback={book?.book?.primaryLanguage} img={img} mode={modes[s.code] ?? "view"} setMode={(m) => setModes((x) => ({ ...x, [s.code]: m }))}
-            first={i === 0} last={i === sections.length - 1} onMove={(d) => moveSection(s, d)} onRemove={() => removeSection(s)}
+            first={i === 0} last={i === sections.length - 1} onMove={(d) => moveSection(s, d)} onRemove={() => removeSection(s)} onImage={() => setPicFor(s)}
             onSave={async (content) => { const r = await mutate("updateSection", code, s.code, content); if (r) s.content = content; return r; }} toast={toast} />
           <div className="bk-add"><button type="button" className="link" onClick={() => addSection(i + 1)}><Ico name="plus" /> {t("Sekce", "Section")}</button></div>
         </React.Fragment>
       ))}
       {sections.length === 0 && <div className="bk-add"><button type="button" className="link" onClick={() => addSection(0)}><Ico name="plus" /> {t("Sekce", "Section")}</button></div>}
     </article>
+    {picFor && <PictureDialog dir={dir} onClose={() => setPicFor(null)} onPicture={async (p) => { const s = picFor; if (await mutate("updateSection", code, s.code, `${s.content ?? "<uu5string/>"}${p.tag}`)) reload(); }} />}
     {review && <ReviewLayer dir={dir} page={code} pageName={pageName} lang={lang} rootRef={rootRef} items={review.items.filter((a) => a.page === code)} labels={review.labels} focus={review.focus} onAsk={review.onAsk ? (a, q) => review.onAsk(a, pageName, q) : null} mutateDone={() => reload()} />}
     </div>
   );
@@ -121,7 +124,7 @@ function Desc({ value, img, lang, fallback, onSave }) {
   );
 }
 
-function SectionView({ page, section, lang, fallback, img, mode, setMode, first, last, onMove, onRemove, onSave, toast }) {
+function SectionView({ page, section, lang, fallback, img, mode, setMode, first, last, onMove, onRemove, onImage, onSave, toast }) {
   const [content, setContent] = useState(section.content ?? "");
   const latest = useRef(content);
   useEffect(() => { latest.current = section.content ?? ""; setContent(section.content ?? ""); }, [section.content]);
@@ -132,17 +135,19 @@ function SectionView({ page, section, lang, fallback, img, mode, setMode, first,
   const change = (text) => { latest.current = text; setContent(text); save(text); };
   const m = section.meta;
   const langs = useMemo(() => languagesOf(content), [content]);
+  const info = [m?.uuIdentityName ? t(`Naposledy upravil(a) ${m.uuIdentityName}`, `Last edited by ${m.uuIdentityName}`) : t("Nová sekce", "New section"), m?.rev != null ? `rev ${m.rev}` : "", m?.locked ? t(`zamknuto (${m.locked.by})`, `locked (${m.locked.by})`) : "", langs.length > 1 ? langs.join(", ") : ""].filter(Boolean).join(" · ");
 
   return (
     <section className={`bk-section bk-${mode}`} data-code={section.code}>
+      {/* the tools of the section show on hover (and while it is edited), the details in the tooltip of the mode switch */}
       <div className="bk-section-bar">
-        <div className="seg" role="tablist" aria-label={t("Zobrazení sekce", "Section view")}>
+        <div className="seg" role="tablist" aria-label={t("Zobrazení sekce", "Section view")} title={info}>
           {MODES.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={mode === k} className={mode === k ? "on" : ""} onClick={() => setMode(k)}>{label}</button>)}
         </div>
-        <span className="bk-section-meta mute">{m?.uuIdentityName ? t(`naposledy ${m.uuIdentityName}`, `last by ${m.uuIdentityName}`) : t("nová sekce", "new section")}{m?.rev != null ? ` · rev ${m.rev}` : ""}{m?.locked ? t(` · zamknuto (${m.locked.by})`, ` · locked (${m.locked.by})`) : ""}{langs.length > 1 ? ` · ${langs.join(", ")}` : ""}</span>
-        <span className="grow" />
+        {m?.locked && <span className="bk-lock" title={info}><Ico name="shield" /></span>}
         <button type="button" className="icon" disabled={first} title={t("Posunout výš", "Move up")} onClick={() => onMove(-1)}><Ico name="chevU" /></button>
         <button type="button" className="icon" disabled={last} title={t("Posunout níž", "Move down")} onClick={() => onMove(1)}><Ico name="chevD" /></button>
+        {onImage && <button type="button" className="icon" title={t("Vložit obrázek na konec sekce", "Insert a picture at the end of the section")} onClick={onImage}><Ico name="crop" /></button>}
         <button type="button" className="icon" title={t("Odstranit sekci", "Remove the section")} onClick={onRemove}><Ico name="trash" /></button>
       </div>
       {mode === "view" && <div className="bk-shown" data-annot-section={section.code}><Shown text={content} img={img} lang={lang} fallback={fallback} /></div>}
@@ -171,7 +176,9 @@ function PartsEditor({ content, latest, lang, img, onChange, toEdit }) {
           {p.path.length > 0 && <div className="bk-path mute">{p.path.join(" › ")}</div>}
           {p.kind === "header"
             ? <input className="bk-header" value={p.value} aria-label={t("Nadpis", "Header")} onChange={(e) => set(i, e.target.value)} />
-            : <BookEditor value={p.value} img={img} onChange={(v) => set(i, v)} />}
+            : p.kind === "plain"
+              ? <textarea className="bk-plain" value={p.value} rows={Math.max(1, Math.ceil(p.value.length / 70), p.value.split("\n").length)} aria-label={p.tag} onChange={(e) => set(i, e.target.value)} />
+              : <BookEditor value={p.value} img={img} onChange={(v) => set(i, v)} />}
         </div>
       ))}
     </div>
@@ -202,7 +209,7 @@ function SourceEditor({ original, content, onChange }) {
 }
 
 /** A text of the book as uuBookKit shows it: its pictures loaded, captions and indexes as text (display.js). */
-function Shown({ text, img, lang, fallback }) {
+export function Shown({ text, img, lang, fallback }) {
   const { shown } = useBookImages(text, img);
   return <Uu5 text={forDisplay(inLanguage(shown, lang, fallback), { lang })} />;
 }

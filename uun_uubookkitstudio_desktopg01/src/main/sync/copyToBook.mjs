@@ -1,14 +1,15 @@
 // "Kopie do nové knihy" (plan, phase 7): the book in one language goes into another uuBookKit book (usually a new, empty one) as new
 // pages of the project linked with it. Nothing is written to uuBookKit here: the copy is a local change of the target project, and the
 // author publishes it there as usual (↑ Publikovat). Each section keeps only the chosen language (the primary one where the chosen one
-// is missing), links between pages point at the copied pages, comment marks of the source book are left out. Pictures stay binaries of
-// the source book (their address keeps working for readers who can read the source book).
+// is missing), links between pages point at the copied pages, comment marks of the source book are left out. The pictures of the source
+// book become local pictures of the copy (assets/), uploaded to the target book when it is published.
 import { copyFile } from "node:fs/promises";
 import path from "node:path";
 import { readModel, writeModel, readProject, writeProject, RULES_FILE } from "../bookStore.mjs";
 import { newLocalId, fixIndents } from "../bookModel/edit.mjs";
 import { onlyLanguage } from "../../renderer/src/translation.js";
 import { GLOSSARY_FILE } from "../translations.mjs";
+import { localizeImages } from "../bookAssets.mjs";
 
 const POINT = /<UuBookKit\.Review\.CommentPoint\b[^>]*\/>/g;
 const LINK = /((?:src|code|page)=(?:\\*)(["']))([A-Za-z0-9_-]{1,64})(\\*\2)/g;
@@ -22,11 +23,12 @@ export function copyContent(content, lang, fallback, codes) {
  * Adds the pages of the book in `fromDir` to the project `toDir` (already downloaded) in `lang`: → { pages, sections, codes }.
  * The target book gets `lang` as its primary language (one more change to publish).
  */
-export async function copyToBook({ fromDir, toDir, lang, now = new Date() }) {
+export async function copyToBook({ fromDir, toDir, lang, fromBase = null, readImage = null, now = new Date() }) {
   const src = await readModel(fromDir), dst = await readModel(toDir);
   const fallback = src.book?.primaryLanguage ?? null;
   const codes = new Map(src.structure.map((s) => [s.code, newLocalId()]));
   let sections = 0;
+  const pictures = (text) => (fromBase && readImage ? localizeImages(text, { dir: toDir, fromBase, read: readImage }) : text);
   const added = [];
   for (const s of src.structure) {
     const p = src.page[s.code];
@@ -37,11 +39,11 @@ export async function copyToBook({ fromDir, toDir, lang, now = new Date() }) {
       const sec = src.section[`${s.code}/${c}`];
       if (!sec) continue;
       const id = newLocalId();
-      dst.section[`${code}/${id}`] = { page: code, code: id, content: copyContent(sec.content, lang, fallback, codes) };
+      dst.section[`${code}/${id}`] = { page: code, code: id, content: await pictures(copyContent(sec.content, lang, fallback, codes)) };
       order.push(id); sections++;
     }
     const name = p.name?.[lang] ?? p.name?.[fallback] ?? Object.values(p.name ?? {})[0] ?? code;
-    dst.page[code] = { code, name: { [lang]: name }, state: p.state, desc: copyContent(p.desc ?? "<uu5string/>", lang, fallback, codes), sectionOrderList: order };
+    dst.page[code] = { code, name: { [lang]: name }, state: p.state, desc: await pictures(copyContent(p.desc ?? "<uu5string/>", lang, fallback, codes)), sectionOrderList: order };
     added.push({ code, indent: s.indent, visible: s.visible !== false });
   }
   if (added.length) added[0].indent = 0;

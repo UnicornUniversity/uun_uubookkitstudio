@@ -6,7 +6,7 @@ const CHANNELS = new Set([
   "app:info", "app:menuContext", "app:setLang", "theme:set",
   "account:status", "account:login", "account:logout", "account:cancelLogin", "account:reopenLogin", "account:photo",
   "projects:list", "projects:order", "projects:reveal", "projects:peek", "projects:create",
-  "book:open", "book:page", "book:pull", "publish:prepare", "publish:takeTheirs", "publish:replan", "publish:run", "comments:plan", "comments:send", "translation:status", "translation:compare", "translation:markDone", "translation:copyToBook", "glossary:list", "glossary:set", "book:mutate", "book:undo", "book:redo", "book:history", "book:entities",
+  "book:open", "book:page", "book:pull", "publish:prepare", "publish:takeTheirs", "publish:replan", "publish:run", "comments:plan", "comments:send", "translation:status", "translation:compare", "translation:markDone", "translation:copyToBook", "glossary:list", "glossary:set", "assets:pickFile", "assets:addPath", "assets:generate", "imagegen:status", "imagegen:save", "imagegen:clearKey", "book:mutate", "book:undo", "book:redo", "book:history", "book:entities",
   "uu5:check", "journal:list", "journal:groupEntry", "journal:revert", "snapshots:list",
   "agent:models", "agent:available", "agent:limits", "agent:chats", "agent:newChat", "agent:switchChat", "agent:deleteChat", "agent:plans", "agent:saveEntries", "agent:send", "agent:stop",
   "chat:saveImages", "chat:readImage",

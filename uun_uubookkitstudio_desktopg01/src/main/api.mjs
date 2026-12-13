@@ -27,6 +27,9 @@ import { createBookChanges } from "./bookChanges.mjs";
 import { createAnnotations, sectionText } from "./annotations.mjs";
 import { replaceAnchored } from "../renderer/src/anchors.js";
 import { bookImage } from "./bookImages.mjs";
+import { addAssetFile, assetUrl, imageTag, readAsset, downloadImages, saveAsset as saveAssetBuf } from "./bookAssets.mjs";
+import * as imageGen from "@uun/uustudio-core/imageGen";
+import { readFile as readText, writeFile as writeText, mkdir as mkdirp } from "node:fs/promises";
 import { checkEdit } from "./uu5String.mjs";
 import { fingerprint as fingerprintOf } from "../renderer/src/anchors.js";
 import { listProjects, createProject, linkedBook, projectsRoot, setProjectOrder } from "./projects.mjs";
@@ -35,7 +38,7 @@ import { listProjects, createProject, linkedBook, projectsRoot, setProjectOrder 
  * auth: { status(), login(), logout(), tokenFor(uri, { interactive }), peekToken?(uri), cancel?(), reopen?(), photo?() } (plus4uAuth of the core).
  * emit(channel, payload) sends an event to the window.
  */
-export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = () => ({}), root = projectsRoot(), clientFor = null, pickFiles = async () => [], openPath = async () => "", openUrl = () => false, onAgents = () => {}, agentList = listAgents, limits = readLimits, agents = null }) {
+export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = () => ({}), root = projectsRoot(), clientFor = null, pickFiles = async () => [], pickImage = async () => null, userDataDir = null, safeStorage = null, openPath = async () => "", openUrl = () => false, onAgents = () => {}, agentList = listAgents, limits = readLimits, agents = null }) {
   const tokenOf = async (baseUri) => {
     // no token for this book yet: the sign-in may open the browser; the window shows a strip meanwhile
     const signing = !(await auth.peekToken?.(baseUri).catch(() => null));
@@ -66,7 +69,28 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
   }
   /** The plan as the window shows it: no content of the remote model, conflicts with both texts. */
   const planView = (plan) => ({ items: plan.items, conflicts: plan.conflicts, incoming: plan.incoming, blocked: plan.blocked, summary: plan.summary });
-  const sessions = agents ?? createAgentSessions({ emit, changes, root, annotations });
+  // picture generation (OpenAI, as in uuCourseKit Studio): the key in the user's data, encrypted by the system
+  const settingsFile = userDataDir ? path.join(userDataDir, "settings.json") : null;
+  const readSettings = async () => { try { return JSON.parse(await readText(settingsFile, "utf8")); } catch { return {}; } };
+  const writeSettings = async (patch) => { const x = { ...(await readSettings()), ...patch }; await mkdirp(userDataDir, { recursive: true }); await writeText(settingsFile, JSON.stringify(x, null, 2)); return x; };
+  const keyStore = userDataDir ? imageGen.createKeyStore({ file: path.join(userDataDir, "openai-key.bin"), safeStorage }) : null;
+  const images = keyStore ? imageGen.createImageGenerator({
+    keyStore,
+    save: async (dir, { buf, mime }) => `assets/${await saveAssetBuf(dir, buf, mime)}`,
+    getModel: async () => (await readSettings()).imageGen?.model || process.env.STUDIO_IMAGE_MODEL || imageGen.DEFAULT_MODEL,
+    isEnabled: async () => Boolean((await readSettings()).imageGen?.enabled),
+    get settingsHint() { return L("uuBookKit Studio > Vložit obrázek > Nastavení generování", "uuBookKit Studio > Insert a picture > Generation settings"); },
+  }) : null;
+  const imageStatus = async () => {
+    if (!keyStore) return { enabled: false, hasKey: false, model: "", defaultModel: imageGen.DEFAULT_MODEL, models: imageGen.MODELS };
+    const x = (await readSettings()).imageGen ?? {};
+    return { enabled: Boolean(x.enabled), model: x.model || "", defaultModel: imageGen.DEFAULT_MODEL, models: imageGen.MODELS, ...(await keyStore.status()) };
+  };
+  /** Downloads the pictures of the book into the project (after a download of the book); a failure does not spoil the download. */
+  const pullImages = async (dir, baseUri) => {
+    try { return await downloadImages({ dir, baseUri, download: (c) => client(baseUri).getBinaryData(c), onProgress: (x) => emit("pull:progress", { dir, ...x }) }); } catch (e) { return { error: e.message }; }
+  };
+  const sessions = agents ?? createAgentSessions({ emit, changes, root, annotations, images });
 
   /** GET of a uuCmd of any Plus4U application with the author's token (materials from uuBookKit / uuManagementKit). */
   const uuAppGet = (base) => async (cmd, params = {}) => {
@@ -121,8 +145,45 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     return bookImage(p.dir, code, (c) => client(p.book.baseUri).getBinaryData(c));
   }
 
+  /** A local picture of a project (app://studio/project-asset/<folder>/<file>), not an IPC channel. */
+  async function asset(folder, file) {
+    return readAsset(await inRoot(path.join(root, decodeURIComponent(folder))), file);
+  }
+  /** A picture for a section: { file, src, tag }. */
+  const pictureOf = (dir, file, alt = "") => ({ file, src: assetUrl(dir, file), tag: imageTag(assetUrl(dir, file), alt) });
+
   return {
     _binary: binary,
+    _asset: asset,
+    "assets:pickFile": async (dir) => {
+      dir = await inRoot(dir);
+      const from = await pickImage();
+      if (!from) return null;
+      return pictureOf(dir, await addAssetFile(dir, from));
+    },
+    "assets:addPath": async (dir, from) => {
+      dir = await inRoot(dir);
+      if (typeof from !== "string" || !path.isAbsolute(from)) throw new Error("Not a file.");
+      return pictureOf(dir, await addAssetFile(dir, from));
+    },
+    "assets:generate": async (dir, { prompt, size, alt } = {}) => {
+      dir = await inRoot(dir);
+      if (!images) throw new Error("Picture generation is not available.");
+      images.reset();
+      const r = await images.generate(dir, { prompt, size, name: alt || "picture" });
+      if (!r.file) return { message: r.message };
+      return pictureOf(dir, path.basename(r.file), alt);
+    },
+    "imagegen:status": imageStatus,
+    "imagegen:save": async ({ enabled, key, model } = {}) => {
+      if (!keyStore) throw new Error("Picture generation is not available.");
+      if (String(key ?? "").trim()) await keyStore.set(key);
+      const m = String(model ?? "").trim();
+      if (m && !imageGen.MODEL_RE.test(m)) throw new Error(L("Neplatný název modelu.", "Invalid model name."));
+      await writeSettings({ imageGen: { enabled: Boolean(enabled), model: m } });
+      return imageStatus();
+    },
+    "imagegen:clearKey": async () => { await keyStore?.clear(); return imageStatus(); },
     _closeAgents: () => sessions.closeAll(),
     "app:info": () => ({ ...appInfo(), root }),
     "account:status": () => auth.status(),
@@ -177,6 +238,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
         // the comments of uuBookKit become annotations; a failure here does not spoil the download
         try { emit("pull:progress", { dir, step: "comments" }); r.comments = await annotations.importThreads(dir, await c.listCommentThreads()); } catch (e) { r.commentsError = e.message; }
         await reanchorAll(dir);
+        r.images = await pullImages(dir, project.book.baseUri);
         emit("pull:progress", { dir, step: "done" });
         emit("book:changed", { dir, keys: [] });
         return r;
@@ -282,7 +344,10 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       const p = await createProject({ root, bookUrl: url, name });
       emit("pull:progress", { dir: p.dir, step: "book" });
       await pull({ dir: p.dir, client: client(p.book.baseUri), onProgress: (x) => emit("pull:progress", { dir: p.dir, ...x }) });
-      const r = await copyToBook({ fromDir: dir, toDir: p.dir, lang });
+      // the pictures of this book become pictures of the copy (uploaded to the target book when the copy is published)
+      const from = await readProject(dir);
+      const readImage = (code) => bookImage(dir, code, (c) => client(from.book.baseUri).getBinaryData(c));
+      const r = await copyToBook({ fromDir: dir, toDir: p.dir, lang, fromBase: from.book.baseUri, readImage });
       return { dir: p.dir, name: p.name, ...r };
     },
     "book:mutate": async (dir, op, ...args) => {

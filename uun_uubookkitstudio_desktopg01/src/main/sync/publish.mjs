@@ -12,6 +12,7 @@
 // creates a page twice. After the run the working copy is rebased on uuBookKit (rebase()).
 import { createSnapshot } from "@uun/uustudio-core/snapshots";
 import { recordChange } from "@uun/uustudio-core/journal";
+import { uploadAssets } from "../bookAssets.mjs";
 import { entityMap, hashOf, keyOf, parseKey, readingOrder, baseEntry, BOOK_FIELDS, BOOK_TEXTS } from "../bookModel/normalize.mjs";
 import { readModel, writeModel, readRemote, writeRemote, readProject, CONTENT_PARTS } from "../bookStore.mjs";
 import { checkEdit } from "../uu5String.mjs";
@@ -22,7 +23,8 @@ export const isLocal = (code) => String(code ?? "").startsWith("local:");
 const same = (a, b) => hashOf(a ?? null) === hashOf(b ?? null);
 /** Fields of a page the publish writes (name with updatePage, state with setStateOnPageList); desc has no uuCmd known to the studio. */
 export const PAGE_FIELDS = ["name", "state"];
-export const OPS = ["addPage", "trashPage", "move", "pageFields", "states", "updateSection", "addSection", "trashSection", "orderSections", "book"];
+const BOOK_TEXT_LABEL = { desc: "popis", intro: "úvod pro čtenáře bez přístupu", textPageTested: "text stránky v testování", textPageUnderConstruction: "text rozpracované stránky", textPageClosed: "text uzavřené stránky", textPageNotFound: "text nenalezené stránky" };
+export const OPS = ["addPage", "trashPage", "move", "pageFields", "states", "updateSection", "pageDesc", "addSection", "trashSection", "orderSections", "book", "bookText"];
 
 /** Three-way of one value: "same" | "push" | "incoming" | "conflict". `base` undefined = not known (local vs remote only). */
 export function three(base, local, remote) {
@@ -144,7 +146,15 @@ export function planPublish({ local, remote, base = {}, resolutions = {} }) {
     const whole = { __whole: Rp };
     for (const f of [...PAGE_FIELDS, "desc"]) {
       const how = three(baseField(k, f, whole), L[f], Rp[f]);
-      if (f === "desc") { if (how === "push" || (how === "conflict" && resolutions[`${k}#desc`] === "mine")) blocked.push({ key: `${k}#desc`, label: `${pageName(L)} — popis stránky`, reason: "descNotSupported" }); else decide(`${k}#desc`, how, { what: "field", field: f, label: `${pageName(L)} — popis stránky`, local: L[f], remote: Rp[f] }); continue; }
+      if (f === "desc") {
+        // the perex is a section of the page with its own code (lock → updatePageSection → unlock)
+        if (decide(`${k}#desc`, how, { what: "field", field: f, label: `${pageName(L)} — perex`, local: L[f], remote: Rp[f] }) === "push") {
+          const v = checkEdit(Rp.desc ?? "", L.desc ?? "");
+          if (v.ok) push({ op: "pageDesc", key: `${k}#desc`, page: code, label: `${pageName(L)} — perex` });
+          else blocked.push({ key: `${k}#desc`, label: `${pageName(L)} — perex`, reason: "invalidUu5", errors: v.errors.slice(0, 3).map((e) => e.message.split("\n")[0]) });
+        }
+        continue;
+      }
       if (decide(`${k}#${f}`, how, { what: "field", field: f, label: `${pageName(L)} — ${f === "name" ? "název" : "stav"}`, local: L[f], remote: Rp[f] }) !== "push") continue;
       if (f === "name") push({ op: "pageFields", key: `${k}#name`, page: code, label: pageName(L), fields: { name: L.name }, from: pageName(Rp) });
       else byState.set(L.state, [...(byState.get(L.state) ?? []), code]);
@@ -204,7 +214,8 @@ export function planPublish({ local, remote, base = {}, resolutions = {} }) {
       if (!(f in local.book) && !(f in R.book)) continue;
       const how = three(baseField("book", f, whole), local.book[f], R.book[f]);
       if (decide(`book#${f}`, how, { what: "field", field: f, label: `Kniha — ${f}`, local: local.book[f], remote: R.book[f] }) !== "push") continue;
-      if (BOOK_TEXTS.includes(f) && f !== "desc") blocked.push({ key: `book#${f}`, label: `Kniha — ${f}`, reason: "bookTextNotSupported" });
+      // the texts of the book (desc, intro, texts of page states) are book sections: lock → updateBookSection → unlock
+      if (BOOK_TEXTS.includes(f)) push({ op: "bookText", key: `book#${f}`, field: f, label: `Kniha — ${BOOK_TEXT_LABEL[f] ?? f}` });
       else fields[f] = local.book[f];
     }
     if (Object.keys(fields).length) push({ op: "book", key: "book", label: "Kniha", fields });
@@ -258,6 +269,14 @@ export async function runPlan({ plan, dir, client, onProgress = () => {}, onRema
     await client.lockPageSection(page, code);
     try { await client.updatePageSection(page, code, content, s.sys?.rev ?? 0); } finally { await client.unlockPageSection(page, code).catch(() => {}); }
   }
+  /** The perex of a page: a section of the page with the code in page.desc. */
+  async function writeDesc(page, content) {
+    const p = await loadPage(page);
+    const code = p.desc?.code;
+    if (!code) throw new Error("Stránka v uuBookKit nemá sekci perexu.");
+    await client.lockPageSection(page, code);
+    try { await client.updatePageSection(page, code, content, p.desc.sys?.rev ?? 0); } finally { await client.unlockPageSection(page, code).catch(() => {}); }
+  }
   async function newCodes(map) { for (const [k, v] of map) remap.set(k, v); await onRemap(map); }
 
   /** All moves at once (they depend on each other): → Map code → error | null. */
@@ -298,6 +317,8 @@ export async function runPlan({ plan, dir, client, onProgress = () => {}, onRema
             else { const a = await client.addPageSection(f.code, content, i); secMap.set(order[i], codeOf(a)); }
           }
           if (!order.length && auto) await client.trashPageSection(f.code, auto).catch(() => {});
+          const desc = m.page[f.code].desc;
+          if (desc && desc.replace(/<uu5string\s*\/>/g, "").trim()) { await writeDesc(f.code, desc); written.add(`${keyOf.page(f.code)}#desc`); }
         } finally {
           if (secMap.size) await newCodes(secMap);
           for (const c of secMap.values()) written.add(keyOf.section(f.code, c));
@@ -366,10 +387,19 @@ export async function runPlan({ plan, dir, client, onProgress = () => {}, onRema
         const target = insertAfterPrev(m.page[it.page].sectionOrderList.filter((c) => ro.includes(c)), ro, (c) => !m.page[it.page].sectionOrderList.includes(c) && !plan.items.some((x) => x.op === "trashSection" && x.code === c));
         if (!same(target, ro)) await client.updatePage({ code: it.page, sectionOrderList: target, sys: { rev: pg.sys?.rev ?? 0 } });
         written.add(`${keyOf.page(it.page)}#sectionOrderList`);
+      } else if (it.op === "pageDesc") {
+        await writeDesc(it.page, (await readModel(dir)).page[it.page]?.desc ?? "<uu5string/>");
+        written.add(it.key);
       } else if (it.op === "book") {
-        const dto = { ...it.fields };
-        if ("desc" in dto) dto.desc = { content: dto.desc, sys: { rev: (await readRemote(dir))?.book?.texts?.desc?.rev ?? 0 } };
-        await client.updateBook(dto);
+        await client.updateBook({ ...it.fields });
+        written.add("book");
+      } else if (it.op === "bookText") {
+        const ws = await client.loadWorkspace();
+        const cur = (ws.data ?? ws)[it.field];
+        if (!cur?.code) throw new Error("Kniha tento text v uuBookKit nemá.");
+        const content = (await readModel(dir)).book?.[it.field] ?? "<uu5string/>";
+        await client.lockBookSection(cur.code);
+        try { await client.updateBookSection(cur.code, content, cur.sys?.rev ?? 0); } finally { await client.unlockBookSection(cur.code).catch(() => {}); }
         written.add("book");
       }
       done.push(it.id);
@@ -447,6 +477,8 @@ export async function publish({ dir, client, plan, onProgress = () => {}, onRema
   const project = await readProject(dir);
   if (!project?.book?.baseUri) throw new Error("The project is not linked to a uuBookKit book.");
   const before = await createSnapshot(dir, { kind: "before-publish", label: "Před publikací", now: now(), parts: CONTENT_PARTS });
+  // new pictures (assets/) first: the texts then carry the addresses of uuBookKit
+  if (client.createBinary) await uploadAssets({ dir, client, baseUri: project.book.baseUri, onProgress });
   const run = await runPlan({
     plan, dir, client, onProgress,
     onRemap: async (map) => { await writeModel(dir, remapModel(await readModel(dir), map)); await onRemap(map); },
