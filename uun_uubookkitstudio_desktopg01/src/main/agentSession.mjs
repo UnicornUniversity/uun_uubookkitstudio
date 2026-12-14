@@ -2,6 +2,8 @@
 // book-studio tools, the chats in .studio/state.json; the changes of one request are one entry of the journal.
 import { L } from "@uun/uustudio-core/uiLang";
 import path from "node:path";
+import os from "node:os";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { ClaudeAgent, CodexAgent, chats as Chats, studioMcpHttp, accessPolicy } from "@uun/uustudio-core";
 import { writeJson, STUDIO_DIR } from "@uun/uustudio-core/store";
@@ -36,6 +38,28 @@ export const providerOfModel = (model) => (/^codex(:|$)/.test(String(model ?? ""
 const lsi = (v, lang) => (v && typeof v === "object" ? v[lang] || Object.values(v).find(Boolean) || "" : v ?? "");
 
 /** `changes` = createBookChanges (agentMutate writes the agent's changes with the journal of its request). */
+/**
+ * The uu5 component catalogue (brickSearch, brickDefinitionGet) for Codex: the uubookkit plugin of Codex has no MCP servers, so the
+ * app starts the server of the plugin's own launcher (from the marketplace folder, the plugin of Claude Code or of Codex; the first that
+ * defines it). → { command, args, env } | null.
+ */
+export function catalogueServer(home = os.homedir()) {
+  const roots = [];
+  const sub = (dir) => { try { return readdirSync(dir).sort().reverse(); } catch { return []; } };
+  for (const mp of sub(path.join(home, ".skilled-plus4u-mcp", "marketplaces"))) roots.push(path.join(home, ".skilled-plus4u-mcp", "marketplaces", mp, "plugins", "uubookkit"));
+  for (const base of [path.join(home, ".claude", "plugins", "cache"), path.join(home, ".codex", "plugins", "cache")]) {
+    for (const mp of sub(base)) for (const v of sub(path.join(base, mp, "uubookkit"))) roots.push(path.join(base, mp, "uubookkit", v));
+  }
+  for (const root of roots) {
+    try {
+      if (existsSync(path.join(root, "bin", "mcp-launch.mjs")) && readFileSync(path.join(root, "mcp.json"), "utf8").includes('"uuComponentCatalogue"')) {
+        return { command: "node", args: [path.join(root, "bin", "mcp-launch.mjs"), "uuComponentCatalogue"], env: {} };
+      }
+    } catch { /* the next one */ }
+  }
+  return null;
+}
+
 export function createAgentSessions({ emit = () => {}, changes, root, modelLabel = async () => null, makeClaude = (o) => new ClaudeAgent(o), makeCodex = (o) => new CodexAgent(o), startHttp = studioMcpHttp.startBrowserMcpHttp, annotations = null, images = null, appDir = null, templates = null, logoModels = null, styleFromBook = null }) {
   const sessions = new Map(); // dir → { agent, provider, chatId, busy, http }
 
@@ -56,7 +80,8 @@ export function createAgentSessions({ emit = () => {}, changes, root, modelLabel
         await s?.http?.close().catch(() => {});
         const http = await startHttp(tools.tools);
         if (s) s.http = http;
-        return { instructions, httpServers: { [SERVER]: http.url } };
+        const catalogue = catalogueServer();
+        return { instructions, httpServers: { [SERVER]: http.url }, ...(catalogue ? { stdioServers: { uuComponentCatalogue: catalogue } } : {}) };
       }
       return {
         instructions,

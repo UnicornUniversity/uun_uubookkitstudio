@@ -37,3 +37,42 @@ export function checkEdit(before, after) {
   for (const e of a.errors) { const k = kindOf(e), n = had.get(k) ?? 0; if (n > 0) { had.set(k, n - 1); known.push(e); } else fresh.push(e); }
   return { ok: fresh.length === 0, errors: fresh, warnings: a.warnings, known };
 }
+
+/**
+ * HTML where the book has a uu5 component: a book of uuBookKit is made of uu5 components (primarily Uu5Bricks); in the text of a
+ * Uu5RichTextBricks.Block only the rich text (p, strong, em, a, ul/ol/li, br, code…) belongs. The tag → what to use instead.
+ */
+export const HTML_INSTEAD = {
+  details: "Uu5Bricks.Panel (a collapsible panel: header, open/closed; check its props with brickDefinitionGet)",
+  summary: "the header of Uu5Bricks.Panel",
+  div: "Uu5Bricks.Block / Uu5Bricks.Section",
+  section: "Uu5Bricks.Section",
+  article: "Uu5Bricks.Section",
+  aside: "Uu5Bricks.InfoBlock",
+  table: "Uu5TilesBricks.Table",
+  thead: "Uu5TilesBricks.Table", tbody: "Uu5TilesBricks.Table", tr: "Uu5TilesBricks.Table", td: "Uu5TilesBricks.Table", th: "Uu5TilesBricks.Table",
+  img: "Uu5ImagingBricks.Image",
+  figure: "Uu5ImagingBricks.Image with its caption",
+  figcaption: "the caption of Uu5ImagingBricks.Image",
+  iframe: "a uu5 component for the content (a video: Uu5Bricks video component; check brickSearch)",
+  button: "a uu5 component (Uu5Bricks), not a form control",
+  input: "a uu5 component (Uu5Bricks), not a form control",
+  form: "a uu5 component (Uu5Bricks), not a form",
+  select: "a uu5 component (Uu5Bricks), not a form control",
+  textarea: "a uu5 component (Uu5Bricks), not a form control",
+  style: "the props of the components (colorScheme, significance…), not CSS",
+  script: "nothing: no scripts in a book",
+  font: "the props of the components, not <font>",
+  center: "the props of the components, not <center>",
+};
+const HTML_RE = new RegExp(`<(${Object.keys(HTML_INSTEAD).join("|")})\\b`, "gi");
+const htmlCounts = (text) => {
+  const n = {};
+  for (const m of String(text ?? "").matchAll(HTML_RE)) { const k = m[1].toLowerCase(); n[k] = (n[k] ?? 0) + 1; }
+  return n;
+};
+/** The HTML tags of `after` that `before` did not have (what an edit adds; what a section of uuBookKit has already is left). */
+export function htmlAdded(before, after) {
+  const was = htmlCounts(before), now = htmlCounts(after);
+  return Object.keys(now).filter((k) => now[k] > (was[k] ?? 0));
+}

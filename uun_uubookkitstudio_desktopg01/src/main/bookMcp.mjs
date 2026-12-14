@@ -7,7 +7,7 @@ import path from "node:path";
 import { readModel } from "./bookStore.mjs";
 import { listProjects } from "./projects.mjs";
 import { PAGE_STATES } from "./bookModel/schemas.mjs";
-import { checkUu5, checkEdit } from "./uu5String.mjs";
+import { checkUu5, checkEdit, htmlAdded, HTML_INSTEAD } from "./uu5String.mjs";
 import { TAKE } from "./logoModels.mjs";
 import { splitBlocks, lsiGet, lsiSet, languagesOf, wrapLsi } from "../renderer/src/lsi.js";
 import { textParts, plainText } from "../renderer/src/textBlocks.js";
@@ -68,6 +68,8 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
     const t = wrapLsi(content, langOf());
     const r = before ? checkEdit(before, t) : checkUu5(t);
     if (!r.ok) throw new Error(`Not saved, the uu5string has errors: ${r.errors.map((e) => String(e.message).split("\n")[0]).join("; ")}`);
+    const html = htmlAdded(before, t);
+    if (html.length) throw new Error(`Not saved: the book is made of uu5 components (primarily Uu5Bricks), not HTML. Instead of ${html.map((k) => `<${k}> use ${HTML_INSTEAD[k]}`).join("; ")}. Look the component up with brickSearch / brickDefinitionGet and write the section again.`);
     return t;
   }
   /** The sections of a template the agent writes: each must be a valid uu5string (it is kept as it is). */
