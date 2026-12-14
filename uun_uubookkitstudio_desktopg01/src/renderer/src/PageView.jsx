@@ -54,6 +54,11 @@ export function PageLink({ url, className = "" }) {
 /** The fingerprint of the text of a page (as the main process counts it for "zrevidováno"). */
 export const pageFingerprint = (sections, lang) => fingerprint(sections.map((s) => projectUu5(s.content ?? "", lang).text).join("\n"));
 
+/** Language review: letters with a tick (spelling, style). */
+const SpellIco = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16 7 5l4 11M4.4 12.5h5.2" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" /><path d="M13.5 9.5c0-1.4 1-2.2 2.4-2.2 1.5 0 2.4.8 2.4 2.3V16m0-3.6c-.6-.5-1.4-.8-2.4-.8-1.5 0-2.5.8-2.5 2.1 0 1.2.9 2.1 2.3 2.1 1.2 0 2-.6 2.6-1.6" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /><path d="m12 19.5 2.2 2 4.3-4.3" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+/** Citation check: quotation marks with a magnifier. */
+const CiteIco = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5V9.8C4 7.6 5.2 6.2 7.2 5.6M4 10h3.2v3.6H4M10 12.5V9.8c0-2.2 1.2-3.6 3.2-4.2M10 10h3.2v3.6H10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /><circle cx="16.5" cy="15.5" r="3.6" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="m19.2 18.2 2.6 2.6" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" /></svg>;
+
 export default function PageView({ dir, code, lang, book, mutate, review = null, readOnly = false }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState("");
@@ -105,8 +110,8 @@ export default function PageView({ dir, code, lang, book, mutate, review = null,
           <span className="grow" />
           {review.onAsk && (
             <span className="bk-pt-group" role="group" aria-label={t("Kontroly agentem", "Agent checks")}>
-              <button type="button" className="bk-pt-btn" title={t("Agent projde text stránky a navrhne opravy pravopisu, stylu a terminologie jako návrhy úprav", "The agent reads the page and suggests fixes of spelling, style and terminology as suggested edits")} onClick={() => review.onLanguageReview(code, pageName)}><Ico name="sparkle" /><span>{t("Jazyková kontrola", "Language review")}</span></button>
-              {review.onCitationCheck && <button type="button" className="bk-pt-btn" title={t("Agent vyhledá pasáže stránky na internetu, zkontroluje zdroje obrázků, tabulek a diagramů a nálezy zapíše jako komentáře", "The agent searches the internet for passages of the page, checks the sources of pictures, tables and diagrams and writes the findings as comments")} onClick={() => review.onCitationCheck(code, pageName)}><Ico name="search" /><span>{t("Kontrola citací", "Citation check")}</span></button>}
+              <button type="button" className="bk-pt-btn" title={t("Agent projde text stránky a navrhne opravy pravopisu, stylu a terminologie jako návrhy úprav", "The agent reads the page and suggests fixes of spelling, style and terminology as suggested edits")} onClick={() => review.onLanguageReview(code, pageName)}><SpellIco /><span className="bk-pt-long">{t("Jazyková kontrola", "Language review")}</span><span className="bk-pt-short">{t("Jazyk", "Language")}</span></button>
+              {review.onCitationCheck && <button type="button" className="bk-pt-btn" title={t("Agent vyhledá pasáže stránky na internetu, zkontroluje zdroje obrázků, tabulek a diagramů a nálezy zapíše jako komentáře", "The agent searches the internet for passages of the page, checks the sources of pictures, tables and diagrams and writes the findings as comments")} onClick={() => review.onCitationCheck(code, pageName)}><CiteIco /><span className="bk-pt-long">{t("Kontrola citací", "Citation check")}</span><span className="bk-pt-short">{t("Citace", "Citations")}</span></button>}
             </span>
           )}
           <span className="bk-pt-icons">

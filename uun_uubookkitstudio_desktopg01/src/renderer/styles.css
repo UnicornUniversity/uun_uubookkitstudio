@@ -2475,5 +2475,10 @@ body[data-glass] .bk-obj-btn { background: var(--glass-thick); -webkit-backdrop-
 .bk-pt .bk-pt-icon:hover { background: #f3f5f8; }
 .bk-pt .bk-pt-icon.on { background: color-mix(in srgb, var(--acc) 14%, transparent); }
 .bk-pt-short { display: none; }
-@container (max-width: 560px) { .bk-pt-group .bk-pt-btn > span { display: none; } .bk-pt-group .bk-pt-btn { padding: 0 10px; } }
+/* narrow page: the agent checks keep a short word next to their icon ("Jazyk", "Citace"), never an icon alone */
+@container (max-width: 560px) { .bk-pt-group .bk-pt-long { display: none; } .bk-pt-group .bk-pt-short { display: inline; } .bk-pt-group .bk-pt-btn { padding: 0 10px; } }
+.bk-pt-btn .ico { width: 15px; height: 15px; }
+.bk-pt-group .bk-pt-btn .ico { color: var(--acc); }
+.bk-pt-btn:focus { outline: none; }
+.bk-pt-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--acc) 55%, transparent); outline-offset: -2px; }
 @container (max-width: 440px) { .bk-pt-long { display: none; } .bk-pt-short { display: inline; } .bk-pt-state { padding: 0 10px; } }
