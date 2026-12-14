@@ -80,6 +80,7 @@ function hexagon(ctx, cx, cy, r) {
   for (let i = 0; i < 6; i++) { const a = (Math.PI / 3) * i; ctx[i ? "lineTo" : "moveTo"](cx + r * Math.cos(a), cy + r * Math.sin(a)); }
   ctx.closePath();
 }
+function darker(hex, by) { const n = parseInt(String(hex).slice(1), 16); return `#${[(n >> 16) & 255, (n >> 8) & 255, n & 255].map((x) => Math.round(x * (1 - by)).toString(16).padStart(2, "0")).join("")}`; }
 function rgba(hex, a) { const n = parseInt(String(hex).slice(1), 16); return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`; }
 
 /** The shapes of the motif (in units of the picture: u = its short side / 288, or / 80 for the 10:1 strip), anchored to the right. */
@@ -118,10 +119,13 @@ function drawMotif(ctx, design, type, W, H, dark) {
     ctx.fillStyle = rgba(dark, 0.35);
     for (let y = step / 2; y < H; y += step) for (let x = W * 0.55; x < W; x += step) { ctx.beginPath(); ctx.arc(x + ((y / step) % 2) * step / 2, y, r, 0, Math.PI * 2); ctx.fill(); }
   } else {
+    // a second colour of its own (color2): the shapes are solid in it and their outlines a shade darker, as the logos of Unicorn
+    // Publishing draw them (Backend Systems: #0099b8 on #00b7c5, outlines #008cb1); without one, shades of the dark colour
+    const solid = design.color2 && /^#[0-9a-f]{6}$/i.test(design.color2) ? design.color2 : null;
     for (const [cx, cy, r, kind, a = 0.3] of motifShapes(type, W, H)) {
       if (motif === "circles") { ctx.beginPath(); ctx.arc(cx, cy, r * 0.92, 0, Math.PI * 2); } else hexagon(ctx, cx, cy, r);
-      if (kind === "fill") { ctx.fillStyle = rgba(dark, a); ctx.fill(); }
-      else { ctx.lineWidth = 3 * u; ctx.strokeStyle = rgba(dark, 0.55); ctx.stroke(); }
+      if (kind === "fill") { ctx.fillStyle = solid ?? rgba(dark, a); ctx.fill(); }
+      else { ctx.lineWidth = 3 * u; ctx.strokeStyle = solid ? darker(solid, 0.09) : rgba(dark, 0.55); ctx.stroke(); }
     }
   }
   ctx.restore();

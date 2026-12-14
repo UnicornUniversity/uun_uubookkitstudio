@@ -739,6 +739,9 @@ body[data-glass] #rules.embedded .card{background:var(--panel)}
 #linkprev .lp-row:hover{background:var(--panel)}
 #linkprev .lp-row:not(.on) .lp-t{color:var(--mute)}
 #linkprev .lp-t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#linkprev .lp-only{height:auto;min-height:0;padding:1px 8px;border:1px solid var(--line);border-radius:999px;background:var(--panel);color:var(--mute);font-size:11px;line-height:16px;opacity:0;transition:opacity .12s}
+#linkprev .lp-row:hover .lp-only,#linkprev .lp-only:focus-visible{opacity:1}
+#linkprev .lp-only:hover{color:var(--acc);border-color:color-mix(in srgb,var(--acc) 45%,var(--line))}
 #linkprev .lp-acts{display:flex;gap:8px;align-items:center}
 #linkprev{position:fixed;inset:0;background:var(--scrim);display:grid;place-items:center;z-index:46}
 #linkprev .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:20px 22px;box-shadow:0 20px 60px rgba(0,0,0,.35)}
@@ -2059,6 +2062,24 @@ textarea.bk-pl-secs{margin:4px 0 0;width:100%;font:inherit;font-size:13px}
 .bk-sources{display:flex;flex-direction:column;gap:12px;max-width:900px}
 .bk-src-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
 .bk-src-list > li{padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--bg)}
+/* templates of how a page looks */
+.bk-tpl{display:flex;flex-direction:column;gap:10px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.bk-tpl h2{margin:0}
+.bk-tpl-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:6px}
+.bk-tpl-list > li{padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--bg);display:flex;flex-direction:column;gap:6px}
+.bk-tpl-list b{font-weight:600;cursor:text;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bk-tpl-meta{display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:12px;padding-left:24px}
+.bk-tpl-meta > span:first-child{margin-right:4px}
+.bk-tpl-toggle{display:inline-flex;align-items:center;gap:4px;font-size:12.5px;color:var(--mute)}
+.bk-tpl-toggle:hover,.bk-tpl-toggle.on{color:var(--acc)}
+.bk-tpl-toggle .ico{width:14px;height:14px}
+.bk-tpl-hasnote{width:7px;height:7px;border-radius:50%;background:#d9a23a;margin-right:2px}
+.bk-tpl-body{display:flex;flex-direction:column;gap:10px;padding:4px 0 0 24px}
+.bk-tpl-note{display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:var(--mute)}
+.bk-tpl-note textarea{resize:vertical;min-height:52px;font:inherit;font-size:13px;color:var(--fg);background:#fffaf0;border-color:#f0d49a}
+.bk-tpl-preview{border:1px solid var(--line);border-radius:10px;background:#fff;color:#1d1f24;padding:14px 18px;max-height:460px;overflow:auto;display:flex;flex-direction:column;gap:12px}
+.bk-tpl-sec + .bk-tpl-sec{border-top:1px dashed #e3e6eb;padding-top:12px}
+.bk-tpl-c{font:500 11px/1 ui-monospace,SFMono-Regular,Menlo,monospace;padding:3px 7px;border-radius:999px;background:color-mix(in srgb,var(--acc) 9%,var(--panel));color:color-mix(in srgb,var(--acc) 80%,var(--fg))}
 .bk-src-pages{font-size:12px;margin:4px 0 0 26px}
 /* the pictures and diagrams kept from a material: two chips under its name, a gallery of them when open */
 .bk-figs{margin:8px 0 0 26px}
@@ -2080,6 +2101,20 @@ textarea.bk-pl-secs{margin:4px 0 0;width:100%;font:inherit;font-size:13px}
 .bk-fig-cap > span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bk-fig-label{font-weight:500}
 .bk-fig-cap .mute{font-size:11px}
+.bk-fig-pic.zoom{cursor:zoom-in}
+.bk-fig.look{grid-column:span 2}
+.bk-fig.look .bk-fig-pic{height:150px}
+/* a diagram drawn as on the page of the book, shrunk into its tile (only to look at: a click opens it large) */
+.bk-fig.diagram .bk-fig-pic:has(.bk-dia-shot){background:#fff}
+.bk-dia-shot{position:absolute;inset:8px;pointer-events:none;overflow:hidden}
+img.bk-dia-shot{width:calc(100% - 16px);height:calc(100% - 16px);object-fit:contain}
+/* where a diagram is drawn once to be copied: off the screen, at the size of a page */
+.bk-dia-stage{position:fixed;left:-12000px;top:0;width:1000px;height:760px;overflow:hidden;visibility:hidden;pointer-events:none}
+.bk-dia-big-pic{position:relative;height:min(72vh,760px)}
+.bk-dia-big-pic .bk-dia-shot{inset:0}
+.bk-dia-big{width:min(1100px,92vw);max-height:88vh;overflow:auto;background:#fff;color:#1d1f24;border-radius:14px;padding:14px 18px 18px;box-shadow:0 20px 60px rgba(0,0,0,.45);cursor:default}
+.bk-dia-big > .cv-row{margin-bottom:8px}
+.bk-fig.look .bk-fig-pic img{object-fit:cover;object-position:top;padding:0}
 
 /* ---- review: highlights (CSS Custom Highlight API), the bubble, cards in the margin, the list of the book ---- */
 ::highlight(bk-hl-yellow) { background-color: rgba(255, 205, 40, .42); }
@@ -2148,6 +2183,33 @@ body[data-glass] .bk-card { background: var(--glass-thick); border-color: var(--
 .ct-row .ct-ann { min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: color-mix(in srgb, #e6a020 22%, transparent); color: #a86a00; font-size: 11px; font-weight: 600; display: inline-flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; }
 .ct-row .ct-reviewed { color: #1f8a46; display: inline-flex; }
 .ct-row .ct-reviewed svg { width: 12px; height: 12px; }
+.ct-row .ct-note { color: #d08a12; display: inline-flex; }
+.ct-row .ct-note svg { width: 12px; height: 12px; }
+/* a comment for the agent on a page or a section (sent with the next chat message): a soft amber note under the title / the section bar */
+.bk-note { margin: 4px 0 14px; padding: 10px 12px 9px; border: 1px solid #f0d49a; border-radius: 12px; background: #fffaf0; display: flex; flex-direction: column; gap: 8px; }
+.bk-section .bk-note { margin: 6px 0 10px; }
+.bk-note-head { display: flex; align-items: center; gap: 6px; font: 600 12px/1.2 system-ui, sans-serif; color: #9a6510; }
+.bk-note-head .ico { width: 14px; height: 14px; }
+.bk-cbox { display: flex; flex-direction: column; gap: 7px; }
+.bk-cbox textarea { width: 100%; box-sizing: border-box; resize: vertical; font-size: 13px; line-height: 1.45; border: 1px solid #ecdcb8; border-radius: 8px; background: #fff; padding: 7px 9px; }
+.bk-cbox textarea:focus { outline: none; border-color: #e0a030; box-shadow: 0 0 0 3px rgba(224,160,48,.18); }
+.bk-ctags { display: flex; flex-wrap: wrap; gap: 4px; }
+.bk-ctags button { height: auto; padding: 3px 9px; border-radius: 999px; font-size: 11.5px; border: 1px solid #ecdcb8; background: #fff; color: #5b4a2a; cursor: pointer; }
+.bk-ctags button:hover { border-color: #e0a030; background: #fff4dc; }
+.bk-csaved { display: flex; align-items: center; gap: 8px; font-size: 11.5px; }
+.bk-csaved .grow { flex: 1; }
+.bk-csaved .link { font-size: 11.5px; color: #9a6510; }
+.bk-note-btn { display: inline-flex; align-items: center; gap: 5px; border: 0; background: none; padding: 2px 4px; color: var(--mute); font: inherit; cursor: pointer; border-radius: 6px; }
+.bk-note-btn:hover { color: #9a6510; background: #fff4dc; }
+.bk-note-btn .ico { width: 14px; height: 14px; }
+.bk-pt-btn.bk-has-note, .bk-note-btn.bk-has-note { color: #9a6510; }
+.bk-pt-btn.bk-has-note { background: #fdf4e3; border-color: #f0d49a; }
+.bk-section-bar .icon.bk-has-note { color: #d08a12; }
+/* the handle of a section to drag it into the chat */
+.bk-grip { display: inline-grid; place-items: center; width: 22px; height: 26px; border-radius: 6px; color: var(--mute); cursor: grab; }
+.bk-grip:hover { background: color-mix(in srgb, var(--acc) 10%, transparent); color: var(--acc); }
+.bk-grip:active { cursor: grabbing; }
+.bk-grip .ico { width: 14px; height: 14px; }
 .bk-review { display: flex; flex-direction: column; gap: 16px; }
 .bk-review-stats { display: flex; gap: 10px; flex-wrap: wrap; }
 .bk-review-stats > div { display: flex; flex-direction: column; padding: 10px 14px; border: 1px solid var(--line); border-radius: 12px; min-width: 110px; background: var(--panel); }
@@ -2372,8 +2434,10 @@ body[data-glass] #bookreader .fsbtn.on{background:var(--acc);color:#fff}
 .hj-glabel .link{color:var(--acc)}
 
 /* the book switcher and the rules of the book */
-.bk-proj-logo{object-fit:cover}
-.pm-av.pm-logo{object-fit:cover;padding:0}
+/* the logo of the book as a small square: the picture of a 16:9 logo of uuBookKit (on its colour, left under the title) cut out, not
+   the whole logo squeezed into it (its title would be a smudge) */
+.bk-proj-logo,.pm-av.pm-logo{background-repeat:no-repeat;background-size:400% auto;background-position:5% 66%;background-color:#e6e9ee}
+.pm-av.pm-logo{padding:0}
 .bk-rules h2{margin:0 0 6px;font-size:18px}
 .bk-rules textarea{width:100%;box-sizing:border-box}
 /* removing a book: the warning is one paragraph (not the flex row of an icon and text), the confirm button red, not the primary blue */
@@ -2394,7 +2458,7 @@ body[data-glass] #bookreader .fsbtn.on{background:var(--acc);color:#fff}
 .bk-ip-foot{font-size:12.5px;margin-top:6px;text-align:right}
 .bk-paper-box{min-width:0}
 .bk-page-wrap > .bk-paper-box{flex:1}
-.bk-page-wrap > .bk-paper-box > .bk-page{margin-left:auto;margin-right:auto}
+.bk-page-wrap > .bk-paper-box > .bk-paper-zoom > .bk-page{margin-left:auto;margin-right:auto}
 
 /* Ecc: the toolbar of the selected component, at the top of the page while it scrolls (empty when nothing is selected) */
 .bk-ecc-toolbar{position:sticky;top:0;z-index:6;margin:0 -28px}
@@ -2451,10 +2515,10 @@ body[data-glass] .bk-obj-btn { background: var(--glass-thick); -webkit-backdrop-
 
 /* focused review: the page over the whole width, a wider column of comments, the text in a readable measure */
 .bk-page-wrap.bk-wide > .bk-margin:not(.bk-folded) { width: 340px; }
-.bk-page-wrap.bk-wide > .bk-paper-box > .bk-page.bk-paper { max-width: 1080px; padding: 32px 48px 40px; }
+.bk-page-wrap.bk-wide > .bk-paper-box > .bk-paper-zoom > .bk-page.bk-paper { max-width: 1080px; padding: 32px 48px 40px; }
 
 /* the review tools of a page: pills of one height, the agent checks as one segmented group, the view as icons */
-.bk-pt { container-type: inline-size; gap: 8px; margin-bottom: 4px; padding-bottom: 12px; border-bottom: 1px solid #eef0f3; }
+.bk-pt { container-type: inline-size; flex-wrap: nowrap; gap: 6px; margin-bottom: 4px; padding-bottom: 12px; border-bottom: 1px solid #eef0f3; }
 .bk-pt .grow { flex: 1; }
 .bk-pt-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border: 1px solid #dcdfe5; border-radius: 999px; background: #fff; color: #344054; font: 500 12.5px/1 system-ui, sans-serif; cursor: pointer; white-space: nowrap; transition: background .12s, border-color .12s, color .12s; }
 .bk-pt-btn:hover { background: #f3f5f8; border-color: #c9ced8; }
@@ -2462,9 +2526,10 @@ body[data-glass] .bk-obj-btn { background: var(--glass-thick); -webkit-backdrop-
 .bk-pt-state.bk-ok { background: #e8f6ee; border-color: #b6e0c6; color: #1f7a42; }
 .bk-pt-state.bk-ok:hover { background: #dcf1e5; }
 .bk-pt-state.bk-stale { background: #fdf4e3; border-color: #f0d49a; color: #9a6510; }
-.bk-pt-group { display: inline-flex; border: 1px solid #dcdfe5; border-radius: 999px; background: #fff; overflow: hidden; }
-.bk-pt-group > .bk-pt-btn { border: 0; border-radius: 0; }
-.bk-pt-group > .bk-pt-btn + .bk-pt-btn { border-left: 1px solid #e6e8ec; }
+.bk-pt-group { display: inline-flex; gap: 4px; }
+/* the checks by the agent: two soft accent pills (an action of the agent, not a state of the page) */
+.bk-pt-group > .bk-pt-btn { border: 1px solid transparent; background: color-mix(in srgb, var(--acc) 9%, #fff); color: color-mix(in srgb, var(--acc) 82%, #1d2939); }
+.bk-pt-group > .bk-pt-btn:hover { background: color-mix(in srgb, var(--acc) 15%, #fff); border-color: color-mix(in srgb, var(--acc) 22%, transparent); }
 .bk-pt-icons { display: inline-flex; gap: 2px; }
 .bk-pt-icon { width: 30px; height: 30px; display: inline-grid; place-items: center; border-radius: 999px; color: #667085; }
 .bk-pt-icon:hover { background: #f3f5f8; color: #344054; }
@@ -2477,8 +2542,62 @@ body[data-glass] .bk-obj-btn { background: var(--glass-thick); -webkit-backdrop-
 .bk-pt-short { display: none; }
 /* narrow page: the agent checks keep a short word next to their icon ("Jazyk", "Citace"), never an icon alone */
 @container (max-width: 560px) { .bk-pt-group .bk-pt-long { display: none; } .bk-pt-group .bk-pt-short { display: inline; } .bk-pt-group .bk-pt-btn { padding: 0 10px; } }
+/* one row always: the comment of the page becomes a round icon next to the state, then the checks lose their words (tooltips stay) */
+.bk-pt > * { flex: none; }
+.bk-pt .grow { flex: 1 1 0; min-width: 0; }
+.bk-pt-note .ico { color: #b7791f; }
+@container (max-width: 680px) { .bk-pt-note > span { display: none; } .bk-pt-note { width: 30px; padding: 0; justify-content: center; } }
+@container (max-width: 380px) { .bk-pt-group .bk-pt-short { display: none; } .bk-pt-group .bk-pt-btn { padding: 0 9px; } }
 .bk-pt-btn .ico { width: 15px; height: 15px; }
-.bk-pt-group .bk-pt-btn .ico { color: var(--acc); }
+.bk-pt-group .bk-pt-btn .ico { color: inherit; width: 16px; height: 16px; }
 .bk-pt-btn:focus { outline: none; }
 .bk-pt-btn:focus-visible { outline: 2px solid color-mix(in srgb, var(--acc) 55%, transparent); outline-offset: -2px; }
 @container (max-width: 440px) { .bk-pt-long { display: none; } .bk-pt-short { display: inline; } .bk-pt-state { padding: 0 10px; } }
+
+/* "@" in the chat: what can be attached (templates, materials) */
+/* a row: the kind on the left, the name (one line, cut with …) and its hint under it; never wider than the chat */
+#chat #mentions{left:8px;right:8px;max-height:min(320px,50vh);overflow-x:hidden;overflow-y:auto;padding:4px;gap:1px}
+#chat #mentions button{display:grid!important;grid-template-columns:68px minmax(0,1fr);column-gap:10px;row-gap:1px;align-items:baseline;justify-content:stretch;justify-items:start;
+  width:100%;min-width:0;height:auto!important;min-height:0!important;max-height:none!important;flex:none!important;margin:0;padding:6px 10px!important;border:0!important;border-radius:8px;background:none!important;box-shadow:none!important;
+  color:var(--fg,#1d1f24)!important;font:inherit;font-size:13px;line-height:1.35;text-align:left;white-space:normal;cursor:pointer}
+#chat #mentions button > *{min-width:0;max-width:100%}
+#chat #mentions button.on,#chat #mentions button:hover{background:color-mix(in srgb,var(--acc) 10%,transparent)!important;color:var(--fg,#1d1f24)!important}
+#chat #mentions button.on{box-shadow:inset 3px 0 0 var(--acc)!important}
+#chat #mentions .mn-k{grid-row:1 / span 2;margin:0;min-width:0;font-size:10.5px;font-weight:600;color:var(--mute);text-transform:uppercase;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#chat #mentions button.on .mn-k{color:var(--acc)}
+#chat #mentions .mn-l{grid-column:2;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%}
+#chat #mentions small{grid-column:2;margin:0;font-size:11.5px;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;width:100%}
+#chat #mentions .mn-empty{padding:6px 10px;font-size:12.5px}
+
+/* Graphics: the colours of the book (uuBookKit settings), taken from the logo */
+.bt-card .bt-body{display:flex;gap:18px;align-items:flex-start;flex-wrap:wrap}
+.bt-preview{flex:0 0 260px;height:64px;border-radius:10px;display:flex;align-items:center;gap:12px;padding:0 16px;font-size:14px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.06);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.bt-preview b{overflow:hidden;text-overflow:ellipsis}
+.bt-preview.empty{background:repeating-linear-gradient(45deg,var(--bg),var(--bg) 8px,var(--panel) 8px,var(--panel) 16px);color:var(--mute)}
+.bt-menu{opacity:.85}
+.bt-rows{flex:1 1 260px;min-width:0;display:flex;flex-direction:column;gap:8px}
+.bt-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.bt-k{min-width:96px;font-size:12px;color:var(--mute)}
+.bt-sw{position:relative;width:34px;height:24px;border-radius:6px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12);cursor:pointer;overflow:hidden}
+.bt-sw input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%;border:0;padding:0}
+.bt-v{font-size:12px}
+.bt-dot{display:inline-block;width:11px;height:11px;border-radius:50%;vertical-align:-1px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.15)}
+.bt-note{margin:2px 0 0;font-size:12px}
+.bt-from select{max-width:220px}
+.bt-url{display:flex;gap:6px;flex:1 1 220px;min-width:0}
+.bt-url .field{flex:1;min-width:0}
+.bt-msg{margin:0;font-size:12px;color:var(--fg)}
+.bt-msg.err{color:#c62828}
+
+/* uuBml diagrams: the labels sit in foreignObjects as high as one line of the diagram's font; the line height of the page (1.5) cut them */
+.bk-paper-box foreignObject, .bk-dia-shot foreignObject { line-height: 1.15; }
+/* the zoom of a page by gestures (Paper zoomable): the size and a way back, in the corner of the window */
+.bk-zoom { position: fixed; right: 22px; bottom: 22px; z-index: 70; display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); color: var(--fg); font: 600 12.5px/1 system-ui, sans-serif; box-shadow: 0 6px 20px rgba(0,0,0,.18); cursor: pointer; }
+.bk-zoom span { opacity: .6; font-size: 15px; }
+.bk-zoom:hover span { opacity: 1; }
+.bk-paper-box.bk-zoomed { overflow-x: auto; overflow-y: hidden; }
+/* zoomed, only the content grows: the controls of the page and its sections keep their size (the inverse zoom) */
+.bk-paper-zoom[style] :is(.bk-page-tools, .bk-section-bar, .bk-add, .bk-desc-add) { zoom: calc(1 / var(--bk-zoom, 1)); }
+/* zoomed in, the page scrolls sideways: its tools stay over the visible part, the bar of a section at its right edge */
+.bk-zoomed-in .bk-paper-zoom .bk-page-tools { position: sticky; left: var(--bk-pad, 0px); width: calc(var(--bk-vis, 100%) - 2 * var(--bk-pad, 0px)); box-sizing: border-box; z-index: 4; }
+.bk-zoomed-in .bk-paper-zoom .bk-section-bar { right: auto; left: calc(var(--bk-scroll, 0px) + var(--bk-vis, 0px) - 2 * var(--bk-pad, 0px)); transform: translateX(-100%); }

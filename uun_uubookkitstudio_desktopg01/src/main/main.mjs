@@ -1,6 +1,6 @@
 // uuBookKit Studio — Electron main process (the shell of uuCourseKit Studio, for books).
 import { setUiLang, L } from "@uun/uustudio-core/uiLang";
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, net, protocol, safeStorage, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, net, protocol, safeStorage, session, shell } from "electron";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { existsSync } from "node:fs";
@@ -8,6 +8,8 @@ import { pathToFileURL } from "node:url";
 import { createPlus4uAuth } from "@uun/uustudio-core";
 import { configureCore, APP_NAME } from "./appConfig.mjs";
 import { createApi } from "./api.mjs";
+import { capturePageShot } from "./pageShot.mjs";
+import { paletteOf } from "./logoModels.mjs";
 import { listProjects, projectsRoot } from "./projects.mjs";
 import { buildMenuTemplate } from "./menu.mjs";
 import { createAppUpdater } from "./appUpdate.mjs";
@@ -114,6 +116,9 @@ app.whenReady().then(async () => {
     pickRulesFile: async () => (await dialog.showOpenDialog(win, { title: L("Importovat pravidla", "Import rules"), properties: ["openFile"], filters: [{ name: L("Pravidla", "Rules"), extensions: ["zip", "md", "txt"] }] })).filePaths?.[0] ?? null,
     saveFile: async (opts) => (await dialog.showSaveDialog(win, opts)).filePath || null,
     userDataDir: app.getPath("userData"), safeStorage,
+    pageShot: (url) => capturePageShot(BrowserWindow, url),
+    // the colours of a model logo (PNG, JPG, WebP: SVG has none to read here)
+    imagePalette: async (buf, ext, opts) => { if (ext === "svg") return []; const img = nativeImage.createFromBuffer(buf); if (img.isEmpty()) return []; return paletteOf(img.resize({ width: 64 }).toBitmap(), opts); },
     openPath: (p) => shell.openPath(p),
     openUrl: (u) => { if (/^https:\/\//.test(u)) { shell.openExternal(u); return true; } return false; },
     onAgents: (r) => { const ok = Boolean(r?.any); win?.webContents.send("agent:availability", r); if (ok !== agentsOk) { agentsOk = ok; rebuildMenu().catch(() => {}); } },

@@ -1,6 +1,7 @@
 // Changes of the local model of a book: pure functions over the model in memory (normalize.mjs). Each one changes the model in place
 // and returns what it made (a code); bookChanges.mjs writes only the entities that changed, records undo and the journal.
 // New pages and sections get local ids (local:<12 hex>) until the publish gives them their codes in uuBookKit.
+import { cleanTheme } from "../../renderer/src/bookTheme.js";
 import { randomBytes } from "node:crypto";
 import { PAGE_STATES } from "./schemas.mjs";
 
@@ -136,5 +137,12 @@ export function setBookLanguages(model, languages, primary) {
   return list;
 }
 
+/** The colours of the book (uuBookKit settings: the main colour of its bars and the text on it); `theme` = { main, fontColor? }. */
+export function setBookTheme(model, theme) {
+  const clean = cleanTheme(theme);
+  model.book = { ...(model.book ?? {}), theme: clean };
+  return clean;
+}
+
 /** The changes the app (and later the agent through book-studio) may call by name. */
-export const MUTATIONS = { setBookLanguages, addPage, updatePage, movePage, indentPage, setVisible, setStates, removePage, addSection, updateSection, moveSection, removeSection };
+export const MUTATIONS = { setBookLanguages, setBookTheme, addPage, updatePage, movePage, indentPage, setVisible, setStates, removePage, addSection, updateSection, moveSection, removeSection };

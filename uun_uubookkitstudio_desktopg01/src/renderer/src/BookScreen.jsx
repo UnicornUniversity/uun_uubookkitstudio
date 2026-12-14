@@ -29,6 +29,8 @@ import BookStates from "./BookStates.jsx";
 import BookHistory from "./BookHistory.jsx";
 import RulesDialog from "./RulesDialog.jsx";
 import { roleOf, rightsOf } from "./rights.js";
+import { useNotes } from "./bookNotes.js";
+import { setDragItem } from "./dragItem.js";
 
 const STEP = { comments: t("komentáře", "comments"), dictionary: t("slovník", "dictionary"), book: t("kniha", "book"), structure: t("struktura", "structure"), pages: t("stránky", "pages"), write: t("ukládám", "saving"), done: t("hotovo", "done") };
 
@@ -45,6 +47,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
   const [reading, setReading] = useState(null); // { start } while the book is read over the whole window
   const [editLang, setEditLang] = useState(() => { try { return localStorage.getItem(`bkstudio.lang:${dir}`); } catch { return null; } });
   const ann = useAnnotations(dir);
+  const notes = useNotes(dir); // comments for the agent on pages and sections: marked in the tree
   const [focus, setFocus] = useState(null); // { id, n }: an annotation to show on the page
   const [rulesScope, setRulesScope] = useState({ scope: null, n: 0 }); // the tab the rules open on (Rules for All Books… of the menu)
   const [sendReq, setSendReq] = useState(null); // a message for the chat (an annotation for the agent, a language review)
@@ -282,12 +285,19 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
           </button>
         )}
         {!book ? <p className="mute" style={{ padding: "4px 10px" }}>{t("Načítám…", "Loading…")}</p> : !pulled ? <p className="mute" style={{ padding: "4px 10px" }}>{t("Strom se zobrazí po stažení knihy.", "The tree appears once the book is downloaded.")}</p> : shownPages.map(([p, j]) => (
-          <button key={p.code} type="button" role="treeitem" aria-selected={sel.has(p.code)} draggable={rights.edit && !filterText}
+          <button key={p.code} type="button" role="treeitem" aria-selected={sel.has(p.code)} draggable
             className={`ct-row${p.code === current && view === "page" ? " on" : ""}${sel.has(p.code) && sel.size > 1 ? " sel" : ""}${p.visible ? "" : " mute"}${drag?.code === p.code ? " dragging" : ""}`} style={{ paddingLeft: 10 + (filterText ? 0 : p.indent * 14) }}
             title={`${p.code} · ${stateLabel(p.state)}${p.visible ? "" : t(" · skrytá", " · hidden")}`}
             onClick={(e) => { pick(p.code, j, e); setView("page"); if (!docked && !(e.metaKey || e.ctrlKey || e.shiftKey)) setPeek(false); }}
             onContextMenu={(e) => { e.preventDefault(); if (!rights.edit) return; const codes = sel.has(p.code) ? [...sel] : [p.code]; if (!sel.has(p.code)) setSel(new Set([p.code])); setMenu({ x: e.clientX, y: e.clientY, key: p.code, codes, state: p.state, name: codes.length > 1 ? t(`${codes.length} stránek`, `${codes.length} pages`) : lsiText(p.name, lang), count: codes.length > 1 ? codes.length : 0 }); }}
-            onDragStart={(e) => { e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", p.code); setDrag({ code: p.code, from: j, x: e.clientX }); }}
+            onDragStart={(e) => {
+              // into the chat always (the agent gets the page); within the tree a move, for an editor and an unfiltered tree
+              const move = rights.edit && !filterText;
+              e.dataTransfer.effectAllowed = move ? "move" : "copy";
+              e.dataTransfer.setData("text/plain", p.code);
+              setDragItem(e, { kind: "page", page: p.code, name: lsiText(p.name, lang) || p.code });
+              if (move) setDrag({ code: p.code, from: j, x: e.clientX });
+            }}
             onDragEnd={() => { setDrag(null); setDrop(null); }}
             onDragOver={(e) => { if (!drag) return; const d = dropAt(e, j); if (d) { e.preventDefault(); setDrop(d); } else setDrop(null); }}
             onDrop={(e) => { e.preventDefault(); const d = drop; setDrag(null); setDrop(null); if (d) mutate("movePage", drag.code, { index: d.index, indent: d.indent }); }}
@@ -296,6 +306,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
             <StateDot state={p.state} />
             <span className="ct-label">{lsiText(p.name, lang) || p.code}</span>
             {!p.visible && <Ico name="hidden" />}
+            {Object.keys(notes).some((k) => k === `page/${p.code}` || k.startsWith(`section/${p.code}/`)) && <span className="ct-note" title={t("Má komentář pro agenta (pošle se s příští zprávou)", "Has a comment for the agent (sent with the next message)")}><Ico name="comment" /></span>}
             {ann.reviewed?.[p.code] && <span className="ct-reviewed" title={t("Zrevidováno", "Reviewed")}><Ico name="check" /></span>}
             {openByPage[p.code] ? <span className="ct-ann" title={t(`Otevřené komentáře: ${openByPage[p.code]}`, `Open comments: ${openByPage[p.code]}`)}>{openByPage[p.code]}</span> : <span className="ct-n">{p.sections}</span>}
           </button>
@@ -314,6 +325,19 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     </>
   );
   const openPage = (c) => { if (pageOf[c]) { setCurrent(c); setView("page"); } };
+  // a page over the whole width: ← → go to the previous and the next page of the book (not while typing or in a dialog)
+  useEffect(() => {
+    if (!wide || view !== "page") return;
+    const k = (e) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+      if (e.target.closest?.("input,textarea,select,[contenteditable],[role=textbox]") || document.querySelector("[aria-modal=true]")) return;
+      const ps = book?.pages ?? [], i = ps.findIndex((p) => p.code === current), next = ps[i + (e.key === "ArrowRight" ? 1 : -1)];
+      if (!next) return;
+      e.preventDefault(); setCurrent(next.code);
+    };
+    document.addEventListener("keydown", k);
+    return () => document.removeEventListener("keydown", k);
+  }, [wide, view, current, book]);
   // the same function for the context of the components (a table of contents, a link to a page), so the context does not change
   const openPageNow = useRef(openPage); openPageNow.current = openPage;
   const openPageRef = useCallback((c) => openPageNow.current(c), []);
@@ -324,17 +348,18 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     switch (view) {
       case "overview": return <BookOverview dir={dir} book={book} lang={lang} ann={ann} onOpenPage={openPage} onOpenView={setView} />;
       case "structure": return <BookStructureView book={book} lang={lang} mutate={rights.edit ? mutate : null} onOpenPage={openPage} />;
-      case "graphics": return <BookGraphics dir={dir} book={book} lang={lang} onOpenPage={openPage} onAsk={ask} canPublish={rights.publish} />;
+      case "graphics": return <BookGraphics dir={dir} book={book} lang={lang} onOpenPage={openPage} onAsk={ask} canPublish={rights.publish} mutate={rights.edit ? mutate : null} />;
       case "states": return <BookStates book={book} lang={lang} onSetState={async (codes, state) => Boolean(await mutate("setStates", codes, state))} onOpenPage={openPage} />;
       case "history": return <BookHistory dir={dir} lang={lang} onOpenPage={openPage} onChanged={() => { load(); setRev((x) => x + 1); }} />;
-      case "rules": return <RulesDialog embedded key={`rules:${dir}:${rulesScope.n}`} dir={dir} scope={rulesScope.scope} bookName={name} onImport={hasAgent && rights.agent ? ({ id, title, scope }) => {
+      case "rules": return <RulesDialog embedded key={`rules:${dir}:${rulesScope.n}`} dir={dir} scope={rulesScope.scope} bookName={name} onImport={hasAgent && rights.agent ? ({ id, title, scope, kind }) => {
         planHandle?.close(); openChat();
+        if (kind === "look") return setSendReq({ n: Date.now(), plan: false, rulesOnly: true, newChat: true, display: scope === "global" ? t(`Vytvoř pravidla vzhledu pro všechny knihy podle knihy „${title}“.`, `Create rules of the look for all books from the book “${title}”.`) : t(`Vytvoř pravidla vzhledu knihy podle knihy „${title}“.`, `Create rules of the look of the book from the book “${title}”.`), text: lookMessage(id, title, scope) });
         setSendReq({ n: Date.now(), plan: false, rulesOnly: true, newChat: true, display: scope === "global" ? t(`Vytvoř pravidla pro všechny knihy z příručky „${title}“.`, `Create rules for all books from the guide “${title}”.`) : t(`Vytvoř pravidla knihy z příručky „${title}“.`, `Create book rules from the guide “${title}”.`), text: guideMessage(id, title, scope) });
       } : undefined} />;
       case "translation": return <TranslationPanel dir={dir} signedIn={Boolean(account?.signedIn)} mutate={mutate} onTranslate={hasAgent && rights.agent ? translate : null} onOpenPage={openPage} />;
       case "publish": return <PublishPanel key={`pub:${dir}`} dir={dir} lang={lang} onOpenPage={openPage} onDone={(r) => { load(); setRev((x) => x + 1); if (r.remap && current && r.remap[current]) setCurrent(r.remap[current]); }} />;
       case "review": return <><CommentsToBook dir={dir} signedIn={Boolean(account?.signedIn)} /><ReviewPanel ann={ann} pages={book?.pages ?? []} lang={lang} onBookReview={hasAgent && rights.agent ? bookReview : null} onBookCitationCheck={hasAgent && rights.agent ? bookCitationCheck : null} onOpen={(c, id) => { openPage(c); if (id) setFocus({ id, n: Date.now() }); }} /></>;
-      case "sources": return <SourcesPanel dir={dir} pages={book?.pages ?? []} lang={lang} onOpenPage={openPage} />;
+      case "sources": return <SourcesPanel dir={dir} pages={book?.pages ?? []} lang={lang} onOpenPage={openPage} page={current} onAsk={ask} />;
       default: return current && pageOf[current] ? <PageView key={`${current}:${rev}`} dir={dir} code={current} lang={lang} book={book} mutate={mutate} review={rights.review ? review : null} readOnly={!rights.edit} /> : null;
     }
   };
@@ -353,12 +378,12 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
           <div className="dash-tools">
             <div id="projpick" className="tbgroup" role="group" aria-label={t("Kniha", "Book")}>
               <button id="projbtn" type="button" aria-haspopup="menu" aria-expanded={Boolean(projMenu)} title={t(`Kniha: ${name}`, `Book: ${name}`)} onClick={toggleProj}>
-                {logo ? <img className="proj-logo bk-proj-logo" src={logo} alt="" /> : <Ico name="book" />}<span id="projname">{name}</span><svg className="zcar" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" /></svg>
+                {logo ? <span className="proj-logo bk-proj-logo" style={{ backgroundImage: `url("${logo}")` }} aria-hidden="true" /> : <Ico name="book" />}<span id="projname">{name}</span><svg className="zcar" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" /></svg>
               </button>
               {projMenu && (
                 <div id="projmenu" role="menu" aria-label={t("Kniha", "Book")}>
                   <div className="pm-course">
-                    {logo ? <img className="pm-av pm-logo" src={logo} alt="" /> : <span className="pm-av" aria-hidden="true">{(name || "?").trim()[0]?.toUpperCase()}</span>}
+                    {logo ? <span className="pm-av pm-logo" style={{ backgroundImage: `url("${logo}")` }} aria-hidden="true" /> : <span className="pm-av" aria-hidden="true">{(name || "?").trim()[0]?.toUpperCase()}</span>}
                     <span className="pm-cn"><b title={name}>{name}</b><small>{pulled ? t(`staženo ${formatTs(book?.remote?.pulledAt)}`, `downloaded ${formatTs(book?.remote?.pulledAt)}`) : t("zatím nestaženo", "not downloaded yet")}{changes ? t(` · ${changes} změn`, ` · ${changes} changes`) : ""} · {ROLE_LABEL[rights.role] ?? ""}</small></span>
                   </div>
                   <div className="pm-grp">
@@ -450,6 +475,11 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
 }
 
 /** What the agent gets when the author learns rules from a guide (RULES MODE: it reads and proposes, the app records the picked ones). */
+const lookMessage = (id, title, scope) => t(
+  `Projdi vzhled vzorové knihy „${title}“ (vzorek ${id}: nejdřív look_get, pak look_page pro dvě až tři stránky každého druhu) a navrhni z něj pravidla vzhledu a formátování se scope '${scope}' (blok course-rules, oddíl „Vzhled“): které komponenty uu5 a s jakým nastavením se používají pro který obsah, jak je postavená stránka a sekce, co kniha nepoužívá. Každou komponentu a vlastnost, kterou v pravidle uvedeš, ověř v katalogu komponent (brickSearch, brickDefinitionGet). Nic nezapisuj ani neměň; pravidla zapíše aplikace podle mého výběru.`,
+  `Go through the look of the sample book “${title}” (sample ${id}: look_get first, then look_page for two or three pages of each kind) and propose rules of the look and formatting from it with scope '${scope}' (a course-rules block, section “Appearance”): which uu5 components with which settings are used for which content, how a page and a section are built, what the book does not use. Check every component and prop you name in a rule in the component catalogue (brickSearch, brickDefinitionGet). Do not record or change anything; the app records the rules I pick.`,
+);
+
 const guideMessage = (id, title, scope) => t(
   `Přečti celou příručku „${title}“ (materiál ${id}; nástrojem source_read po částech, dokud nepřečteš vše) a navrhni z ní pravidla pro psaní knih se scope '${scope}' (blok course-rules). Nic nezapisuj ani neměň; pravidla zapíše aplikace podle mého výběru.`,
   `Read the whole guide “${title}” (material ${id}; with source_read, part by part, until you have read all of it) and propose rules for writing books from it with scope '${scope}' (a course-rules block). Do not record or change anything; the app records the rules I pick.`,

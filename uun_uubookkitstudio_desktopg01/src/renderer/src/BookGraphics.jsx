@@ -7,6 +7,7 @@ import { Ico } from "@uun/uustudio-ui/ui.jsx";
 import { t } from "@uun/uustudio-ui/i18n.js";
 import { useBookImages } from "./useBookImages.js";
 import LogoDesigner from "./LogoDesigner.jsx";
+import { themeOf, themeFromDesign, dominantColor, toHex, parseColor, fontColorFor } from "./bookTheme.js";
 
 const noAlt = (p) => !String(p.alt ?? "").trim();
 const fileOf = (src) => decodeURIComponent(String(src).replace(/[?#].*$/, "").split("/").pop() || "");
@@ -39,6 +40,106 @@ function LogoCard({ dir, name, onDesign }) {
   );
 }
 
+/** The colour that covers most of a picture (a data: URL), drawn small into a canvas; null when it has none. */
+function pictureColor(url) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const w = 160, h = Math.max(1, Math.round((img.naturalHeight / img.naturalWidth) * w) || 90);
+      const c = document.createElement("canvas"); c.width = w; c.height = h;
+      const ctx = c.getContext("2d"); ctx.drawImage(img, 0, 0, w, h);
+      try { resolve(dominantColor(ctx.getImageData(0, 0, w, h).data, { step: 1 })); } catch { resolve(null); }
+    };
+    img.onerror = () => resolve(null);
+    img.src = url;
+  });
+}
+
+/** The colours of the book (uuBookKit settings → updateBook theme): the main colour of its bars and the text on it, taken from the logo. */
+function ThemeCard({ dir, name, theme, mutate }) {
+  const [fromLogo, setFromLogo] = useState(undefined); // { theme, from: "design" | "picture" } | null
+  const [books, setBooks] = useState([]);
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState(null); // { ok, text }
+  useEffect(() => { call("projects:list").then((l) => setBooks((Array.isArray(l) ? l : []).filter((p) => p?.dir && p.dir !== dir)), () => {}); }, [dir]);
+  const takeFrom = async (from) => {
+    setBusy(true); setMsg(null);
+    try {
+      const r = await call("style:fromBook", dir, from);
+      const parts = [r.theme && t("barvy knihy", "the book colours"), r.logo && (r.logo.style ? t("styl loga", "the logo style") : t("barvy loga", "the logo colours"))].filter(Boolean).join(t(" a ", " and "));
+      setMsg({ ok: true, text: t(`Převzato z knihy „${r.name}“: ${parts}.`, `Taken from the book “${r.name}”: ${parts}.`) });
+      setUrl("");
+    } catch (e) { setMsg({ ok: false, text: e.message }); }
+    setBusy(false);
+  };
+  useEffect(() => {
+    let live = true;
+    const load = async () => {
+      const src = await call("theme:logoSource", dir).catch(() => null);
+      let th = src?.design ? themeFromDesign(src.design) : null, from = "design";
+      if (!th && src?.logo) { const c = await pictureColor(src.logo); th = c ? themeOf(c) : null; from = "picture"; }
+      if (live) setFromLogo(th ? { theme: th, from } : null);
+    };
+    load();
+    const off = on("logo:changed", (e) => { if (e.dir === dir) load(); });
+    return () => { live = false; off(); };
+  }, [dir]);
+  const cur = theme?.main ? theme : null;
+  const shown = cur ?? fromLogo?.theme ?? null;
+  const hex = shown ? toHex(shown.main) : "#888888";
+  const same = cur && fromLogo?.theme && toHex(cur.main) === toHex(fromLogo.theme.main) && cur.fontColor === fromLogo.theme.fontColor;
+  const set = (main, fontColor) => mutate?.("setBookTheme", { main, fontColor });
+  return (
+    <div className="cv-card bt-card">
+      <div className="gv-head"><b>{t("Barvy knihy", "Book colours")}</b>
+        {mutate && fromLogo && !same && <button type="button" className="primary" style={{ marginLeft: "auto" }} onClick={() => set(fromLogo.theme.main, fromLogo.theme.fontColor)}><Ico name="sparkle" />{t("Převzít z loga", "Take from the logo")}</button>}
+      </div>
+      <div className="bt-body">
+        <div className={`bt-preview${shown ? "" : " empty"}`} style={shown ? { background: shown.main, color: shown.fontColor === "dark" ? "#1d1f24" : "#fff" } : undefined}>
+          <span className="bt-menu" aria-hidden="true">☰</span><b>{name || t("Kniha", "Book")}</b>
+        </div>
+        <div className="bt-rows">
+          <div className="bt-row">
+            <span className="bt-k">{t("Hlavní barva", "Main colour")}</span>
+            <label className="bt-sw" style={{ background: hex }} title={t("Vybrat barvu", "Pick a colour")}>
+              <input type="color" value={hex} disabled={!mutate} onChange={(e) => set(e.target.value, fontColorFor(parseColor(e.target.value)))} aria-label={t("Hlavní barva knihy", "Main colour of the book")} />
+            </label>
+            <code className="bt-v">{cur ? cur.main : t("nenastaveno", "not set")}</code>
+          </div>
+          <div className="bt-row">
+            <span className="bt-k">{t("Písmo na ní", "Text on it")}</span>
+            <span className="ef-seg" role="radiogroup" aria-label={t("Barva písma", "Text colour")}>
+              <button type="button" role="radio" aria-checked={shown?.fontColor !== "dark"} disabled={!mutate || !shown} onClick={() => set(shown.main, "light")}>{t("Světlé", "Light")}</button>
+              <button type="button" role="radio" aria-checked={shown?.fontColor === "dark"} disabled={!mutate || !shown} onClick={() => set(shown.main, "dark")}>{t("Tmavé", "Dark")}</button>
+            </span>
+          </div>
+          {mutate && (
+            <div className="bt-row bt-from">
+              <span className="bt-k">{t("Jako jiná kniha", "Like another book")}</span>
+              <select disabled={busy || !books.length} value="" onChange={(e) => e.target.value && takeFrom({ book: e.target.value })} aria-label={t("Převzít barvy a styl loga z knihy ve Studiu", "Take the colours and logo style from a book in Studio")}>
+                <option value="">{books.length ? t("Kniha ve Studiu…", "A book in Studio…") : t("Žádná jiná kniha", "No other book")}</option>
+                {books.map((b) => <option key={b.dir} value={b.dir}>{b.name || b.dir.split(/[\\/]/).pop()}</option>)}
+              </select>
+              <form className="bt-url" onSubmit={(e) => { e.preventDefault(); if (url.trim()) takeFrom({ url: url.trim() }); }}>
+                <input className="field" value={url} disabled={busy} placeholder={t("nebo odkaz na knihu uuBookKit", "or a link to a uuBookKit book")} onChange={(e) => setUrl(e.target.value)} aria-label={t("Odkaz na knihu uuBookKit", "Link to a uuBookKit book")} />
+                <button type="submit" disabled={busy || !url.trim()}>{busy ? t("Přebírám…", "Taking…") : t("Převzít", "Take")}</button>
+              </form>
+            </div>
+          )}
+          {msg && <p className={`bt-msg${msg.ok ? "" : " err"}`}>{msg.text}</p>}
+          <p className="mute bt-note">
+            {fromLogo === undefined ? t("Zjišťuji barvu loga…", "Finding the colour of the logo…")
+              : fromLogo ? <>{t(fromLogo.from === "design" ? "Logo navržené ve Studiu má barvu" : "Logo knihy má převážně barvu", fromLogo.from === "design" ? "The logo designed in Studio has the colour" : "The logo of the book is mostly")} <span className="bt-dot" style={{ background: fromLogo.theme.main }} /> <code>{toHex(fromLogo.theme.main)}</code>{same ? t(" — barvy knihy z něj vycházejí.", " — the book colours follow it.") : "."}</>
+              : t("Kniha nemá logo, ze kterého by šla barva převzít; vyberte ji ručně.", "The book has no logo to take the colour from; pick it by hand.")}
+            {" "}{t("V uuBookKit se změní s publikováním (nastavení knihy).", "It changes in uuBookKit when you publish (the settings of the book).")}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** One picture as the window shows the book's pictures (a uuBookKit binary through the main process, a project asset as it is). */
 function Pic({ src, img, alt }) {
   // the hook reads pictures in a uu5string: the src goes in as an image of its own and comes back resolved
@@ -50,7 +151,7 @@ function Pic({ src, img, alt }) {
   return <img src={shown} alt={alt ?? ""} loading="lazy" onError={() => setBroken(true)} />;
 }
 
-export default function BookGraphics({ dir, book, lang, onOpenPage, onAsk, canPublish = false }) {
+export default function BookGraphics({ dir, book, lang, onOpenPage, onAsk, canPublish = false, mutate = null }) {
   const [designing, setDesigning] = useState(false);
   const [pics, setPics] = useState(null);
   const [err, setErr] = useState(null);
@@ -77,6 +178,7 @@ export default function BookGraphics({ dir, book, lang, onOpenPage, onAsk, canPu
       {designing
         ? <LogoDesigner dir={dir} book={book} lang={lang} canPublish={canPublish} onAsk={onAsk} onClose={() => setDesigning(false)} />
         : <LogoCard dir={dir} name={bookName} onDesign={() => setDesigning(true)} />}
+      {!designing && <ThemeCard dir={dir} name={bookName} theme={book?.book?.theme} mutate={mutate} />}
 
       <div className="gv-bar">
         <b>{t("Obrázky v knize", "Pictures in the book")}</b>

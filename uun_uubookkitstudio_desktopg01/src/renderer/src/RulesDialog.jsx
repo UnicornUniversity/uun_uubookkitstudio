@@ -17,7 +17,7 @@ if (typeof document !== "undefined" && !document.getElementById("rules-style")) 
 const read = (k, ok, d) => { try { const v = localStorage.getItem(k); return ok.includes(v) ? v : d; } catch { return d; } };
 const keep = (k, v) => { try { localStorage.setItem(k, v); } catch { /* per viewer */ } };
 // names of sections written into the rules file, in the language of the app; the first (general) one adds to no section
-const SECTIONS = [t("Obecné", "General"), t("Struktura knihy", "Book structure"), t("Stránky", "Pages"), t("Jazyk a styl", "Language and style"), t("Terminologie", "Terminology"), t("Grafika", "Graphics")];
+const SECTIONS = [t("Obecné", "General"), t("Struktura knihy", "Book structure"), t("Stránky", "Pages"), t("Jazyk a styl", "Language and style"), t("Terminologie", "Terminology"), t("Grafika", "Graphics"), t("Vzhled", "Appearance")];
 
 /** A guide with rules (a uuBookKit book, a uuManagementKit document, a web page, or a file md / txt / docx / html / pptx / pdf):
  * downloaded as a material of the book, then the agent reads it and proposes its rules in the chat (onImport). */
@@ -113,10 +113,60 @@ function RulesImport({ pkg, dir, onCancel, onDone }) {
   );
 }
 
+/** The look of a sample book for rules of formatting: a uuBookKit book (its pages picked in LinkPreview), this book or another book here.
+ * The pages are kept as uu5strings in the project (look:*), then the agent reads them and proposes rules of the look (onImport, kind "look"). */
+function LookImport({ dir, scope, onImport, onCancel }) {
+  const [url, setUrl] = useState("");
+  const [busy, setBusy] = useState("");
+  const [err, setErr] = useState("");
+  const [preview, setPreview] = useState(null);
+  const [books, setBooks] = useState([]);
+  useEffect(() => { call("projects:list").then((l) => setBooks((Array.isArray(l) ? l : l?.projects ?? []).filter((p) => p?.dir))).catch(() => {}); }, []);
+  async function run(fn, label) {
+    setErr(""); setBusy(label);
+    try { const l = await fn(); setBusy(""); onImport({ id: l.id, title: l.title, scope, kind: "look", pages: l.pages }); }
+    catch (x) { setErr(x.message); setBusy(""); }
+  }
+  function fromUrl(e) {
+    e?.preventDefault();
+    const u = url.trim();
+    if (!/\/uu-bookkit-maing\d+\//.test(u)) return setErr(t("Vložte odkaz na knihu uuBookKit (https://…/uu-bookkit-maing01/…).", "Paste a link to a uuBookKit book (https://…/uu-bookkit-maing01/…)."));
+    setErr(""); setPreview(u);
+  }
+  const fromBook = (other) => run(() => call("look:fromProject", dir, other || null), t("Čtu stránky knihy…", "Reading the pages of the book…"));
+  return (
+    <>
+    {preview && <LinkPreview url={preview} onCancel={() => setPreview(null)} onAdd={(picked) => { const u = preview; setPreview(null); run(() => call("look:fromLink", dir, u, picked?.pages ?? undefined), t("Stahuji stránky vzorové knihy…", "Downloading the pages of the sample book…")); }} />}
+    <div className="rc-guide">
+      <b>{t("Vzhled z knihy", "Look from a book")}</b>
+      <p className="mute">{t("Agent projde stránky vzorové knihy tak, jak jsou napsané v uu5stringu (komponenty, jejich nastavení, stavbu stránek a sekcí), ověří komponenty v katalogu uu5 a navrhne pravidla vzhledu a formátování. Bez výběru stránek se vezme až 40 stránek rozložených po celé knize.", "The agent goes through the pages of the sample book as they are written in uu5string (components, their settings, how pages and sections are built), checks the components in the uu5 catalogue and proposes rules of the look and formatting. Without a choice of pages, up to 40 pages spread over the book are taken.")}</p>
+      <form className="rc-guide-row" onSubmit={fromUrl}>
+        <input className="field" autoFocus value={url} placeholder={t("Odkaz na vzorovou knihu uuBookKit", "Link to a sample uuBookKit book")} onChange={(e) => setUrl(e.target.value)} disabled={Boolean(busy)} aria-label={t("Odkaz na vzorovou knihu", "Link to the sample book")} />
+        <button type="submit" className="primary" disabled={Boolean(busy) || !url.trim()}>{t("Vybrat stránky", "Pick pages")}</button>
+      </form>
+      <div className="rc-guide-row">
+        <span className="mute">{t("nebo kniha ve Studiu:", "or a book in Studio:")}</span>
+        <button type="button" disabled={Boolean(busy)} onClick={() => fromBook(null)}>{t("Tato kniha", "This book")}</button>
+        {books.filter((b) => b.dir !== dir).length > 0 && (
+          <select disabled={Boolean(busy)} value="" onChange={(e) => e.target.value && fromBook(e.target.value)} aria-label={t("Jiná kniha ve Studiu", "Another book in Studio")}>
+            <option value="">{t("Jiná kniha…", "Another book…")}</option>
+            {books.filter((b) => b.dir !== dir).map((b) => <option key={b.dir} value={b.dir}>{b.name || b.dir.split(/[\\/]/).pop()}</option>)}
+          </select>
+        )}
+      </div>
+      {busy && <p className="rc-guide-busy"><span className="st run" />{busy}</p>}
+      {err && <p className="err">{err}</p>}
+      <div className="rc-guide-row end"><button type="button" onClick={onCancel} disabled={Boolean(busy)}>{t("Zrušit", "Cancel")}</button></div>
+    </div>
+    </>
+  );
+}
+
 /** `dir` null = only the rules of all books (no book is open). `scope` the tab to start with ("book" | "global"), `bookName` for the
  * export, `onImport({ id, title, scope })` when a guide is downloaded (the agent then proposes its rules), `onCount(n)` of the book. */
 export default function RulesDialog({ dir, scope: startScope = null, onClose, onCount, onImport, embedded = false, bookName = "" }) {
   const [guide, setGuide] = useState(false);
+  const [look, setLook] = useState(false);
   const [incoming, setIncoming] = useState(null); // rules to import (RulesImport)
   const [dropping, setDropping] = useState(false);
   const [scope, setScope] = useState(() => (!dir ? "global" : startScope === "global" || startScope === "book" ? startScope : read(SCOPE_KEY, ["book", "global"], "book")));
@@ -208,6 +258,7 @@ export default function RulesDialog({ dir, scope: startScope = null, onClose, on
           </div>
           <div className="ru-acts">
             {dir && onImport && <button type="button" disabled={guide} onClick={() => { setIncoming(null); setGuide(true); }} title={t("Vytvořit pravidla z příručky: kniha uuBookKit, dokument uuManagementKit, web nebo soubor", "Create rules from a guide: a uuBookKit book, uuManagementKit document, web page or file")}>{t("Z příručky", "From a guide")}</button>}
+            {dir && onImport && <button type="button" disabled={look} onClick={() => { setIncoming(null); setGuide(false); setLook(true); }} title={t("Odvodit pravidla vzhledu a formátování ze vzorové knihy: kniha uuBookKit nebo kniha ve Studiu", "Derive rules of the look and formatting from a sample book: a uuBookKit book or a book in Studio")}>{t("Vzhled z knihy", "Look from a book")}</button>}
             <button type="button" onClick={() => readImport()} title={t("Importovat pravidla od jiného autora: zip z exportu nebo .md (lze i přetáhnout)", "Import rules from another author: an exported zip or an .md (you can also drop it here)")}>{t("Importovat", "Import")}</button>
             <button type="button" disabled={!counts[scope]} onClick={exportRules} title={t("Uložit tato pravidla do zipu a poslat jinému autorovi", "Save these rules into a zip to send to another author")}>{t("Exportovat", "Export")}</button>
           </div>
@@ -221,6 +272,7 @@ export default function RulesDialog({ dir, scope: startScope = null, onClose, on
           : t(<>Soubor <code>rules.md</code> v projektu knihy. Čtenáři, jazyk, tón, délka stránek, terminologie… Agent je dodržuje, když navrhuje, píše, překládá a kontroluje stránky.</>, <>The file <code>rules.md</code> in the book project. Readers, language, tone, length of pages, terminology… The agent follows them when it designs, writes, translates and reviews pages.</>)}</p>
         {incoming && <RulesImport pkg={incoming} dir={dir} onCancel={() => setIncoming(null)} onDone={(target, r) => { setIncoming(null); setMeta(t(`Importováno ${r.added} pravidel${r.skipped ? `, ${r.skipped} už jste měli` : ""}.`, `Imported ${r.added} rules${r.skipped ? `, ${r.skipped} you already had` : ""}.`)); if (target !== scope) switchScope(target); else load(target); }} />}
         {guide && dir && onImport && <GuideImport dir={dir} scope={scope} onCancel={() => setGuide(false)} onImport={(g) => { setGuide(false); setMeta(t(`Příručka „${g.title}“ je stažená. Agent teď v chatu připravuje návrh pravidel; v kartě „Návrh pravidel“ vyberete, která zapsat.`, `The guide “${g.title}” is downloaded. The agent is preparing the proposed rules in the chat; pick the ones to record in the “Proposed rules” card.`)); onImport(g); }} />}
+        {look && dir && onImport && <LookImport dir={dir} scope={scope} onCancel={() => setLook(false)} onImport={(g) => { setLook(false); setMeta(t(`Vzorová kniha „${g.title}“ je načtená (${g.pages} stránek). Agent teď v chatu připravuje návrh pravidel vzhledu; v kartě „Návrh pravidel“ vyberete, která zapsat.`, `The sample book “${g.title}” is loaded (${g.pages} pages). The agent is preparing the proposed rules of the look in the chat; pick the ones to record in the “Proposed rules” card.`)); onImport(g); }} />}
         {md == null ? <p className="mute">{t("Načítám…", "Loading…")}</p> : mode === "code"
           ? <textarea className="rc-code" spellCheck={false} aria-label={scope === "global" ? "GLOBAL_RULES.md" : "rules.md"} value={code} onChange={(e) => setCode(e.target.value)} />
           : (

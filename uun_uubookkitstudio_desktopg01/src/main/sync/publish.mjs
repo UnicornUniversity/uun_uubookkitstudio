@@ -391,7 +391,10 @@ export async function runPlan({ plan, dir, client, onProgress = () => {}, onRema
         await writeDesc(it.page, (await readModel(dir)).page[it.page]?.desc ?? "<uu5string/>");
         written.add(it.key);
       } else if (it.op === "book") {
-        await client.updateBook({ ...it.fields });
+        // as the settings of uuBookKit send it: the fields with the revision of the book (read just now)
+        const ws = await client.loadWorkspace?.().catch(() => null);
+        const rev = (ws?.data ?? ws)?.sys?.rev;
+        await client.updateBook({ ...it.fields, ...(rev != null ? { sys: { rev } } : {}) });
         written.add("book");
       } else if (it.op === "bookText") {
         const ws = await client.loadWorkspace();

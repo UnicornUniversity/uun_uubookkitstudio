@@ -158,7 +158,7 @@ export default function BookReader({ dir, book, lang, languages = [], onLang, st
                 <span>{at + 1} / {pages.length}</span>
                 <button type="button" className="icon" aria-label={t("Další", "Next")} title={at < pages.length - 1 ? `${t("Další", "Next")}: ${nameOf(pages[at + 1])} (→)` : ""} disabled={at >= pages.length - 1} onClick={() => go(1)}><Ico name="chevR" /></button>
               </div>
-              <Paper><article className="br-sheet bk-paper" ref={pageRef}>
+              <Paper zoomable><article className="br-sheet bk-paper" ref={pageRef}>
                 {!page ? <p className="mute">{t("Načítám stránku…", "Loading the page…")}</p> : <>
                   <h1 className="br-title">{nameOf(page)}</h1>
                   {hasText(page.desc) && <div className="br-perex"><Shown text={page.desc} img={img} lang={lang} fallback={fallback} /></div>}

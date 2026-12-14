@@ -36,7 +36,7 @@ export const providerOfModel = (model) => (/^codex(:|$)/.test(String(model ?? ""
 const lsi = (v, lang) => (v && typeof v === "object" ? v[lang] || Object.values(v).find(Boolean) || "" : v ?? "");
 
 /** `changes` = createBookChanges (agentMutate writes the agent's changes with the journal of its request). */
-export function createAgentSessions({ emit = () => {}, changes, root, modelLabel = async () => null, makeClaude = (o) => new ClaudeAgent(o), makeCodex = (o) => new CodexAgent(o), startHttp = studioMcpHttp.startBrowserMcpHttp, annotations = null, images = null, appDir = null }) {
+export function createAgentSessions({ emit = () => {}, changes, root, modelLabel = async () => null, makeClaude = (o) => new ClaudeAgent(o), makeCodex = (o) => new CodexAgent(o), startHttp = studioMcpHttp.startBrowserMcpHttp, annotations = null, images = null, appDir = null, templates = null, logoModels = null, styleFromBook = null }) {
   const sessions = new Map(); // dir → { agent, provider, chatId, busy, http }
 
   async function turnFor(dir, { context, lang, rulesOnly = false, journal }, provider) {
@@ -48,7 +48,8 @@ export function createAgentSessions({ emit = () => {}, changes, root, modelLabel
         dir, lang: () => editingLanguage,
         mutate: (op, ...args) => changes.agentMutate(dir, journal, op, ...args),
         onRules: () => emit("rules:changed", { dir }), onSources: () => emit("sources:changed", { dir }), annotations, images,
-        appDir, onLogo: () => emit("logo:changed", { dir }),
+        appDir, onLogo: () => emit("logo:changed", { dir }), templates, logoModels,
+        styleFromBook: styleFromBook ? (from, take) => styleFromBook(dir, from, take, journal) : null,
       });
       if (provider === "codex") {
         const s = sessions.get(dir);

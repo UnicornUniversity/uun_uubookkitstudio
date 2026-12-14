@@ -5,8 +5,10 @@ import { createSdkMcpServer, tool } from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import path from "node:path";
 import { readModel } from "./bookStore.mjs";
+import { listProjects } from "./projects.mjs";
 import { PAGE_STATES } from "./bookModel/schemas.mjs";
 import { checkUu5, checkEdit } from "./uu5String.mjs";
+import { TAKE } from "./logoModels.mjs";
 import { splitBlocks, lsiGet, lsiSet, languagesOf, wrapLsi } from "../renderer/src/lsi.js";
 import { textParts, plainText } from "../renderer/src/textBlocks.js";
 import { addAssetFile, assetUrl, imageTag } from "./bookAssets.mjs";
@@ -19,8 +21,10 @@ import { quoteOf } from "../renderer/src/anchors.js";
 import { sectionObjects, parseObjectRef } from "../renderer/src/sectionObjects.js";
 import { coverage, pageStatus, sectionStatus, setTranslation } from "../renderer/src/translation.js";
 import { readTranslations, recordTranslation, readGlossary, setGlossaryTerm } from "./translations.mjs";
-import { readFile } from "node:fs/promises";
-import { startDesign, readDesign, patchDesign, setPicture, removePicture, COLOR_MAP, STYLES, MOTIFS } from "./bookLogoDesign.mjs";
+import { readFile, readdir } from "node:fs/promises";
+import { analyzeLook, readLook, listLooks } from "./bookLook.mjs";
+import { startDesign, readDesign, patchDesign, setPicture, removePicture, colorsOf, COLOR_MAP, STYLES, MOTIFS } from "./bookLogoDesign.mjs";
+import { themeFromDesign, toHex } from "../renderer/src/bookTheme.js";
 
 export const SERVER = "book-studio";
 const text = (t) => ({ content: [{ type: "text", text: typeof t === "string" ? t : JSON.stringify(t, null, 2) }] });
@@ -28,7 +32,7 @@ const fail = (t) => ({ content: [{ type: "text", text: t }], isError: true });
 const lsi = (v, lang) => (v && typeof v === "object" ? v[lang] ?? Object.values(v).find(Boolean) ?? "" : v ?? "");
 
 /** Tools that change the book: taken away in Plan mode (reading and the rules stay). */
-export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_set", "page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "image_insert", "source_figure_insert", "coverage_set", "logo_set"];
+export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_set", "page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "image_insert", "source_figure_insert", "coverage_set", "logo_set", "book_theme_set", "book_style_from"];
 export const writeToolNames = () => WRITE_TOOLS.map((t) => `mcp__${SERVER}__${t}`);
 export const RULE_WRITE_TOOLS = ["rules_add", "rules_update"].map((t) => `mcp__${SERVER}__${t}`);
 
@@ -47,7 +51,7 @@ export function replaceOnce(s, search, replace) {
  * The tools for one book folder. `mutate(op, ...args)` changes the model (bookChanges.agentMutate with the journal of the request);
  * `lang()` is the editing language; `onRules()` tells the window the rules changed.
  */
-export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRules = () => {}, onSources = () => {}, annotations = null, images = null, appDir = null, onLogo = () => {} }) {
+export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRules = () => {}, onSources = () => {}, annotations = null, images = null, appDir = null, onLogo = () => {}, templates = null, logoModels = null, styleFromBook = null }) {
   const guard = (fn) => async (args) => { try { return await fn(args); } catch (e) { return fail(String(e?.message ?? e)); } };
   const page = z.string().describe("code of the page (from book_outline), or a local id like local:ab12cd34ef56 for a new one");
   const section = z.string().describe("code of the section (from page_get)");
@@ -65,6 +69,10 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
     const r = before ? checkEdit(before, t) : checkUu5(t);
     if (!r.ok) throw new Error(`Not saved, the uu5string has errors: ${r.errors.map((e) => String(e.message).split("\n")[0]).join("; ")}`);
     return t;
+  }
+  /** The sections of a template the agent writes: each must be a valid uu5string (it is kept as it is). */
+  function templateSections(list) {
+    list.forEach((c, i) => { const r = checkUu5(wrapLsi(c, langOf())); if (!r.ok) throw new Error(`Not saved, section ${i + 1} has uu5string errors: ${r.errors.map((e) => String(e.message).split("\n")[0]).join("; ")}`); });
   }
   const done = (r, what = {}) => text({ ok: true, ...what, changed: r.changed, removed: r.removed, ...(Object.keys(r.issues ?? {}).length ? { problems: r.issues } : {}) });
 
@@ -261,12 +269,68 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       })),
     tool("uu5string_check", "Check uu5string before saving it (pairs of tags, attributes, uu5json, the <uu5string/> prefix).", { text: z.string() },
       guard(async ({ text: t }) => { const r = checkUu5(t); return text(r.ok ? { ok: true, warnings: r.warnings.length } : { ok: false, errors: r.errors.map((e) => String(e.message).split("\n")[0]) }); })),
-    tool("sources_list", "The materials of the book the author added (files — md, txt, html, docx, pptx, pdf — and links), with the pages each one is used for.", {},
-      guard(async () => text((await listSources(dir)).map(({ id, kind, title, url, chars, lessonOids, error }) => ({ id, kind, title, url, chars, pages: lessonOids ?? [], error }))))),
-    tool("source_read", "Read the text of a material (part by part for long ones: offset, limit in characters).", { id: z.string(), offset: z.number().int().optional(), limit: z.number().int().optional() },
-      guard(async ({ id, offset, limit }) => text(await readSource(dir, id, { offset, limit })))),
+    tool("sources_list", "The materials of the book the author added (files — md, txt, html, docx, pptx, pdf — and links), with the pages each one is used for. A web page has `look`: a picture of how it looks (open it with Read when its layout matters); a document with `figures` has pictures and diagrams kept (source_figures).", {},
+      guard(async () => text((await listSources(dir)).map(({ id, kind, title, url, chars, lessonOids, error, look, figures }) => ({ id, kind, title, url, chars, pages: lessonOids ?? [], error, look: look ? path.join(dir, "sources", look) : undefined, figures }))))),
+    tool("source_read", "Read the text of a material (part by part for long ones: offset, limit in characters). `look` = a picture of how a web page looks.", { id: z.string(), offset: z.number().int().optional(), limit: z.number().int().optional() },
+      guard(async ({ id, offset, limit }) => { const r = await readSource(dir, id, { offset, limit }); const look = r.source?.look; return text(look ? { ...r, look: path.join(dir, "sources", look) } : r); })),
+    // the colours of the book (uuBookKit settings, published with updateBook): taken from its logo
+    tool("book_theme_get", "The colours of the book as uuBookKit shows it: theme.main (the colour of its bars, hsla) and fontColor (light = white text on it, dark = black). Also what the logo suggests: fromDesign = the colour of the logo designed here (logo_get), and logoPicture = the file of the logo of uuBookKit (Read it to see its colours when there is no design).", {},
+      guard(async () => {
+        const model = await readModel(dir), d = await readDesign(dir).catch(() => null);
+        const pic = (await readdir(path.join(dir, ".studio")).catch(() => [])).find((x) => /^logo\.(png|jpg|jpeg|webp|svg)$/.test(x));
+        const theme = model.book?.theme ?? null;
+        return text({ theme, themeHex: theme ? toHex(theme.main) : null, fromDesign: d ? themeFromDesign({ style: d.style, colors: colorsOf(d), textColor: d.textColor }) : null, logoPicture: pic ? path.join(dir, ".studio", pic) : null });
+      })),
+    tool("book_theme_set", "Set the colours of the book (its settings in uuBookKit; the author publishes them): main = the colour of the bars (#rrggbb or hsla(h,s%,l%,1)); fontColor light | dark (left out = what reads better on it). Take the colour from the logo (book_theme_get) unless the author names one: the colour that covers most of the logo, not its text.", { main: z.string(), fontColor: z.enum(["light", "dark"]).optional() },
+      guard(async ({ main, fontColor }) => text({ theme: await mutate("setBookTheme", { main, fontColor }) }))),
+    ...(styleFromBook ? [tool("book_style_from", "Take over the look of another book at once: its colours (the settings of uuBookKit, theme) and the style of its logo (style, colours, motif, badge, colour of the title; from a logo picture made elsewhere only its colours). book = the name or folder of a book here (projects in the Studio), or url = a link to a uuBookKit book. take = what to take (both by default). The texts and pictures of the logo stay.", { book: z.string().optional(), url: z.string().optional(), take: z.array(z.enum(["theme", "logo"])).optional() },
+      guard(async ({ book, url, take }) => {
+        if (!book === !url) throw new Error("Give either book or url.");
+        let folder = null;
+        if (book) {
+          const all = await listProjects(root);
+          const hit = all.find((p) => p.dir === book || path.basename(p.dir) === book) ?? all.find((p) => String(p.name ?? "").toLowerCase() === book.toLowerCase());
+          if (!hit) throw new Error(`No book "${book}" in the Studio. Books: ${all.map((p) => p.name || path.basename(p.dir)).join("; ")}`);
+          folder = hit.dir;
+        }
+        const r = await styleFromBook(folder ? { book: folder } : { url }, take ?? ["theme", "logo"]);
+        onLogo(); return text(r);
+      }))] : []),
+    // the look of a sample book (for rules of formatting): its pages as uu5strings and what they are made of
+    tool("look_list", "Sample books the author gave for rules of the look (formatting): id, title, address, number of pages read.", {},
+      guard(async () => text(await listLooks(dir)))),
+    tool("look_get", "What a sample book is made of, for rules of its look: the components it uses (on how many pages and sections, the values of their props such as colorScheme, significance, headerSeparator, level), the tags of its rich text, the number of sections of a page, the skeleton of each page (the outer component of each section), the perex, and the shortest example section of each main component as its uu5string. Read whole pages with look_page.", { id: z.string() },
+      guard(async ({ id }) => { const l = await readLook(dir, id); return text({ id: l.id, title: l.title, url: l.url, language: l.lang, pagesInBook: l.total, ...analyzeLook(l.pages) }); })),
+    tool("look_page", "One page of a sample book as it is: its perex and the uu5string of each section in order (one language), to see how a page of the kind is built.", { id: z.string(), page: z.string().describe("code of the page (from look_get skeleton)") },
+      guard(async ({ id, page: code }) => { const l = await readLook(dir, id); const p = l.pages.find((x) => x.code === code); if (!p) throw new Error(`No page ${code} in the sample (see the skeleton of look_get).`); return text(p); })),
     tool("sources_search", "Find lines in the texts of the materials that contain all the given words.", { query: z.string() },
       guard(async ({ query }) => text(await searchSources(dir, query)))),
+    // templates of how a page looks: the uu5strings of a model page kept exactly, for building another page the same way
+    ...(templates ? [
+      tool("template_list", "The templates of how a page looks (shared by all books): id, name, where it comes from (url / page), number of sections and the components it is made of. When the author wants a page done 'like' a model page or a template, use one of them, or make one with template_from_link / template_from_page.", {},
+        guard(async () => text(await templates.list()))),
+      tool("template_get", "One template: its sections in order, each `content` = the uu5string of the model page exactly (the Lsi wrapper taken off), `components` it uses and `replace` = the texts and values that belong to the model page. Build the page from these contents: keep every component, prop, style, icon, colour, column width and the order of the sections; change only the texts and values in `replace` (and the perex) to fit the page you write, in the editing language. Then page_add (sections) for a new page, or section_add / section_update for an existing one. Do not substitute other components and do not invent a look of your own. `instructions` = what the author wants changed, kept or left out: follow them.", { id: z.string() },
+        guard(async ({ id }) => {
+          const t = await templates.get(id), lang = langOf();
+          const inner = (c) => { const p = splitBlocks(c).find((b) => b.lsi); if (!p) return c; const m = c.match(/<UU5\.Bricks\.Lsi\.Item[^>]*>([\s\S]*?)<\/UU5\.Bricks\.Lsi\.Item>/); return m ? `<uu5string/>${m[1].trim()}` : c; };
+          return text({ id: t.id, name: t.name, url: t.url, from: t.from, ...(t.note ? { instructions: `The author's instructions for this template (follow them): ${t.note}` } : {}), perex: t.desc ? (lsiGet(t.desc, lang) ?? inner(t.desc)) : "", sections: t.sections.map((x) => ({ index: x.index, content: lsiGet(x.content, lang) ?? inner(x.content), components: x.components, replace: x.replace })) });
+        })),
+      tool("template_from_link", "Make a template from a page of a uuBookKit book on Plus4U (a link …/book/page?code=…): its sections are kept exactly as uu5strings. Use it when the author gives a link to a model page ('like this', 'jako vzor'); the material downloaded from such a link has only its text, not its look. Returns the template; then template_get.", { url: z.string(), name: z.string().optional() },
+        guard(async ({ url, name }) => text(await templates.fromLink(url, name)))),
+      tool("template_from_page", "Make a template from a page of this book (its sections as they are), e.g. when the author says a page is the model for others.", { code: page, name: z.string().optional() },
+        guard(async ({ code, name }) => text(await templates.fromPage(dir, code, name)))),
+      tool("template_create", "Define a new template of how a page looks from uu5strings you write (when the author describes a look to keep, or asks to save one): name, sections = the uu5string of each section in order (only the content, no Lsi; with example texts and values the agent replaces later), note = how to fill it (what each value means, what to keep), perex optional. Check the uu5strings first (uu5string_check).", { name: z.string(), sections: z.array(z.string()).min(1), note: z.string().optional(), perex: z.string().optional() },
+        guard(async ({ name, sections, note, perex }) => { templateSections(sections); return text(await templates.create({ name, sections, note: note ?? "", desc: perex ?? "" })); })),
+      tool("template_update", "Change an existing template (template_list for its id) when the author asks to adjust or save it: name, note (the instructions; give the whole new text), perex, sections (ALL its sections in order, the uu5string of each, no Lsi; take them from template_get and change what the author asked), or page = a page of this book to take its sections from again (e.g. after the page was reworked into the model).", { id: z.string(), name: z.string().optional(), note: z.string().optional(), perex: z.string().optional(), sections: z.array(z.string()).optional(), page: page.optional() },
+        guard(async ({ id, name, note, perex, sections, page: from }) => {
+          if (sections && from) throw new Error("Give either sections or page, not both.");
+          if (sections) templateSections(sections);
+          let r = from ? await templates.refreshFromPage(id, dir, from) : null;
+          if (name != null || note != null || perex != null || sections) r = await templates.update(id, { name, note, desc: perex, sections });
+          if (!r) throw new Error("Nothing to change: give name, note, perex, sections or page.");
+          return text(r);
+        })),
+    ] : []),
     tool("source_figures", "The pictures and diagrams of a material (a uuBookKit book, a uuManagementKit document, a uuCourseKit course), kept as they were: its text has a marker in their place, \"[F3 diagram: …]\" or \"[F2 picture: …]\". A picture has `file` (look at it) and alt, a diagram a summary of its blocks; with `figure` one of them, a diagram also as Mermaid. Take them over into the book with source_figure_insert; do not draw them again.", { id: z.string(), figure: z.string().optional() },
       guard(async ({ id, figure }) => {
         const list = await figuresForAgent(dir, id, { figure, full: Boolean(figure) });
@@ -361,6 +425,22 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
   // ---- the logo of the book (bookLogoDesign.mjs): the agent designs it, the author sees it in Graphics and uploads it
   const logoOut = (d) => { const { version, ...rest } = d; return rest; };
   tools.push(
+    // model logos the author likes (all books): the logo of the book follows their style
+    ...(logoModels ? [
+      tool("logo_models", "The model logos the author keeps for all books (pictures of logos they like, logos made in uuCourseKit Studio): id, name, note (what to take from it), path of the picture (look at it with Read), colors read from it, design (a course logo: style plus4u with its gradient). `take` = what the author wants taken from each (colors, style, motif, icon): combine the models by it. Look at them before designing a logo and follow them unless the author says otherwise. Also the courses of uuCourseKit Studio and the other books of the studio with a logo that can become a model.", {},
+        guard(async () => text({ models: await logoModels.list(), courses: (await logoModels.courses()).map(({ course, name }) => ({ course, name })), books: (await logoModels.books(dir)).map(({ book, name, designed }) => ({ book, name, designed })) }))),
+      tool("logo_model_add", "Keep a model logo: a picture (file: e.g. a logo or a screenshot the author attached in the chat, its path from the message, relative to the book folder or absolute), the logo of a course of uuCourseKit Studio (course) or of another book of the studio (book) — names from logo_models. note = what the author says about it; take = what to take from it (colors, style, motif, icon).", { file: z.string().optional(), course: z.string().optional(), book: z.string().optional(), name: z.string().optional(), note: z.string().optional(), take: z.array(z.enum(TAKE)).optional() },
+        guard(async ({ file, course, book, name, note, take }) => {
+          if ([file, course, book].filter(Boolean).length !== 1) throw new Error("Give one of file, course or book.");
+          let m = course ? await logoModels.addCourse(course, { note }) : book ? await logoModels.addBook(book, { note }, dir) : await logoModels.addFile(dir, file, { name, note });
+          if ((course || book) && name || take) m = await logoModels.update(m.id, { ...(name && (course || book) ? { name } : {}), ...(take ? { take } : {}) });
+          return text(m);
+        })),
+      tool("logo_model_update", "Change a model logo: name, note, take (what to take from it: colors, style, motif, icon), or remove it (remove: true).", { id: z.string(), name: z.string().optional(), note: z.string().optional(), take: z.array(z.enum(TAKE)).optional(), remove: z.boolean().optional() },
+        guard(async ({ id, name, note, take, remove }) => text(remove ? { removed: await logoModels.remove(id) } : await logoModels.update(id, { name, note, take })))),
+      tool("logo_model_apply", "Give the logo of this book what model logos have: one id, or several to combine (in order, a later one wins; of each what its `take` says, or `take` here for all). Then adjust the rest (titles, picture) with logo_set.", { ids: z.array(z.string()).min(1), take: z.array(z.enum(TAKE)).optional() },
+        guard(async ({ ids, take }) => { const r = await logoModels.apply(dir, ids, take ?? null); onLogo(); return text({ ok: true, taken: r?.applied ?? {}, design: logoOut((await readDesign(dir)) ?? {}) }); })),
+    ] : []),
     tool("logo_get", "The design of the book logo (tab Graphics: six pictures 16:9, 3:2, 4:3, 2:3, 10:1, 1:10 per language, drawn from this design) and the options for logo_set.", {},
       guard(async () => {
         const model = await readModel(dir);
@@ -369,7 +449,7 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       })),
     tool("logo_set", "Change the design of the book logo. Give only what changes: title / subtitle / author as { <language>: text } (a line break with \\n), generation (\"01\"), badge (e.g. BOOK, COURSE, max 16 chars), color (a type colour or #rrggbb), motif, style. picture: { file: absolute path of an SVG/PNG } or { prompt: what a simple line icon shows } (generated, transparent, drawn white), or null to remove it. company: { file } or null. The author uploads the logo to uuBookKit, not you.", {
       style: z.enum(STYLES).optional(), title: z.record(z.string()).optional(), subtitle: z.record(z.string()).optional(), author: z.record(z.string()).optional(),
-      generation: z.string().regex(/^\d{0,2}$/).optional(), badge: z.string().max(16).optional(), color: z.string().optional(), motif: z.enum(MOTIFS).optional(),
+      generation: z.string().regex(/^\d{0,2}$/).optional(), badge: z.string().max(16).optional(), color: z.string().optional(), color2: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(), motif: z.enum(MOTIFS).optional(),
       pictureTint: z.enum(["white", "none"]).optional(),
       picture: z.union([z.object({ file: z.string() }), z.object({ prompt: z.string().min(3) }), z.null()]).optional(),
       company: z.union([z.object({ file: z.string() }), z.null()]).optional(),

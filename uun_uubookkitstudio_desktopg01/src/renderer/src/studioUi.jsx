@@ -8,7 +8,7 @@ configureUi({
   appName: "uuBookKit Studio",
   entityChannels: { get: "book:page", mutate: "book:mutate" },
   texts: {
-    "chat.placeholder": ["Co má agent udělat s knihou…", "What should the agent do with the book…"],
+    "chat.placeholder": ["Co má agent udělat s knihou… (@ přiloží šablonu nebo materiál)", "What should the agent do with the book… (@ attaches a template or a material)"],
     "chat.rulesProject": ["tato kniha", "this book"],
     "chat.rulesGlobal": ["všechny knihy", "all books"],
     "chat.hello": ["Popište, co má agent udělat. Například:\n„Z přiložené prezentace napiš kapitolu Bezpečnost.“\n„Zreviduj jazyk stránky Microservices.“\n„Navrhni strukturu knihy podle podkladů.“", "Describe what the agent should do. For example:\n“Write the chapter Security from the attached presentation.”\n“Review the language of the page Microservices.”\n“Propose the structure of the book from the materials.”"],

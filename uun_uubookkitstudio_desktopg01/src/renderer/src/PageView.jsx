@@ -18,6 +18,8 @@ import { inLanguage } from "./translation.js";
 import { ReviewLayer } from "./Review.jsx";
 import { projectUu5, fingerprint } from "./anchors.js";
 import PictureDialog from "./PictureDialog.jsx";
+import { useComment } from "./BookComment.jsx";
+import { dragProps } from "./dragItem.js";
 import EccSection, { EccToolbarProvider, EccToolbar } from "./EccSection.jsx";
 import { useBookRefs, captionsIn, BookRefsScope } from "./BookRefsUi.jsx";
 
@@ -55,9 +57,9 @@ export function PageLink({ url, className = "" }) {
 export const pageFingerprint = (sections, lang) => fingerprint(sections.map((s) => projectUu5(s.content ?? "", lang).text).join("\n"));
 
 /** Language review: letters with a tick (spelling, style). */
-const SpellIco = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16 7 5l4 11M4.4 12.5h5.2" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" /><path d="M13.5 9.5c0-1.4 1-2.2 2.4-2.2 1.5 0 2.4.8 2.4 2.3V16m0-3.6c-.6-.5-1.4-.8-2.4-.8-1.5 0-2.5.8-2.5 2.1 0 1.2.9 2.1 2.3 2.1 1.2 0 2-.6 2.6-1.6" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" /><path d="m12 19.5 2.2 2 4.3-4.3" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+const SpellIco = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 12 5l7 14M7.8 14h8.4" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 /** Citation check: quotation marks with a magnifier. */
-const CiteIco = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12.5V9.8C4 7.6 5.2 6.2 7.2 5.6M4 10h3.2v3.6H4M10 12.5V9.8c0-2.2 1.2-3.6 3.2-4.2M10 10h3.2v3.6H10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /><circle cx="16.5" cy="15.5" r="3.6" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="m19.2 18.2 2.6 2.6" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" /></svg>;
+const CiteIco = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 7C6.5 8 5 10.3 5 13.5V17h4.5v-4.5H6.2M19 7c-3 1-4.5 3.3-4.5 6.5V17H19v-4.5h-3.3" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 
 export default function PageView({ dir, code, lang, book, mutate, review = null, readOnly = false }) {
   const [data, setData] = useState(null);
@@ -66,6 +68,9 @@ export default function PageView({ dir, code, lang, book, mutate, review = null,
   const [picFor, setPicFor] = useState(null); // the section a picture goes into
   const toast = useToast();
   const rootRef = useRef(null);
+  // the comment of the page for the agent (sent with the next chat message); the name from the tree, as the page may still be loading
+  const treeName = lsiText((book?.pages ?? []).find((p) => p.code === code)?.name, lang) || code;
+  const pageNote = useComment(dir, `page/${code}`, { label: treeName }, { className: review ? "bk-pt-btn bk-pt-note" : "bk-note-btn" });
   const reload = useCallback(() => call("book:page", dir, code).then(setData, (e) => setErr(e.message)), [dir, code]);
   useEffect(() => { reload(); }, [reload]);
   const ref = book?.project?.book ?? {};
@@ -98,7 +103,7 @@ export default function PageView({ dir, code, lang, book, mutate, review = null,
   return (
     <BookRefsScope page={code}>
     <div className={`bk-page-wrap${review ? " with-review" : ""}${review?.wide ? " bk-wide" : ""}`}>
-    <Paper><EccToolbarProvider><article className="bk-page bk-paper" ref={rootRef}>
+    <Paper zoomable={Boolean(review)}><EccToolbarProvider><article className="bk-page bk-paper" ref={rootRef}>
       {!readOnly && <EccToolbar />}
       {review ? (
         // the review tools: the state of the page on the left, the agent checks as one group, the view as quiet icons on the right
@@ -107,6 +112,7 @@ export default function PageView({ dir, code, lang, book, mutate, review = null,
             onClick={() => call("annotations:reviewed", dir, code, !fresh).catch((e) => toast(e.message, { err: true }))}>
             <Ico name={reviewed && !fresh ? "alert" : "check"} /><span className="bk-pt-long">{reviewed ? (fresh ? t("Zrevidováno", "Reviewed") : t("Změněno od revize", "Changed since review")) : t("Označit jako zrevidované", "Mark reviewed")}</span><span className="bk-pt-short">{reviewed ? (fresh ? t("Zrevidováno", "Reviewed") : t("Změněno", "Changed")) : t("Zrevidovat", "Review done")}</span>
           </button>
+          {!readOnly && pageNote.button}
           <span className="grow" />
           {review.onAsk && (
             <span className="bk-pt-group" role="group" aria-label={t("Kontroly agentem", "Agent checks")}>
@@ -116,18 +122,20 @@ export default function PageView({ dir, code, lang, book, mutate, review = null,
           )}
           <span className="bk-pt-icons">
             {bookKitUrl && <button type="button" className="icon bk-pt-icon" title={t("Otevřít stránku v uuBookKit", "Open the page in uuBookKit")} aria-label={t("Otevřít v uuBookKit", "Open in uuBookKit")} onClick={() => call("help:openUrl", bookKitUrl).catch(() => {})}><Ico name="open" /></button>}
-            {review.onWide && <button type="button" className={`icon bk-pt-icon${review.wide ? " on" : ""}`} aria-pressed={review.wide} title={review.wide ? t("Zúžit: vrátit agenta a strukturu knihy vedle stránky", "Narrow: bring back the agent and the book structure next to the page") : t("Na celou šířku: agent a struktura knihy ustoupí stranou (struktura zůstane jako lišta u okraje)", "Full width: the agent and the book structure step aside (the structure stays as a rail at the edge)")} aria-label={review.wide ? t("Zúžit", "Narrow") : t("Na celou šířku", "Full width")} onClick={() => review.onWide(!review.wide)}><WideIco on={review.wide} /></button>}
+            {review.onWide && <button type="button" className={`icon bk-pt-icon${review.wide ? " on" : ""}`} aria-pressed={review.wide} title={review.wide ? t("Zúžit: vrátit agenta a strukturu knihy vedle stránky (← → listují stránkami)", "Narrow: bring back the agent and the book structure next to the page (← → turn the pages)") : t("Na celou šířku: agent a struktura knihy ustoupí stranou (struktura zůstane jako lišta u okraje); šipkami ← → pak listujete stránkami", "Full width: the agent and the book structure step aside (the structure stays as a rail at the edge); then ← → turn the pages")} aria-label={review.wide ? t("Zúžit", "Narrow") : t("Na celou šířku", "Full width")} onClick={() => review.onWide(!review.wide)}><WideIco on={review.wide} /></button>}
           </span>
         </div>
       ) : (
         <div className="bk-page-tools">
           <PageLink url={bookKitUrl} className="bk-open-left" />
+          {!readOnly && pageNote.button}
         </div>
       )}
       <h2 className="bk-title">
         <StateDot state={page.state} size={10} />
         {readOnly ? <span className="bk-name">{pageName}</span> : <PageName key={page.code} value={lsiText(page.name, lang) || ""} placeholder={page.code} onSave={(name) => mutate("updatePage", code, { name, lang })} />}
       </h2>
+      {!readOnly && pageNote.box}
       {readOnly ? <>
         {hasText(page.desc) && <div className="bk-desc"><Shown text={page.desc} img={img} lang={lang} fallback={book?.book?.primaryLanguage} /></div>}
         {sections.map((s) => <section key={s.code} className="bk-section bk-view bk-ro"><div className="bk-shown" data-annot-section={s.code}><Shown text={s.content ?? ""} img={img} lang={lang} fallback={book?.book?.primaryLanguage} objects={Boolean(review)} /></div></section>)}
@@ -136,7 +144,7 @@ export default function PageView({ dir, code, lang, book, mutate, review = null,
       {sections.length === 0 && <p className="mute">{t("Stránka nemá žádné sekce.", "The page has no sections.")}</p>}
       {sections.map((s, i) => (
         <React.Fragment key={s.code}>
-          <SectionView page={code} section={s} objects={Boolean(review)} lang={lang} fallback={book?.book?.primaryLanguage} img={img} mode={modes[s.code] ?? "view"} setMode={(m) => setModes((x) => ({ ...x, [s.code]: m }))}
+          <SectionView dir={dir} pageName={pageName} page={code} section={s} objects={Boolean(review)} lang={lang} fallback={book?.book?.primaryLanguage} img={img} mode={modes[s.code] ?? "view"} setMode={(m) => setModes((x) => ({ ...x, [s.code]: m }))}
             first={i === 0} last={i === sections.length - 1} onMove={(d) => moveSection(s, d)} onRemove={() => removeSection(s)} onImage={() => setPicFor(s)}
             onSave={async (content) => { const r = await mutate("updateSection", code, s.code, content); if (r) s.content = content; return r; }} toast={toast} />
           <div className="bk-add"><button type="button" className="link" onClick={() => addSection(i + 1)}><Ico name="plus" /> {t("Sekce", "Section")}</button></div>
@@ -193,7 +201,7 @@ function Desc({ value, img, lang, fallback, onSave }) {
   );
 }
 
-function SectionView({ page, section, objects = false, lang, fallback, img, mode, setMode, first, last, onMove, onRemove, onImage, onSave, toast }) {
+function SectionView({ dir, pageName, page, section, objects = false, lang, fallback, img, mode, setMode, first, last, onMove, onRemove, onImage, onSave, toast }) {
   const [content, setContent] = useState(section.content ?? "");
   const [rich, setRich] = useState(false); // the texts one by one in the formatting editor instead of in place
   const latest = useRef(content);
@@ -205,6 +213,9 @@ function SectionView({ page, section, objects = false, lang, fallback, img, mode
   const change = (text) => { latest.current = text; setContent(text); save(text); };
   const m = section.meta;
   const langs = useMemo(() => languagesOf(content), [content]);
+  // a short name of the section (its first words) for the comment and for a drag into the chat
+  const secName = useMemo(() => { const w = plainText(section.content ?? "").split(" ").filter(Boolean); return w.slice(0, 7).join(" ") + (w.length > 7 ? "…" : ""); }, [section.content]);
+  const note = useComment(dir, `section/${page}/${section.code}`, { label: secName, where: pageName }, { className: "icon", label: false });
   const info = [m?.uuIdentityName ? t(`Naposledy upravil(a) ${m.uuIdentityName}`, `Last edited by ${m.uuIdentityName}`) : t("Nová sekce", "New section"), m?.rev != null ? `rev ${m.rev}` : "", m?.locked ? t(`zamknuto (${m.locked.by})`, `locked (${m.locked.by})`) : "", langs.length > 1 ? langs.join(", ") : ""].filter(Boolean).join(" · ");
 
   return (
@@ -215,11 +226,14 @@ function SectionView({ page, section, objects = false, lang, fallback, img, mode
           {MODES.map(([k, label]) => <button key={k} type="button" role="tab" aria-selected={mode === k} className={mode === k ? "on" : ""} onClick={() => setMode(k)}>{label}</button>)}
         </div>
         {m?.locked && <span className="bk-lock" title={info}><Ico name="shield" /></span>}
+        <span className="bk-grip" title={t("Přetáhněte sekci do chatu: agent bude vědět, kterou myslíte", "Drag the section into the chat: the agent will know which one you mean")} {...dragProps({ kind: "section", page, section: section.code, name: secName, where: pageName })}><GripIco /></span>
+        {note.button}
         <button type="button" className="icon" disabled={first} title={t("Posunout výš", "Move up")} onClick={() => onMove(-1)}><Ico name="chevU" /></button>
         <button type="button" className="icon" disabled={last} title={t("Posunout níž", "Move down")} onClick={() => onMove(1)}><Ico name="chevD" /></button>
         {onImage && <button type="button" className="icon" title={t("Vložit obrázek na konec sekce", "Insert a picture at the end of the section")} onClick={onImage}><Ico name="crop" /></button>}
         <button type="button" className="icon" title={t("Odstranit sekci", "Remove the section")} onClick={onRemove}><Ico name="trash" /></button>
       </div>
+      {note.box}
       {mode === "view" && <div className="bk-shown" data-annot-section={section.code}><Shown text={content} img={img} lang={lang} fallback={fallback} objects={objects} /></div>}
       {mode === "edit" && (rich
         ? <><PartsEditor content={content} latest={latest} lang={lang} img={img} onChange={change} toEdit={() => setMode("source")} />
@@ -231,6 +245,9 @@ function SectionView({ page, section, objects = false, lang, fallback, img, mode
     </section>
   );
 }
+
+/** Six dots: a handle to drag by. */
+const GripIco = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><g fill="currentColor" stroke="none"><circle cx="9" cy="6" r="1.6" /><circle cx="15" cy="6" r="1.6" /><circle cx="9" cy="12" r="1.6" /><circle cx="15" cy="12" r="1.6" /><circle cx="9" cy="18" r="1.6" /><circle cx="15" cy="18" r="1.6" /></g></svg>;
 
 /** Arrows out (full width) or in (back). */
 function WideIco({ on }) {
@@ -292,8 +309,95 @@ function PartsEditor({ content, latest, lang, img, onChange, toEdit }) {
  * The content of the book on a light sheet, as uuBookKit shows it: the uu5 components get a light background (their colours, the text
  * on coloured blocks) also when the app is dark.
  */
-export function Paper({ children }) {
-  return <div className="bk-paper-box"><BackgroundProvider background="light">{children}</BackgroundProvider></div>;
+export function Paper({ children, zoomable = false }) {
+  const [zoom, setZoom, box, base] = usePinchZoom(zoomable);
+  // zoomed as a picture inside its own column: the page keeps its layout (its width at 100 %) and scrolls sideways in the column; the
+  // columns next to it (the comments of the review) stay where they are
+  // a kept zoom applies once the width at 100 % is known (the first drawing is at 100 %)
+  const zoomed = zoomable && zoom !== 1 && Boolean(base);
+  // what the controls need to stay in the visible part of the column while the page scrolls sideways: its width, the margin of the
+  // page (zoomed) and how far it is scrolled
+  useEffect(() => {
+    const el = box.current;
+    if (!zoomed || !el) return undefined;
+    const paper = el.querySelector(".bk-paper");
+    const pad = paper ? parseFloat(getComputedStyle(paper).paddingLeft) || 0 : 0;
+    el.style.setProperty("--bk-vis", `${el.clientWidth}px`);
+    el.style.setProperty("--bk-pad", `${pad * zoom}px`);
+    const scroll = () => el.style.setProperty("--bk-scroll", `${el.scrollLeft}px`);
+    scroll();
+    el.addEventListener("scroll", scroll, { passive: true });
+    return () => { el.removeEventListener("scroll", scroll); for (const v of ["--bk-vis", "--bk-pad", "--bk-scroll"]) el.style.removeProperty(v); };
+  }, [zoomed, zoom, base]);
+  return (
+    <>
+      <div className={`bk-paper-box${zoomed ? ` bk-zoomed${zoom > 1 ? " bk-zoomed-in" : ""}` : ""}`} ref={box} style={zoomed ? { width: `${base}px`, maxWidth: "100%" } : undefined}>
+        <div className="bk-paper-zoom" style={zoomed ? { zoom, width: `${base}px`, "--bk-zoom": zoom } : undefined}>
+          <BackgroundProvider background="light">{children}</BackgroundProvider>
+        </div>
+      </div>
+      {zoomed && (
+        <button type="button" className="bk-zoom" title={t("Zpět na skutečnou velikost", "Back to the actual size")} onClick={() => setZoom(1)}>
+          {Math.round(zoom * 100)} %<span aria-hidden="true">×</span>
+        </button>
+      )}
+    </>
+  );
+}
+
+const ZOOM_MIN = 0.5, ZOOM_MAX = 3, ZOOM_KEY = "bk-zoom";
+const clampZoom = (z) => Math.round(Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z)) * 100) / 100;
+/**
+ * The zoom of the content of a page by gestures: a pinch on the trackpad (Chromium sends it as a wheel with ctrlKey) and ⌘/Ctrl + the
+ * wheel. The point under the fingers stays where it is. Kept for the next pages.
+ */
+function usePinchZoom(on) {
+  const [zoom, setZoomState] = useState(() => { try { return clampZoom(Number(localStorage.getItem(ZOOM_KEY)) || 1); } catch { return 1; } });
+  const box = useRef(null);
+  const zoomRef = useRef(zoom);
+  // the width of the column at 100 %: the page is laid out to it, whatever the zoom
+  const [base, setBase] = useState(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!on || !el) return undefined;
+    // measured at 100 % only: zoomed, the column keeps that width (where the page is as wide as its content, it would grow with it)
+    const measure = () => { const w = el.clientWidth; if (w) setBase((prev) => (prev && zoomRef.current !== 1 ? prev : w)); };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [on]);
+  const setZoom = useCallback((next, at = null) => {
+    const el = box.current, inner = el?.firstElementChild, z0 = zoomRef.current, z = clampZoom(typeof next === "function" ? next(z0) : next);
+    if (z === z0) return;
+    // sideways the column scrolls, down the page its scrolling container: keep the point under the cursor in place
+    let sc = el?.parentElement;
+    while (sc && sc !== document.body && !/(auto|scroll)/.test(getComputedStyle(sc).overflowY)) sc = sc.parentElement;
+    const r = inner?.getBoundingClientRect(), b = el?.getBoundingClientRect();
+    const px = at ? at.x : b ? b.left + b.width / 2 : 0, py = at ? at.y : b ? b.top + b.height / 2 : 0;
+    const fx = r ? (px - r.left) / r.width : 0, fy = r ? (py - r.top) / r.height : 0;
+    zoomRef.current = z; setZoomState(z);
+    try { localStorage.setItem(ZOOM_KEY, String(z)); } catch { /* full */ }
+    if (r) requestAnimationFrame(() => {
+      const r2 = inner.getBoundingClientRect();
+      el.scrollLeft += r2.left + fx * r2.width - px;
+      if (sc) sc.scrollTop += r2.top + fy * r2.height - py;
+    });
+  }, []);
+  useEffect(() => {
+    const el = box.current;
+    if (!on || !el) return undefined;
+    const wheel = (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      // a pinch sends small deltas often, a wheel large ones: the same feel for both
+      const d = Math.max(-50, Math.min(50, e.deltaY));
+      setZoom((z) => z * Math.exp(-d / 100), { x: e.clientX, y: e.clientY });
+    };
+    el.addEventListener("wheel", wheel, { passive: false });
+    return () => el.removeEventListener("wheel", wheel);
+  }, [on, setZoom]);
+  return [on ? zoom : 1, setZoom, box, base];
 }
 
 /** The uu5string of the section; saved only when the check finds nothing the edit broke. */

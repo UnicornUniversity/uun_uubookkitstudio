@@ -6,6 +6,8 @@ import { call, on, lsiText } from "./api.js";
 import { Ico, useToast } from "@uun/uustudio-ui/ui.jsx";
 import { t } from "@uun/uustudio-ui/i18n.js";
 import LinkPreview from "@uun/uustudio-ui/LinkPreview.jsx";
+import PageTemplates from "./PageTemplates.jsx";
+import DiagramShot from "./DiagramShot.jsx";
 
 /** A book of uuBookKit or a document of uuManagementKit: first the structure to pick pages from. */
 const isDoc = (u) => /uu-bookkit-maing\d+|uu-managementkit-maing\d+|uu-coursekit-maing\d+/i.test(u);
@@ -14,6 +16,7 @@ const KIND = { file: t("soubor", "file"), bookkit: "uuBookKit", managementkit: "
 
 const PictureIco = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" /><circle cx="9" cy="10" r="1.6" fill="currentColor" /><path d="M4 17l5-5 4 4 3-3 4 4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" /></svg>;
 const DiagramIco = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="5" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.8" /><rect x="14" y="4" width="7" height="5" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.8" /><rect x="8.5" y="15" width="7" height="5" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="M6.5 9v3h11V9M12 12v3" fill="none" stroke="currentColor" strokeWidth="1.8" /></svg>;
+const EyeIco = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="M3 8.5h18" fill="none" stroke="currentColor" strokeWidth="1.8" /><circle cx="6" cy="6.3" r=".8" fill="currentColor" /><circle cx="8.6" cy="6.3" r=".8" fill="currentColor" /></svg>;
 const plural = (n, cs, en) => t(`${n} ${n === 1 ? cs[0] : n < 5 ? cs[1] : cs[2]}`, `${n} ${n === 1 ? en[0] : en[1]}`);
 
 /** The pictures and diagrams kept from a material: two chips, and under them a gallery the agent takes them over from. */
@@ -21,9 +24,11 @@ function Figures({ dir, src, open, onToggle }) {
   const [list, setList] = useState(null);
   useEffect(() => { if (open) call("sources:figures", dir, src.id).then(setList, () => setList([])); }, [open, dir, src.id, src.fetchedAt]);
   const { images = 0, diagrams = 0 } = src.figures ?? {};
+  const [big, setBig] = useState(null); // a picture shown large
   return (
     <div className="bk-figs">
       <button type="button" className={`bk-figs-head${open ? " on" : ""}`} aria-expanded={open} onClick={onToggle} title={t("Agent je převezme do knihy tak, jak jsou", "The agent takes them over into the book as they are")}>
+        {src.look && <span className="bk-fig-chip"><EyeIco />{t("vzhled stránky", "how the page looks")}</span>}
         {images > 0 && <span className="bk-fig-chip"><PictureIco />{plural(images, ["obrázek", "obrázky", "obrázků"], ["picture", "pictures"])}</span>}
         {diagrams > 0 && <span className="bk-fig-chip"><DiagramIco />{plural(diagrams, ["diagram", "diagramy", "diagramů"], ["diagram", "diagrams"])}</span>}
         <Ico name={open ? "chevU" : "chevD"} />
@@ -31,10 +36,10 @@ function Figures({ dir, src, open, onToggle }) {
       {open && (!list ? <p className="mute bk-figs-wait">{t("Načítám…", "Loading…")}</p> : (
         <ul className="bk-fig-grid">
           {list.map((f) => (
-            <li key={f.id} className={`bk-fig ${f.kind}`} title={[f.label, f.page].filter(Boolean).join(" — ")}>
-              <div className="bk-fig-pic">
-                {f.kind === "picture" ? (f.thumb || f.src ? <img src={f.thumb ?? f.src} alt={f.label} loading="lazy" /> : <PictureIco />) : <DiagramIco />}
-                <span className="bk-fig-id">{f.id}</span>
+            <li key={f.id} className={`bk-fig ${f.kind}${f.look ? " look" : ""}`} title={[f.label, f.page].filter(Boolean).join(" — ")}>
+              <div className={`bk-fig-pic${f.thumb || f.tag ? " zoom" : ""}`} onClick={f.thumb || f.tag ? () => setBig(f) : undefined}>
+                {f.kind === "picture" ? (f.thumb || f.src ? <img src={f.thumb ?? f.src} alt={f.label} loading="lazy" /> : <PictureIco />) : f.tag ? <DiagramShot tag={f.tag} fallback={<DiagramIco />} /> : <DiagramIco />}
+                <span className="bk-fig-id">{f.look ? t("Vzhled", "Look") : f.id}</span>
               </div>
               <div className="bk-fig-cap">
                 <span className="bk-fig-label">{f.label || (f.kind === "picture" ? t("Obrázek bez popisu", "Picture without a description") : t("Diagram", "Diagram"))}</span>
@@ -44,11 +49,19 @@ function Figures({ dir, src, open, onToggle }) {
           ))}
         </ul>
       ))}
+      {big && <div className="pic-zoom" role="dialog" aria-label={big.label} tabIndex={-1} ref={(el) => el?.focus()} onClick={() => setBig(null)} onKeyDown={(e) => e.key === "Escape" && setBig(null)}>
+        {big.tag
+          ? <div className="bk-dia-big" onClick={(e) => e.stopPropagation()}>
+              <div className="cv-row"><b className="grow">{big.id} · {big.label || t("Diagram", "Diagram")}</b><button type="button" className="icon" aria-label={t("Zavřít", "Close")} onClick={() => setBig(null)}><Ico name="cross" /></button></div>
+              <div className="bk-dia-big-pic"><DiagramShot tag={big.tag} /></div>
+            </div>
+          : <img src={big.thumb} alt={big.label} />}
+      </div>}
     </div>
   );
 }
 
-export default function SourcesPanel({ dir, pages = [], lang, onOpenPage }) {
+export default function SourcesPanel({ dir, pages = [], lang, onOpenPage, page = null, onAsk = null }) {
   const [list, setList] = useState(null);
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
@@ -93,12 +106,13 @@ export default function SourcesPanel({ dir, pages = [], lang, onOpenPage }) {
                 {s.kind !== "file" && <button type="button" className="icon" title={t("Stáhnout znovu", "Download again")} disabled={busy} onClick={() => run(() => call("sources:refresh", dir, s.id))}><Ico name="sync" /></button>}
                 <button type="button" className="icon" title={t("Odebrat", "Remove")} disabled={busy} onClick={() => run(() => call("sources:remove", dir, s.id))}><Ico name="trash" /></button>
               </div>
-              {(s.figures?.images > 0 || s.figures?.diagrams > 0) && <Figures dir={dir} src={s} open={open === s.id} onToggle={() => setOpen(open === s.id ? null : s.id)} />}
+              {(s.look || s.figures?.images > 0 || s.figures?.diagrams > 0) && <Figures dir={dir} src={s} open={open === s.id} onToggle={() => setOpen(open === s.id ? null : s.id)} />}
               {s.lessonOids?.length > 0 && <div className="bk-src-pages mute">{t("Použito na stránkách:", "Used on pages:")} {s.lessonOids.map((c, i) => <React.Fragment key={c}>{i > 0 && ", "}<button type="button" className="link" onClick={() => onOpenPage?.(c)}>{nameOf[c] ?? c}</button></React.Fragment>)}</div>}
             </li>
           ))}
         </ul>
       )}
+      <PageTemplates dir={dir} page={page && nameOf[page] ? page : null} pageName={nameOf[page] ?? ""} onAsk={onAsk} />
     </div>
   );
 }

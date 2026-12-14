@@ -8,7 +8,7 @@ import { L } from "@uun/uustudio-core/uiLang";
 import { hashOf } from "@uun/uustudio-core/store";
 import { listAgents, readLimits } from "@uun/uustudio-core";
 import { saveChatImages, readChatImage } from "@uun/uustudio-core/attachments";
-import { listSources, addFileSource, addLinkSource, removeSource, readSource, refreshLinkSource, saveSourceText, sourceFile, linkKind } from "@uun/uustudio-core/sources";
+import { listSources, saveSources, addFileSource, addLinkSource, removeSource, readSource, refreshLinkSource, saveSourceText, sourceFile, linkKind } from "@uun/uustudio-core/sources";
 import { bookBase, downloadBook, previewBook, mkTarget, downloadMkDocument, previewMkDocument } from "@uun/uustudio-core/bookDownload";
 import { readRules, writeRules, readGlobalRules, writeGlobalRules, appendRule, appendGlobalRule, rulesTemplate, globalRulesTemplate } from "./rules.mjs";
 import { packRules, readRulesPackage, mergeRules, renumber } from "./rulesShare.mjs";
@@ -18,6 +18,10 @@ import { createAgentSessions } from "./agentSession.mjs";
 import { createBookKitClient } from "./bookKitClient.mjs";
 import { parseBookUri } from "./bookUri.mjs";
 import { readModel, readProject, readRemote, writeEntity } from "./bookStore.mjs";
+import { createTemplates, pageCodeOf } from "./pageTemplates.mjs";
+import { sampleFromBook, sampleFromModel, saveLook, listLooks } from "./bookLook.mjs";
+import { styleOfProject, styleOfRemote, styleToTake } from "./bookStyle.mjs";
+import { createLogoModels, courseLogos, bookLogos } from "./logoModels.mjs";
 import { entityMap, keyOf, normalizeWorkspace } from "./bookModel/normalize.mjs";
 import { pull, localChanges } from "./sync/pull.mjs";
 import { preparePublish, planPublish, publish as runPublish, takeRemote } from "./sync/publish.mjs";
@@ -33,12 +37,13 @@ import { bookRefs } from "../renderer/src/bookRefs.js";
 import { dictionaryEntry, refreshDictionary } from "./bookDictionary.mjs";
 import { bookPictures } from "./bookPictures.mjs";
 import { courseTarget, previewCourse, downloadCourse, NO_BRANCH } from "./courseSource.mjs";
-import { saveFigures, removeFigures, figuresForAgent } from "./sourceFigures.mjs";
+import { saveFigures, removeFigures, figuresForAgent, readFigures, diagramTag } from "./sourceFigures.mjs";
+import { readNotesFile, setNoteFile, clearNotesFile, importNotes } from "./notes.mjs";
 import { saveBookLogo, readBookLogo } from "./bookLogo.mjs";
-import { startDesign, designForWindow, patchDesign, setPicture, removePicture, importPlus4uSettings, saveRendered, SIZES as LOGO_SIZES } from "./bookLogoDesign.mjs";
+import { startDesign, designForWindow, patchDesign, setPicture, removePicture, importPlus4uSettings, saveRendered, SIZES as LOGO_SIZES, readDesign, colorsOf } from "./bookLogoDesign.mjs";
 import { addAssetFile, assetUrl, imageTag, readAsset, downloadImages, saveAsset as saveAssetBuf } from "./bookAssets.mjs";
 import * as imageGen from "@uun/uustudio-core/imageGen";
-import { readFile, readFile as readText, writeFile as writeText, mkdir as mkdirp } from "node:fs/promises";
+import { readFile, rm, readFile as readText, writeFile as writeText, mkdir as mkdirp } from "node:fs/promises";
 import { checkEdit } from "./uu5String.mjs";
 import { fingerprint as fingerprintOf } from "../renderer/src/anchors.js";
 import { listProjects, createProject, linkedBook, projectsRoot, setProjectOrder, removeProject } from "./projects.mjs";
@@ -47,7 +52,7 @@ import { listProjects, createProject, linkedBook, projectsRoot, setProjectOrder,
  * auth: { status(), login(), logout(), tokenFor(uri, { interactive }), peekToken?(uri), cancel?(), reopen?(), photo?() } (plus4uAuth of the core).
  * emit(channel, payload) sends an event to the window.
  */
-export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = () => ({}), root = projectsRoot(), clientFor = null, pickFiles = async () => [], pickImage = async () => null, pickRulesFile = async () => null, saveFile = async () => null, userDataDir = null, safeStorage = null, openPath = async () => "", openUrl = () => false, trash = null, onAgents = () => {}, agentList = listAgents, limits = readLimits, agents = null }) {
+export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = () => ({}), root = projectsRoot(), clientFor = null, pickFiles = async () => [], pickImage = async () => null, pickRulesFile = async () => null, saveFile = async () => null, userDataDir = null, safeStorage = null, openPath = async () => "", openUrl = () => false, pageShot = async () => null, imagePalette = async () => [], coursesRoot = null, trash = null, onAgents = () => {}, agentList = listAgents, limits = readLimits, agents = null }) {
   const tokenOf = async (baseUri) => {
     // no token for this book yet: the sign-in may open the browser; the window shows a strip meanwhile
     const signing = !(await auth.peekToken?.(baseUri).catch(() => null));
@@ -106,7 +111,97 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     for (const p of list ?? []) { const m = (p.models ?? []).find((x) => x.id === (id ?? "")); if (m) return m.label; }
     return null;
   };
-  const sessions = agents ?? createAgentSessions({ emit, changes, root, annotations, images, appDir: userDataDir, modelLabel });
+  // templates of how a page looks (shared by all books): from a page of a uuBookKit book on Plus4U or from a page of a book here
+  const templateStore = createTemplates(root);
+  const templates = {
+    list: () => templateStore.list(),
+    get: (id) => templateStore.get(id),
+    fromLink: async (url, name) => {
+      url = String(url ?? "").trim();
+      const base = linkKind(url) === "bookkit" ? bookBase(url) : null, code = pageCodeOf(url);
+      if (!base || !code) throw new Error(L("Šablonu lze vytvořit z odkazu na stránku knihy uuBookKit (…/book/page?code=…).", "A template is made from a link to a page of a uuBookKit book (…/book/page?code=…)."));
+      const t = await templateStore.fromBookPage(uuAppGet(base), { url, code, name }); emit("templates:changed", {}); return t;
+    },
+    fromPage: async (dir, code, name) => {
+      const model = await readModel(dir), p = model.page[code];
+      if (!p) throw new Error(`No page ${code}.`);
+      const lang = model.book?.primaryLanguage ?? "cs", title = (p.name && typeof p.name === "object" ? p.name[lang] || Object.values(p.name).find(Boolean) : p.name) || code;
+      const t = await templateStore.save({ name: name || title, from: { kind: "book", page: code, title, book: path.basename(dir) }, desc: p.desc ?? "", sections: (p.sectionOrderList ?? []).map((c) => model.section[`${code}/${c}`]?.content ?? "") });
+      emit("templates:changed", {}); return t;
+    },
+    rename: async (id, name) => { const t = await templateStore.rename(id, name); emit("templates:changed", {}); return t; },
+    create: async (fields) => { const t = await templateStore.save(fields); emit("templates:changed", {}); return t; },
+    update: async (id, fields) => { const t = await templateStore.update(id, fields); emit("templates:changed", {}); return t; },
+    /** A template made again from a page of a book here (its sections as they are now). */
+    refreshFromPage: async (id, dir, code) => {
+      const model = await readModel(dir), p = model.page[code];
+      if (!p) throw new Error(`No page ${code}.`);
+      const lang = model.book?.primaryLanguage ?? "cs", title = (p.name && typeof p.name === "object" ? p.name[lang] || Object.values(p.name).find(Boolean) : p.name) || code;
+      const t = await templateStore.update(id, { desc: p.desc ?? "", sections: (p.sectionOrderList ?? []).map((c) => model.section[`${code}/${c}`]?.content ?? ""), from: { kind: "book", page: code, title, book: path.basename(dir) } });
+      emit("templates:changed", {}); return t;
+    },
+    setNote: async (id, note) => { const t = await templateStore.setNote(id, note); emit("templates:changed", {}); return t; },
+    remove: async (id) => { await templateStore.remove(id); emit("templates:changed", {}); return true; },
+  };
+  // model logos (all books): pictures of logos the author likes, and logos made in uuCourseKit Studio
+  const modelStore = createLogoModels(root, { palette: imagePalette });
+  const courseRoot = coursesRoot ?? path.join(path.dirname(root), "uuCourseKit Studio");
+  const logoModels = {
+    list: () => modelStore.list(),
+    courses: () => courseLogos(courseRoot),
+    books: (except) => bookLogos(root, { except }),
+    addBook: async (book, o, except = null) => {
+      const b = (await bookLogos(root, { except })).find((x) => x.book === book || x.name === book);
+      if (!b) throw new Error(L(`Kniha ${book} nemá ve Studiu logo.`, `The book ${book} has no logo in the studio.`));
+      const m = await modelStore.addBook(b, o); emit("logo:models", {}); return m;
+    },
+    addPicture: async (data, o) => { const m = await modelStore.addPicture(data, o); emit("logo:models", {}); return m; },
+    addFile: async (dir, file, o) => { const abs = path.isAbsolute(file) ? file : path.join(dir, file); const m = await modelStore.addFile(abs, { ...o, allowed: [dir, root, courseRoot] }); emit("logo:models", {}); return m; },
+    addCourse: async (course, o) => {
+      const c = (await courseLogos(courseRoot)).find((x) => x.course === course || x.name === course);
+      if (!c) throw new Error(L(`Kurz ${course} nemá v uuCourseKit Studiu logo.`, `The course ${course} has no logo in uuCourseKit Studio.`));
+      const m = await modelStore.addCourse(c.dir, { name: c.name, ...o }); emit("logo:models", {}); return m;
+    },
+    update: async (id, o) => { const m = await modelStore.update(id, o); emit("logo:models", {}); return m; },
+    remove: async (id) => { await modelStore.remove(id); emit("logo:models", {}); return true; },
+    /** The logo of the book takes over the colours (and the icon of a course logo) of a model. */
+    /** One model, or several combined (each gives what its `take` says; a later one wins). */
+    apply: async (dir, ids, take = null) => {
+      const { patch, icon, from } = await modelStore.forDesign(ids, take);
+      await patchDesign(dir, patch, (await readModel(dir)).book ?? {});
+      if (icon) await setPicture(dir, "picture", await readText(icon));
+      emit("logo:changed", { dir }); return { ...(await designForWindow(dir)), applied: from };
+    },
+  };
+  /**
+   * The colours (theme) and the style of the logo of another book, taken over by the book `dir`: `from` = { book: a folder of a book
+   * here } or { url: a link to a uuBookKit book }; `take` = ["theme", "logo"] (both by default). The theme is a change of the book
+   * (undo, journal, published with updateBook); the logo design changes in .studio/logo. Returns { name, theme, logo }.
+   */
+  const styleFromBook = async (dir, from = {}, take = ["theme", "logo"], journal = null) => {
+    let src;
+    if (from.url) {
+      const base = linkKind(String(from.url)) === "bookkit" ? bookBase(String(from.url).trim()) : null;
+      if (!base) throw new Error(L("Barvy a logo lze převzít z odkazu na knihu uuBookKit.", "Colours and logo are taken from a link to a uuBookKit book."));
+      src = await styleOfRemote(client(base), { palette: imagePalette });
+    } else if (from.book) {
+      const other = await inRoot(from.book);
+      if (path.resolve(other) === path.resolve(dir)) throw new Error(L("Vyberte jinou knihu, než je tato.", "Pick another book than this one."));
+      src = await styleOfProject(other, { palette: imagePalette });
+    } else throw new Error("Give the book (from.book) or a link (from.url).");
+    const { theme, logo } = styleToTake(src);
+    const out = { name: src.name, theme: null, logo: null };
+    if (take.includes("theme") && theme) {
+      out.theme = journal ? await changes.agentMutate(dir, journal, "setBookTheme", theme).then(() => theme) : (await changes.mutate(dir, "setBookTheme", theme), theme);
+    }
+    if (take.includes("logo") && logo) {
+      await patchDesign(dir, logo, (await readModel(dir)).book ?? {});
+      emit("logo:changed", { dir }); out.logo = logo;
+    }
+    if (!out.theme && !out.logo) throw new Error(L(`Kniha „${src.name}“ nemá nastavené barvy ani logo, ze kterého by šly převzít.`, `The book “${src.name}” has no colours or logo to take them from.`));
+    return out;
+  };
+  const sessions = agents ?? createAgentSessions({ emit, changes, root, annotations, images, appDir: userDataDir, modelLabel, templates, logoModels, styleFromBook });
 
   /** GET of a uuCmd of any Plus4U application with the author's token (materials from uuBookKit / uuManagementKit). */
   const uuAppGet = (base) => async (cmd, params = {}) => {
@@ -135,11 +230,25 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     onProgress({ step: "images", done: figures.length, total: figures.length });
     return r;
   };
+  /** A picture of how a web page of the materials looks (sources/shots/<id>.jpg, `look` of the source): the agent sees its layout too. */
+  const keepLook = async (dir, id) => {
+    const src = (await listSources(dir)).find((s) => s.id === id);
+    if (!src || src.kind !== "web" || src.error) return src;
+    const jpg = await pageShot(src.url).catch(() => null);
+    const list = await listSources(dir);
+    if (jpg?.length) {
+      await mkdirp(path.join(dir, "sources", "shots"), { recursive: true });
+      await writeText(path.join(dir, "sources", "shots", `${id}.jpg`), jpg);
+    }
+    const next = list.map((s) => (s.id === id ? { ...s, look: jpg?.length ? `shots/${id}.jpg` : undefined } : s));
+    await saveSources(dir, next);
+    return next.find((s) => s.id === id);
+  };
   /** Downloads a linked material again: a web page, or a book / document as the text of its pages. */
   async function refreshSource(dir, id) {
     const src = (await listSources(dir)).find((s) => s.id === id);
     if (!src) throw new Error("The material does not exist.");
-    if (src.kind === "web") return refreshLinkSource(dir, id);
+    if (src.kind === "web") { await refreshLinkSource(dir, id); const s = await keepLook(dir, id); emit("sources:changed", { dir }); return s; }
     const onProgress = (p) => emit("sources:progress", { dir, id, ...p });
     const only = Array.isArray(src.pages) ? src.pages : null;
     let r;
@@ -277,6 +386,13 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       emit("logo:changed", { dir });
       return designForWindow(dir);
     },
+    "style:fromBook": async (dir, from, take) => styleFromBook(await inRoot(dir), from && typeof from === "object" ? { book: from.book ? String(from.book) : undefined, url: from.url ? String(from.url) : undefined } : {}, Array.isArray(take) ? take : undefined),
+    /** What the colours of the book are taken from: the logo designed here ({ style, colors }) and the logo of uuBookKit (a data: URL). */
+    "theme:logoSource": async (dir) => {
+      dir = await inRoot(dir);
+      const [d, logo] = await Promise.all([readDesign(dir).catch(() => null), readBookLogo(dir).catch(() => null)]);
+      return { design: d ? { style: d.style, colors: colorsOf(d), textColor: d.textColor } : null, logo };
+    },
     "logo:removePicture": async (dir, role) => { dir = await inRoot(dir); await removePicture(dir, role); emit("logo:changed", { dir }); return designForWindow(dir); },
     "logo:generatePicture": async (dir, { prompt } = {}) => {
       dir = await inRoot(dir);
@@ -288,6 +404,20 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       emit("logo:changed", { dir });
       return designForWindow(dir);
     },
+    // model logos: the window shows them with a small picture each
+    "logo:models": async () => Promise.all((await logoModels.list()).map(async (m) => {
+      const buf = await readFile(m.path).catch(() => null), ext = path.extname(m.file).slice(1);
+      return { ...m, path: undefined, thumb: buf && buf.length < 4 * 1024 * 1024 ? `data:image/${ext === "svg" ? "svg+xml" : ext === "jpg" ? "jpeg" : ext};base64,${buf.toString("base64")}` : null };
+    })),
+    "logo:modelCourses": async () => (await logoModels.courses()).map(({ course, name }) => ({ course, name })),
+    "logo:modelBooks": async (dir) => (await logoModels.books(await inRoot(dir))).map(({ book, name, designed }) => ({ book, name, designed })),
+    "logo:modelAddBook": async (dir, book) => logoModels.addBook(String(book), {}, await inRoot(dir)),
+    "logo:modelAddPicture": async (data, name, colors) => logoModels.addPicture(String(data ?? ""), { name, colors: Array.isArray(colors) ? colors : null }),
+    "logo:modelPick": async () => { const f = await pickImage(); return f ? logoModels.addPicture(await readText(f), { name: path.basename(f).replace(/\.\w+$/, "") }) : null; },
+    "logo:modelAddCourse": async (course) => logoModels.addCourse(String(course)),
+    "logo:modelUpdate": async (id, fields) => logoModels.update(String(id), fields ?? {}),
+    "logo:modelRemove": async (id) => logoModels.remove(String(id)),
+    "logo:modelApply": async (dir, ids, take) => logoModels.apply(await inRoot(dir), [].concat(ids).map(String), Array.isArray(take) ? take : null),
     /** The settings file of the Plus4U logo editor (its text, read in the window). */
     "logo:import": async (dir, text) => {
       dir = await inRoot(dir);
@@ -549,13 +679,47 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     "chat:saveImages": async (dir, items) => saveChatImages(await inRoot(dir), items),
     "chat:readImage": async (dir, rel) => readChatImage(await inRoot(dir), rel),
 
+    // ---- comments of the authors for the agent on a page or a section (sent with the next message of the chat)
+    "notes:get": async (dir) => (await readNotesFile(await inRoot(dir))).notes,
+    "notes:set": async (dir, key, text, meta) => { dir = await inRoot(dir); const r = await setNoteFile(dir, String(key), text, meta, await whoAmI()); emit("notes:changed", { dir }); return r; },
+    "notes:clear": async (dir, keys) => { dir = await inRoot(dir); const r = await clearNotesFile(dir, Array.isArray(keys) ? keys.map(String) : null); emit("notes:changed", { dir }); return r; },
+    "notes:import": async (dir, notes) => { dir = await inRoot(dir); const r = await importNotes(dir, notes); emit("notes:changed", { dir }); return r; },
+    // ---- templates of how a page looks (all books)
+    "templates:list": async () => templates.list(),
+    "templates:get": async (id) => templates.get(String(id)),
+    "templates:fromLink": async (url, name) => templates.fromLink(url, name),
+    "templates:fromPage": async (dir, code, name) => templates.fromPage(await inRoot(dir), String(code), name),
+    "templates:rename": async (id, name) => templates.rename(String(id), name),
+    "templates:setNote": async (id, note) => templates.setNote(String(id), note),
+    "templates:remove": async (id) => templates.remove(String(id)),
+    // ---- the look of a sample book (rules of formatting): its pages kept as uu5strings in .studio/looks of the project
+    "look:list": async (dir) => listLooks(await inRoot(dir)),
+    "look:fromLink": async (dir, url, pages) => {
+      const d = await inRoot(dir), u = String(url ?? "").trim();
+      const base = linkKind(u) === "bookkit" ? bookBase(u) : null;
+      if (!base) throw new Error(L("Vzhled lze převzít z odkazu na knihu uuBookKit (…/uu-bookkit-maing01/…).", "The look is taken from a link to a uuBookKit book (…/uu-bookkit-maing01/…)."));
+      const only = Array.isArray(pages) && pages.length ? pages.map(String).slice(0, 2000) : null;
+      const sample = await sampleFromBook(uuAppGet(base), { only });
+      return saveLook(d, { ...sample, url: u, from: { kind: "bookkit" } });
+    },
+    /** `other` = a book here (a folder of a project), or none for this book. */
+    "look:fromProject": async (dir, other) => {
+      const d = await inRoot(dir), src = other ? await inRoot(other) : d;
+      const sample = sampleFromModel(await readModel(src));
+      return saveLook(d, { ...sample, title: sample.title || path.basename(src), from: { kind: "book", book: path.basename(src) } });
+    },
     // ---- materials of the book (sources/ of the project)
     "sources:list": async (dir) => listSources(await inRoot(dir)),
     "sources:addFiles": async (dir) => addFiles(await inRoot(dir), await pickFiles()),
     "sources:addPaths": async (dir, paths) => addFiles(await inRoot(dir), (Array.isArray(paths) ? paths : []).filter((x) => typeof x === "string" && path.isAbsolute(x)).slice(0, 20)),
     "sources:read": async (dir, id) => readSource(await inRoot(dir), id, { limit: 2_000_000 }),
     "sources:refresh": async (dir, id) => refreshSource(await inRoot(dir), id),
-    "sources:addLink": async (dir, url, title, pages) => { const s = await addLinkSource(await inRoot(dir), String(url ?? "").trim(), { title, pages: Array.isArray(pages) && pages.length ? pages.map(String).slice(0, 2000) : undefined }); emit("sources:changed", { dir }); return s; },
+    "sources:addLink": async (dir, url, title, pages) => {
+      const d = await inRoot(dir);
+      let s = await addLinkSource(d, String(url ?? "").trim(), { title, pages: Array.isArray(pages) && pages.length ? pages.map(String).slice(0, 2000) : undefined });
+      if (s.kind === "web" && !s.error) s = (await keepLook(d, s.id)) ?? s; // how the page looks, next to its text
+      emit("sources:changed", { dir }); return s;
+    },
     "sources:preview": async (url) => {
       const u = String(url ?? "").trim(), kind = linkKind(u);
       if (kind === "bookkit") { const base = bookBase(u); if (!base) throw new Error(L("Neplatná adresa knihy uuBookKit.", "Not an address of a uuBookKit book.")); return { kind, ...(await previewBook(uuAppGet(base))) }; }
@@ -566,14 +730,19 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     /** The pictures and diagrams of a material for the gallery: pictures as data: addresses (small enough), diagrams with their label. */
     "sources:figures": async (dir, id) => {
       const d = await inRoot(dir);
-      return Promise.all((await figuresForAgent(d, id)).map(async (f) => {
-        if (f.kind !== "picture") return { id: f.figure, kind: "diagram", page: f.page, label: f.label ?? "", summary: f.summary ?? "" };
+      // a web page: the picture of how it looks first
+      const src = (await listSources(d)).find((s) => s.id === id);
+      const look = src?.look ? await readFile(path.join(d, "sources", src.look)).then((b) => [{ id: "look", kind: "picture", look: true, label: L("Vzhled stránky", "How the page looks"), thumb: `data:image/jpeg;base64,${b.toString("base64")}` }], () => []) : [];
+      // a diagram comes with its uuBml tag, so the gallery draws it as the page of the book would
+      const raw = Object.fromEntries((await readFigures(d, id)).map((f) => [f.id, f]));
+      return look.concat(await Promise.all((await figuresForAgent(d, id)).map(async (f) => {
+        if (f.kind !== "picture") { const v = raw[f.figure]?.value; let tag = null; try { tag = v ? diagramTag(v, { simpleMode: true }) : null; } catch { tag = null; } return { id: f.figure, kind: "diagram", page: f.page, label: f.label ?? "", summary: f.summary ?? "", tag }; }
         let thumb = null;
         if (f.file) { const buf = await readFile(f.file).catch(() => null); const ext = path.extname(f.file).slice(1).toLowerCase(); if (buf && buf.length < 4 * 1024 * 1024) thumb = `data:image/${ext === "jpg" ? "jpeg" : ext === "svg" ? "svg+xml" : ext};base64,${buf.toString("base64")}`; }
         return { id: f.figure, kind: "picture", page: f.page, label: f.alt ?? "", thumb, src: f.src ?? null };
-      }));
+      })));
     },
-    "sources:remove": async (dir, id) => { const d = await inRoot(dir); const r = await removeSource(d, id); await removeFigures(d, id).catch(() => {}); emit("sources:changed", { dir }); return r; },
+    "sources:remove": async (dir, id) => { const d = await inRoot(dir); const r = await removeSource(d, id); await removeFigures(d, id).catch(() => {}); await rm(path.join(d, "sources", "shots", `${String(id).replace(/[^\w-]/g, "")}.jpg`), { force: true }).catch(() => {}); emit("sources:changed", { dir }); return r; },
     "sources:open": async (dir, id) => {
       dir = await inRoot(dir);
       const src = (await listSources(dir)).find((s) => s.id === id);
