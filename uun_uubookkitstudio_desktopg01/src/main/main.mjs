@@ -101,7 +101,7 @@ app.whenReady().then(async () => {
     trash: (p) => shell.trashItem(p),
     appInfo: () => ({ version: app.getVersion(), packaged: app.isPackaged, platform: process.platform }),
     pickFiles: async () => {
-      const r = await dialog.showOpenDialog(win, { properties: ["openFile", "multiSelections"], filters: [{ name: "Podklady", extensions: ["md", "txt", "markdown", "html", "htm", "docx", "pptx"] }] });
+      const r = await dialog.showOpenDialog(win, { properties: ["openFile", "multiSelections"], filters: [{ name: "Podklady", extensions: ["md", "txt", "markdown", "html", "htm", "docx", "pptx", "pdf"] }] });
       return r.canceled ? [] : r.filePaths;
     },
     pickImage: async () => {

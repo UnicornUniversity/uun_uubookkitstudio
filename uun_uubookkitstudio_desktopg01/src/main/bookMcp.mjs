@@ -257,7 +257,7 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       })),
     tool("uu5string_check", "Check uu5string before saving it (pairs of tags, attributes, uu5json, the <uu5string/> prefix).", { text: z.string() },
       guard(async ({ text: t }) => { const r = checkUu5(t); return text(r.ok ? { ok: true, warnings: r.warnings.length } : { ok: false, errors: r.errors.map((e) => String(e.message).split("\n")[0]) }); })),
-    tool("sources_list", "The materials of the book the author added (files — md, txt, html, docx, pptx — and links), with the pages each one is used for.", {},
+    tool("sources_list", "The materials of the book the author added (files — md, txt, html, docx, pptx, pdf — and links), with the pages each one is used for.", {},
       guard(async () => text((await listSources(dir)).map(({ id, kind, title, url, chars, lessonOids, error }) => ({ id, kind, title, url, chars, pages: lessonOids ?? [], error }))))),
     tool("source_read", "Read the text of a material (part by part for long ones: offset, limit in characters).", { id: z.string(), offset: z.number().int().optional(), limit: z.number().int().optional() },
       guard(async ({ id, offset, limit }) => text(await readSource(dir, id, { offset, limit })))),

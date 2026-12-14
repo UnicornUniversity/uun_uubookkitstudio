@@ -12,6 +12,7 @@ import { listSources, addFileSource, addLinkSource, removeSource, readSource, re
 import { bookBase, downloadBook, previewBook, mkTarget, downloadMkDocument, previewMkDocument } from "@uun/uustudio-core/bookDownload";
 import { readRules, writeRules, readGlobalRules, writeGlobalRules, appendRule, appendGlobalRule, rulesTemplate, globalRulesTemplate } from "./rules.mjs";
 import { packRules, readRulesPackage, mergeRules, renumber } from "./rulesShare.mjs";
+import { isPdf, addPdfSource } from "./pdfSource.mjs";
 import { parseRules, editItem } from "@uun/uustudio-core/rulesDoc";
 import { createAgentSessions } from "./agentSession.mjs";
 import { createBookKitClient } from "./bookKitClient.mjs";
@@ -141,7 +142,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
   }
   const addFiles = async (dir, files) => {
     const added = [], failed = [];
-    for (const f of files) { try { added.push(await addFileSource(dir, f)); } catch (e) { failed.push({ file: f, error: e.message }); } }
+    for (const f of files) { try { added.push(await (isPdf(f) ? addPdfSource : addFileSource)(dir, f)); } catch (e) { failed.push({ file: f, error: e.message }); } }
     if (added.length) emit("sources:changed", { dir });
     return { added, failed };
   };
