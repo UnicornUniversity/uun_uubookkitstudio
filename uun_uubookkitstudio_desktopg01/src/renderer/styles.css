@@ -2355,3 +2355,7 @@ body[data-glass] #bookreader .fsbtn.on{background:var(--acc);color:#fff}
 .bk-paper-box{min-width:0}
 .bk-page-wrap > .bk-paper-box{flex:1}
 .bk-page-wrap > .bk-paper-box > .bk-page{margin-left:auto;margin-right:auto}
+
+/* Ecc: the toolbar of the selected component, at the top of the page while it scrolls (empty when nothing is selected) */
+.bk-ecc-toolbar{position:sticky;top:0;z-index:6;margin:0 -28px}
+.bk-ecc-toolbar:empty{display:none}

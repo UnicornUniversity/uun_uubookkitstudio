@@ -12,6 +12,7 @@ import { listProjects, projectsRoot } from "./projects.mjs";
 import { buildMenuTemplate } from "./menu.mjs";
 import { createAppUpdater } from "./appUpdate.mjs";
 import { createSetup } from "./setup.mjs";
+import { authorizeRegistryCatalogue } from "./registryAuth.mjs";
 
 const RENDERER = path.resolve(import.meta.dirname, "../renderer");
 const ORIGIN = "app://studio";
@@ -90,6 +91,8 @@ app.whenReady().then(async () => {
     onWaiting: (p) => win?.webContents.send("auth:browser", p),
     onSignedIn: () => { if (!win || win.isDestroyed()) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); if (process.platform === "darwin") app.focus({ steal: true }); },
   });
+  // the catalogue of components Ecc offers to insert needs the Plus4U token (the window has no session of its own); never a sign-in window
+  authorizeRegistryCatalogue(session.defaultSession, async (base) => (await auth.peekToken?.(base)) ?? auth.tokenFor(base));
   // debugging aid: STUDIO_FAKE_BOOKKIT=<file.mjs> exports { client(baseUri), status() }: a simulated uuBookKit instead of the real one
   const fake = process.env.STUDIO_FAKE_BOOKKIT ? await import(pathToFileURL(path.resolve(process.env.STUDIO_FAKE_BOOKKIT)).href) : null;
   const api = createApi({

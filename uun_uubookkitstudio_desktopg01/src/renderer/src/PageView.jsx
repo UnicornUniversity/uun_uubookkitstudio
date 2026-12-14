@@ -1,9 +1,9 @@
 // The page as uuBookKit shows it, and its editing: the name and the perex, then the sections one under another. Each section has three
-// views: Náhled (rendered by uu5), Upravit (the texts and headers of the section, each in the rich-text editor, in the language of the
-// book being edited; the components around them stay as they are) and Zdroj (the uu5string, checked before it is saved).
+// views: Náhled (rendered by uu5 as uuBookKit renders it), Upravit (Ecc: the components of the section edited where they stand, as in
+// uuManagementKit; or the texts one by one in the formatting editor) and Zdroj (the uu5string, checked before it is saved).
 // Every change is saved into the project at once (undo ⌘Z); nothing goes to uuBookKit until Publikovat.
 import React from "react";
-import { useState, useEffect, useRef, useMemo, useCallback, Utils, BackgroundProvider } from "uu5g05";
+import { useState, useEffect, useRef, useMemo, useCallback, Utils, BackgroundProvider, LevelProvider } from "uu5g05";
 import { call, lsiText } from "./api.js";
 import { Ico, useToast } from "@uun/uustudio-ui/ui.jsx";
 import { StateDot } from "@uun/uustudio-ui/states.jsx";
@@ -17,7 +17,7 @@ import { inLanguage } from "./translation.js";
 import { ReviewLayer } from "./Review.jsx";
 import { projectUu5, fingerprint } from "./anchors.js";
 import PictureDialog from "./PictureDialog.jsx";
-import { textSegments, align, applyTexts } from "./wysiwyg.js";
+import EccSection, { EccToolbarProvider, EccToolbar } from "./EccSection.jsx";
 
 const MODES = [["view", t("Náhled", "Preview")], ["edit", t("Upravit", "Edit")], ["source", t("Zdroj", "Source")]];
 
@@ -70,7 +70,8 @@ export default function PageView({ dir, code, lang, book, mutate, review = null,
 
   return (
     <div className={`bk-page-wrap${review ? " with-review" : ""}`}>
-    <Paper><article className="bk-page bk-paper" ref={rootRef}>
+    <Paper><EccToolbarProvider><article className="bk-page bk-paper" ref={rootRef}>
+      {!readOnly && <EccToolbar />}
       {review && (
         <div className="bk-page-tools">
           <button type="button" className={`link${reviewed ? (fresh ? " bk-ok" : " bk-stale") : ""}`} title={reviewed ? (fresh ? t(`Zrevidováno ${reviewed.by ?? ""} ${new Date(reviewed.at).toLocaleString()}`, `Reviewed by ${reviewed.by ?? ""} ${new Date(reviewed.at).toLocaleString()}`) : t("Stránka se od revize změnila", "The page changed since the review")) : t("Označit stránku jako zrevidovanou", "Mark the page reviewed")}
@@ -100,7 +101,7 @@ export default function PageView({ dir, code, lang, book, mutate, review = null,
       ))}
       {sections.length === 0 && <div className="bk-add"><button type="button" className="link" onClick={() => addSection(0)}><Ico name="plus" /> {t("Sekce", "Section")}</button></div>}
       </>}
-    </article></Paper>
+    </article></EccToolbarProvider></Paper>
     {picFor && <PictureDialog dir={dir} onClose={() => setPicFor(null)} onPicture={async (p) => { const s = picFor; if (await mutate("updateSection", code, s.code, `${s.content ?? "<uu5string/>"}${p.tag}`)) reload(); }} />}
     {review && <ReviewLayer dir={dir} page={code} pageName={pageName} lang={lang} rootRef={rootRef} items={review.items.filter((a) => a.page === code)} labels={review.labels} focus={review.focus} onAsk={review.onAsk ? (a, q) => review.onAsk(a, pageName, q) : null} mutateDone={() => reload()} />}
     </div>
@@ -178,8 +179,10 @@ function SectionView({ page, section, lang, fallback, img, mode, setMode, first,
       {mode === "view" && <div className="bk-shown" data-annot-section={section.code}><Shown text={content} img={img} lang={lang} fallback={fallback} /></div>}
       {mode === "edit" && (rich
         ? <><PartsEditor content={content} latest={latest} lang={lang} img={img} onChange={change} toEdit={() => setMode("source")} />
-          <div className="bk-ip-foot"><button type="button" className="link" onClick={() => setRich(false)}>{t("Upravovat na místě", "Edit in place")}</button></div></>
-        : <InPlace content={content} img={img} lang={lang} fallback={fallback} onChange={change} onRich={() => setRich(true)} />)}
+          <div className="bk-ip-foot"><button type="button" className="link" onClick={() => setRich(false)}>{t("Upravovat komponenty na místě", "Edit the components in place")}</button></div></>
+        : <><EccSection content={content} img={img} lang={lang} onChange={change} />
+          <div className="bk-ip-foot mute">{t("Klikněte na komponentu, nástroje má lišta nahoře. Texty jeden po druhém:", "Click a component, its tools are in the bar at the top. The texts one by one:")}{" "}
+            <button type="button" className="link" onClick={() => setRich(true)}>{t("editor formátování", "formatting editor")}</button></div></>)}
       {mode === "source" && <SourceEditor original={section.content ?? ""} content={content} onChange={change} toast={toast} />}
     </section>
   );
@@ -240,111 +243,6 @@ export function Paper({ children }) {
   return <div className="bk-paper-box"><BackgroundProvider background="light">{children}</BackgroundProvider></div>;
 }
 
-const ALLOWED_INPUT = /^(insertText|insertReplacementText|insertCompositionText|deleteContentBackward|deleteContentForward|deleteWordBackward|deleteWordForward|deleteSoftLineBackward|deleteSoftLineForward|deleteHardLineBackward|deleteHardLineForward|deleteByCut)$/;
-
-/**
- * The section edited where it stands (WYSIWYG): rendered as the book shows it (rows, columns, cards, colours), its texts typed into in
- * place. Each text the reader sees is paired with its piece of the uu5string (wysiwyg.js); a change writes only that piece back, so
- * the components around it stay as they are. A text a component makes itself (a number, a rating, a table of contents) is not
- * editable. What is rendered is kept while the author types (the browser holds the text); it is rendered again when the section
- * changes from elsewhere (undo, the agent, the source).
- */
-function InPlace({ content, img, lang, fallback, onChange, onRich }) {
-  const [frozen, setFrozen] = useState(content);
-  const emitted = useRef(content);
-  const box = useRef(null);
-  const map = useRef(null);
-  const [count, setCount] = useState(null); // how many texts can be edited (null = not counted yet)
-  useEffect(() => { if (content !== emitted.current) { emitted.current = content; map.current = null; setFrozen(content); } }, [content]);
-  const shown = useMemo(() => <Shown text={frozen} img={img} lang={lang} fallback={fallback} />, [frozen, img.baseUri, img.awid, lang, fallback]);
-
-  // pairs the text nodes shown with the pieces of the source (again whenever uu5 renders something more, until the author types)
-  const build = useCallback(() => {
-    const root = box.current;
-    if (!root) return null;
-    const nodes = [];
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.data.trim()) nodes.push(n);
-    const segs = textSegments(frozen);
-    const pairs = align(nodes.map((n) => n.data), segs);
-    const items = [];
-    nodes.forEach((n, i) => { if (pairs[i] >= 0) items.push({ node: n, k: pairs[i], orig: n.data, parent: n.parentNode }); });
-    // a text the source does not have is not typed into: its highest element without an editable text is closed for editing
-    root.querySelectorAll("[data-ip-ro]").forEach((e) => { e.removeAttribute("contenteditable"); e.removeAttribute("data-ip-ro"); });
-    const paired = new Set(items.map((x) => x.node));
-    nodes.forEach((n, i) => {
-      if (pairs[i] >= 0) return;
-      let el = n.parentElement;
-      while (el && el.parentElement && el.parentElement !== root && ![...paired].some((p) => el.parentElement.contains(p))) el = el.parentElement;
-      if (el && el !== root && ![...paired].some((p) => el.contains(p))) { el.setAttribute("contenteditable", "false"); el.setAttribute("data-ip-ro", ""); }
-    });
-    root.querySelectorAll("img, svg, canvas, iframe").forEach((e) => { if (!e.closest("[data-ip-ro]")) { e.setAttribute("contenteditable", "false"); e.setAttribute("data-ip-ro", ""); } });
-    map.current = { segs, items, other: new Set(nodes.filter((n, i) => pairs[i] < 0)), typed: false };
-    setCount(items.length);
-    return map.current;
-  }, [frozen]);
-
-  useEffect(() => {
-    const root = box.current;
-    if (!root) return;
-    let timer = null;
-    const again = () => { if (map.current?.typed) return; clearTimeout(timer); timer = setTimeout(build, 120); };
-    again();
-    const mo = new MutationObserver(again);
-    mo.observe(root, { childList: true, subtree: true });
-    const before = (e) => {
-      if (!ALLOWED_INPUT.test(e.inputType)) { e.preventDefault(); return; }
-      if (!map.current) build();
-      map.current.typed = true;
-    };
-    root.addEventListener("beforeinput", before);
-    return () => { mo.disconnect(); clearTimeout(timer); root.removeEventListener("beforeinput", before); };
-  }, [build]);
-
-  const input = () => {
-    const m = map.current;
-    if (!m) return;
-    m.typed = true; // from now on the pairs stay (what the browser shows is the author's text)
-    const texts = new Map();
-    // a text typed over the whole of a text node: the browser drops the node and puts a new one (often outside its element); the new
-    // node is the next text not shown before, after the previous text still in place
-    const used = new Set(m.items.filter((x) => x.node.isConnected).map((x) => x.node));
-    const fresh = [];
-    const walker = document.createTreeWalker(box.current, NodeFilter.SHOW_TEXT);
-    for (let n = walker.nextNode(); n; n = walker.nextNode()) if (n.data.trim() && !used.has(n) && !m.other.has(n) && !n.parentElement?.closest("[data-ip-ro]")) fresh.push(n);
-    let prev = null;
-    for (const it of m.items) {
-      if (!it.node.isConnected) {
-        const i = fresh.findIndex((c) => !prev || prev.compareDocumentPosition(c) & Node.DOCUMENT_POSITION_FOLLOWING);
-        if (i >= 0) { it.node = fresh[i]; fresh.splice(i, 1); }
-      }
-      if (it.node.isConnected) prev = it.node;
-      let v = it.node.isConnected ? it.node.data : "";
-      if (it.node.isConnected) used.add(it.node);
-      if (/^\s/.test(it.orig)) v = v.replace(/^\s+/, "");
-      if (/\s$/.test(it.orig)) v = v.replace(/\s+$/, "");
-      texts.set(it.k, texts.has(it.k) ? `${texts.get(it.k)} ${v}` : v);
-    }
-    const next = applyTexts(frozen, m.segs, texts);
-    if (next !== emitted.current) { emitted.current = next; onChange(next); }
-  };
-  const key = (e) => {
-    if (e.key === "Enter") e.preventDefault(); // a new paragraph or block: in the formatting editor or the source
-    if ((e.metaKey || e.ctrlKey) && /^[biu]$/i.test(e.key)) e.preventDefault();
-  };
-  const paste = (e) => { e.preventDefault(); document.execCommand("insertText", false, e.clipboardData.getData("text/plain").replace(/\s+/g, " ")); };
-
-  return (
-    <div className="bk-inplace">
-      <div ref={box} className="bk-shown bk-ip" contentEditable suppressContentEditableWarning spellCheck onInput={input} onKeyDown={key} onPaste={paste} onDrop={(e) => e.preventDefault()}>{shown}</div>
-      <div className="bk-ip-foot mute">
-        {count === 0 ? t("Sekce nemá text, který jde upravit na místě.", "The section has no text to edit in place.") : t("Pište přímo do textu. Nový odstavec, formátování a komponenty:", "Type into the text. A new paragraph, formatting and components:")}
-        {" "}<button type="button" className="link" onClick={onRich}>{t("editor formátování", "formatting editor")}</button>
-      </div>
-    </div>
-  );
-}
-
 /** The uu5string of the section; saved only when the check finds nothing the edit broke. */
 function SourceEditor({ original, content, onChange }) {
   const [text, setText] = useState(content);
@@ -387,7 +285,8 @@ function BookEditor({ value, img, onChange, ...rest }) {
 export function Uu5({ text }) {
   let children;
   try { children = new Utils.Uu5String(text).toChildren(); } catch (e) { return <Source text={text} error={e} />; }
-  return <SectionBoundary text={text}><div className="bk-uu5">{children}</div></SectionBoundary>;
+  // level 1 as the page of uuBookKit gives it (the name of the page): a UU5.Bricks.Section of the section is h2 there, not h1
+  return <SectionBoundary text={text}><div className="bk-uu5"><LevelProvider level={1}>{children}</LevelProvider></div></SectionBoundary>;
 }
 
 function Source({ text, error }) {
