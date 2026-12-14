@@ -13,6 +13,7 @@ import { hashOf, keyOf, baseEntry } from "../bookModel/normalize.mjs";
 import { readModel, readRemote, writeRemote, writeEntity } from "../bookStore.mjs";
 import { checkEdit } from "../uu5String.mjs";
 import { insertCommentPoint, textToUu5 } from "../../renderer/src/anchors.js";
+import { objectName } from "../../renderer/src/sectionObjects.js";
 import { COLORS } from "../annotations.mjs";
 
 const isLocal = (c) => String(c ?? "").startsWith("local:");
@@ -38,7 +39,7 @@ export function planComments({ items, model, changed = [] }) {
   const dirty = new Set(changed);
   const pageName = (p) => Object.values(model.page[p]?.name ?? {})[0] ?? p;
   for (const a of items) {
-    const label = `${pageName(a.page)}: „${short(a.anchor?.exact ?? a.lastAnchor?.exact ?? "", 60)}“`;
+    const label = `${pageName(a.page)}: ${a.target ? objectName(a.target) : `„${short(a.anchor?.exact ?? a.lastAnchor?.exact ?? "", 60)}“`}`;
     const thread = a.origin?.bookThreadId;
     if (thread) {
       const fresh = a.thread.filter((m) => !isSent(m));
@@ -49,6 +50,7 @@ export function planComments({ items, model, changed = [] }) {
     if (!SENDABLE.has(a.kind) || a.status !== "open" || a.visibility !== "team") continue;
     const block = (reason) => blocked.push({ id: a.id, label, reason });
     if (!a.thread.length) { block("empty"); continue; }
+    if (a.target) { block("object"); continue; } // a comment on a picture / diagram: uuBookKit anchors comments in the text only
     if (!a.anchor) { block("orphaned"); continue; }
     if (isLocal(a.page) || isLocal(a.section) || !model.section[`${a.page}/${a.section}`]) { block("notPublished"); continue; }
     if (dirty.has(keyOf.section(a.page, a.section))) { block("sectionChanged"); continue; }

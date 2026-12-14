@@ -68,6 +68,13 @@ export function createBookKitClient({ baseUri, token, fetch = globalThis.fetch, 
     return { type: (res.headers.get("content-type") || "").split(";")[0], data: Buffer.from(await res.arrayBuffer()) };
   }
 
+  /** The content of an entry of the dictionary of the book (getDictionaryEntryData: no side effect, unlike loadDictionaryEntryData). */
+  async function getDictionaryEntryData(code) {
+    const res = await fetch(`${baseUri}/getDictionaryEntryData?${new URLSearchParams({ code })}`, { headers: { Authorization: `Bearer ${await token()}` }, signal: AbortSignal.timeout(timeout) });
+    if (!res.ok) throw new BookKitError(`getDictionaryEntryData ${code}: HTTP ${res.status}`, { cmd: "getDictionaryEntryData", status: res.status });
+    return { type: (res.headers.get("content-type") || "").split(";")[0], data: Buffer.from(await res.arrayBuffer()) };
+  }
+
   /** The logo of the book (getBookLogo { type: "16x9" | …, language }): not a binary of the book, its code is unknown to getBinaryData. */
   async function getBookLogo(type, language) {
     const res = await fetch(`${baseUri}/getBookLogo?${new URLSearchParams({ type, language })}`, { headers: { Authorization: `Bearer ${await token()}` }, signal: AbortSignal.timeout(timeout) });
@@ -100,11 +107,13 @@ export function createBookKitClient({ baseUri, token, fetch = globalThis.fetch, 
   }
 
   return {
-    baseUri, get, post, listAll, getBinaryData, getBookLogo, postFile,
+    baseUri, get, post, listAll, getBinaryData, getBookLogo, postFile, getDictionaryEntryData,
     // ---- reading
     /** The book with its states, profiles and texts: { data: book, sysData, territoryData }. */
     loadWorkspace: () => get("sys/uuAppWorkspace/load"),
     getBookStructure: () => get("getBookStructure"),
+    /** An entry of the dictionary of the book (its name and type; the content comes with getDictionaryEntryData). */
+    getDictionaryEntry: (code) => get("getDictionaryEntry", { code }),
     loadPage: (code) => get("loadPage", { code }),
     /** TODO (phase 2, verify on the book): the uuCmd name of the binary list. */
     listBinaries: () => listAll("listBinaries"),

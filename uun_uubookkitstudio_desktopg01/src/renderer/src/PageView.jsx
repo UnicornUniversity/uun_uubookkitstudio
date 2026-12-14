@@ -10,14 +10,16 @@ import { StateDot } from "@uun/uustudio-ui/states.jsx";
 import { RichEditor } from "@uun/uustudio-ui/RichEditor.jsx";
 import { t } from "@uun/uustudio-ui/i18n.js";
 import { forDisplay } from "./display.js";
+import { markObjects } from "./sectionObjects.js";
 import { useBookImages } from "./useBookImages.js";
-import { textParts, setPart, setPartRich, plainText } from "./textBlocks.js";
+import { textParts, setPart, setPartRich, plainText, hasText } from "./textBlocks.js";
 import { emptySection, languagesOf, splitLsi, lsiGet, lsiSet } from "./lsi.js";
 import { inLanguage } from "./translation.js";
 import { ReviewLayer } from "./Review.jsx";
 import { projectUu5, fingerprint } from "./anchors.js";
 import PictureDialog from "./PictureDialog.jsx";
 import EccSection, { EccToolbarProvider, EccToolbar } from "./EccSection.jsx";
+import { useBookRefs, captionsIn, BookRefsScope } from "./BookRefsUi.jsx";
 
 const MODES = [["view", t("Náhled", "Preview")], ["edit", t("Upravit", "Edit")], ["source", t("Zdroj", "Source")]];
 
@@ -28,6 +30,25 @@ function useDebouncedSave(save, ms = 600) {
   const push = useCallback((v) => { pending.current = v; clearTimeout(timer.current); timer.current = setTimeout(flush, ms); }, [flush, ms]);
   useEffect(() => () => flush(), [flush]);
   return push;
+}
+
+/**
+ * The address of the page in uuBookKit when the page is there already (it was downloaded or published: its meta has the id of uuBookKit),
+ * else null: a page made in the studio gets it with the publish.
+ */
+export function pageInBookKit(book, meta, code) {
+  const baseUri = book?.project?.book?.baseUri;
+  if (!baseUri || !meta?.id || !code) return null;
+  const u = new URL(`${baseUri}/book/page`);
+  u.searchParams.set("code", code);
+  return u.toString();
+}
+
+/** "Otevřít v uuBookKit ↗" for a page that is in uuBookKit; a note for a page that gets there with the publish. */
+export function PageLink({ url, className = "" }) {
+  return url
+    ? <button type="button" className={`link bk-open${className ? ` ${className}` : ""}`} title={url} onClick={() => call("help:openUrl", url).catch(() => {})}><Ico name="open" />{t("Otevřít v uuBookKit", "Open in uuBookKit")}</button>
+    : <span className={`mute bk-open-none${className ? ` ${className}` : ""}`} title={t("Stránka vznikla ve Studiu, v uuBookKit bude po publikování.", "The page was made in the studio; it gets to uuBookKit with the publish.")}>{t("V uuBookKit bude po publikování", "In uuBookKit after the publish")}</span>;
 }
 
 /** The fingerprint of the text of a page (as the main process counts it for "zrevidováno"). */
@@ -67,18 +88,35 @@ export default function PageView({ dir, code, lang, book, mutate, review = null,
   const reviewed = review?.reviewed?.[code];
   const fresh = reviewed && reviewed.fingerprint === pageFingerprint(sections, lang);
   const pageName = lsiText(page.name, lang) || page.code;
+  const bookKitUrl = pageInBookKit(book, data.meta, code);
 
   return (
-    <div className={`bk-page-wrap${review ? " with-review" : ""}`}>
+    <BookRefsScope page={code}>
+    <div className={`bk-page-wrap${review ? " with-review" : ""}${review?.wide ? " bk-wide" : ""}`}>
     <Paper><EccToolbarProvider><article className="bk-page bk-paper" ref={rootRef}>
       {!readOnly && <EccToolbar />}
-      {review && (
-        <div className="bk-page-tools">
-          <button type="button" className={`link${reviewed ? (fresh ? " bk-ok" : " bk-stale") : ""}`} title={reviewed ? (fresh ? t(`Zrevidováno ${reviewed.by ?? ""} ${new Date(reviewed.at).toLocaleString()}`, `Reviewed by ${reviewed.by ?? ""} ${new Date(reviewed.at).toLocaleString()}`) : t("Stránka se od revize změnila", "The page changed since the review")) : t("Označit stránku jako zrevidovanou", "Mark the page reviewed")}
+      {review ? (
+        // the review tools: the state of the page on the left, the agent checks as one group, the view as quiet icons on the right
+        <div className="bk-page-tools bk-pt">
+          <button type="button" className={`bk-pt-btn bk-pt-state${reviewed ? (fresh ? " bk-ok" : " bk-stale") : ""}`} aria-pressed={Boolean(reviewed && fresh)} title={reviewed ? (fresh ? t(`Zrevidováno ${reviewed.by ?? ""} ${new Date(reviewed.at).toLocaleString()} · kliknutím zrušíte`, `Reviewed by ${reviewed.by ?? ""} ${new Date(reviewed.at).toLocaleString()} · click to undo`) : t("Stránka se od revize změnila · kliknutím ji označíte znovu", "The page changed since the review · click to mark it again")) : t("Označit stránku jako zrevidovanou", "Mark the page reviewed")}
             onClick={() => call("annotations:reviewed", dir, code, !fresh).catch((e) => toast(e.message, { err: true }))}>
-            <Ico name="check" /> {reviewed ? (fresh ? t("Zrevidováno", "Reviewed") : t("Změněno od revize", "Changed since review")) : t("Označit jako zrevidované", "Mark reviewed")}
+            <Ico name={reviewed && !fresh ? "alert" : "check"} /><span className="bk-pt-long">{reviewed ? (fresh ? t("Zrevidováno", "Reviewed") : t("Změněno od revize", "Changed since review")) : t("Označit jako zrevidované", "Mark reviewed")}</span><span className="bk-pt-short">{reviewed ? (fresh ? t("Zrevidováno", "Reviewed") : t("Změněno", "Changed")) : t("Zrevidovat", "Review done")}</span>
           </button>
-          {review.onAsk && <button type="button" className="link" title={t("Agent projde text stránky a navrhne opravy pravopisu, stylu a terminologie jako návrhy úprav", "The agent reads the page and suggests fixes of spelling, style and terminology as suggested edits")} onClick={() => review.onLanguageReview(code, pageName)}><Ico name="sparkle" /> {t("Jazyková kontrola", "Language review")}</button>}
+          <span className="grow" />
+          {review.onAsk && (
+            <span className="bk-pt-group" role="group" aria-label={t("Kontroly agentem", "Agent checks")}>
+              <button type="button" className="bk-pt-btn" title={t("Agent projde text stránky a navrhne opravy pravopisu, stylu a terminologie jako návrhy úprav", "The agent reads the page and suggests fixes of spelling, style and terminology as suggested edits")} onClick={() => review.onLanguageReview(code, pageName)}><Ico name="sparkle" /><span>{t("Jazyková kontrola", "Language review")}</span></button>
+              {review.onCitationCheck && <button type="button" className="bk-pt-btn" title={t("Agent vyhledá pasáže stránky na internetu, zkontroluje zdroje obrázků, tabulek a diagramů a nálezy zapíše jako komentáře", "The agent searches the internet for passages of the page, checks the sources of pictures, tables and diagrams and writes the findings as comments")} onClick={() => review.onCitationCheck(code, pageName)}><Ico name="search" /><span>{t("Kontrola citací", "Citation check")}</span></button>}
+            </span>
+          )}
+          <span className="bk-pt-icons">
+            {bookKitUrl && <button type="button" className="icon bk-pt-icon" title={t("Otevřít stránku v uuBookKit", "Open the page in uuBookKit")} aria-label={t("Otevřít v uuBookKit", "Open in uuBookKit")} onClick={() => call("help:openUrl", bookKitUrl).catch(() => {})}><Ico name="open" /></button>}
+            {review.onWide && <button type="button" className={`icon bk-pt-icon${review.wide ? " on" : ""}`} aria-pressed={review.wide} title={review.wide ? t("Zúžit: vrátit agenta a strukturu knihy vedle stránky", "Narrow: bring back the agent and the book structure next to the page") : t("Na celou šířku: agent a struktura knihy ustoupí stranou (struktura zůstane jako lišta u okraje)", "Full width: the agent and the book structure step aside (the structure stays as a rail at the edge)")} aria-label={review.wide ? t("Zúžit", "Narrow") : t("Na celou šířku", "Full width")} onClick={() => review.onWide(!review.wide)}><WideIco on={review.wide} /></button>}
+          </span>
+        </div>
+      ) : (
+        <div className="bk-page-tools">
+          <PageLink url={bookKitUrl} className="bk-open-left" />
         </div>
       )}
       <h2 className="bk-title">
@@ -86,14 +124,14 @@ export default function PageView({ dir, code, lang, book, mutate, review = null,
         {readOnly ? <span className="bk-name">{pageName}</span> : <PageName key={page.code} value={lsiText(page.name, lang) || ""} placeholder={page.code} onSave={(name) => mutate("updatePage", code, { name, lang })} />}
       </h2>
       {readOnly ? <>
-        {(plainText(page.desc ?? "") || textParts(page.desc ?? "").some((p) => plainText(p.value))) && <div className="bk-desc"><Shown text={page.desc} img={img} lang={lang} fallback={book?.book?.primaryLanguage} /></div>}
-        {sections.map((s) => <section key={s.code} className="bk-section bk-view bk-ro"><div className="bk-shown" data-annot-section={s.code}><Shown text={s.content ?? ""} img={img} lang={lang} fallback={book?.book?.primaryLanguage} /></div></section>)}
+        {hasText(page.desc) && <div className="bk-desc"><Shown text={page.desc} img={img} lang={lang} fallback={book?.book?.primaryLanguage} /></div>}
+        {sections.map((s) => <section key={s.code} className="bk-section bk-view bk-ro"><div className="bk-shown" data-annot-section={s.code}><Shown text={s.content ?? ""} img={img} lang={lang} fallback={book?.book?.primaryLanguage} objects={Boolean(review)} /></div></section>)}
       </> : <>
       <Desc value={page.desc ?? ""} img={img} lang={lang} fallback={book?.book?.primaryLanguage} onSave={(desc) => mutate("updatePage", code, { desc })} />
       {sections.length === 0 && <p className="mute">{t("Stránka nemá žádné sekce.", "The page has no sections.")}</p>}
       {sections.map((s, i) => (
         <React.Fragment key={s.code}>
-          <SectionView page={code} section={s} lang={lang} fallback={book?.book?.primaryLanguage} img={img} mode={modes[s.code] ?? "view"} setMode={(m) => setModes((x) => ({ ...x, [s.code]: m }))}
+          <SectionView page={code} section={s} objects={Boolean(review)} lang={lang} fallback={book?.book?.primaryLanguage} img={img} mode={modes[s.code] ?? "view"} setMode={(m) => setModes((x) => ({ ...x, [s.code]: m }))}
             first={i === 0} last={i === sections.length - 1} onMove={(d) => moveSection(s, d)} onRemove={() => removeSection(s)} onImage={() => setPicFor(s)}
             onSave={async (content) => { const r = await mutate("updateSection", code, s.code, content); if (r) s.content = content; return r; }} toast={toast} />
           <div className="bk-add"><button type="button" className="link" onClick={() => addSection(i + 1)}><Ico name="plus" /> {t("Sekce", "Section")}</button></div>
@@ -105,6 +143,7 @@ export default function PageView({ dir, code, lang, book, mutate, review = null,
     {picFor && <PictureDialog dir={dir} onClose={() => setPicFor(null)} onPicture={async (p) => { const s = picFor; if (await mutate("updateSection", code, s.code, `${s.content ?? "<uu5string/>"}${p.tag}`)) reload(); }} />}
     {review && <ReviewLayer dir={dir} page={code} pageName={pageName} lang={lang} rootRef={rootRef} items={review.items.filter((a) => a.page === code)} labels={review.labels} focus={review.focus} onAsk={review.onAsk ? (a, q) => review.onAsk(a, pageName, q) : null} mutateDone={() => reload()} />}
     </div>
+    </BookRefsScope>
   );
 }
 
@@ -126,14 +165,14 @@ function Desc({ value, img, lang, fallback, onSave }) {
   useEffect(() => { if (!edit) { latest.current = value; setContent(value); } }, [value, edit]);
   const save = useDebouncedSave(onSave);
   const change = (v) => { latest.current = v; setContent(v); save(v); };
-  const empty = !plainText(value) && !textParts(value).some((p) => plainText(p.value)) && !/<(img|UU5\.Bricks\.Image|Uu5Elements\.Image)/i.test(value);
+  const empty = !hasText(value) && !/<(img|UU5\.Bricks\.Image|Uu5Elements\.Image)/i.test(value);
   const open = () => {
     // an empty perex starts as uuBookKit writes it: an Lsi item of the language with one text block
     if (empty && !splitLsi(value)) { latest.current = emptySection(lang); setContent(latest.current); }
     setEdit(true);
   };
   if (!edit) return empty
-    ? <div className="bk-desc"><button type="button" className="link mute" onClick={open}>{t("+ Perex stránky", "+ Page perex")}</button></div>
+    ? <div className="bk-desc-add"><button type="button" className="link mute" onClick={open}>{t("+ Perex stránky", "+ Page perex")}</button></div>
     : <div className="bk-desc bk-click" title={t("Upravit perex", "Edit the perex")} onClick={open}><Shown text={value} img={img} lang={lang} fallback={fallback} /></div>;
   const hasParts = textParts(content).some((p) => !p.lang || p.lang === lang);
   const item = !hasParts && splitLsi(content) ? lsiGet(content, lang) ?? "<uu5string/>" : null;
@@ -149,7 +188,7 @@ function Desc({ value, img, lang, fallback, onSave }) {
   );
 }
 
-function SectionView({ page, section, lang, fallback, img, mode, setMode, first, last, onMove, onRemove, onImage, onSave, toast }) {
+function SectionView({ page, section, objects = false, lang, fallback, img, mode, setMode, first, last, onMove, onRemove, onImage, onSave, toast }) {
   const [content, setContent] = useState(section.content ?? "");
   const [rich, setRich] = useState(false); // the texts one by one in the formatting editor instead of in place
   const latest = useRef(content);
@@ -176,7 +215,7 @@ function SectionView({ page, section, lang, fallback, img, mode, setMode, first,
         {onImage && <button type="button" className="icon" title={t("Vložit obrázek na konec sekce", "Insert a picture at the end of the section")} onClick={onImage}><Ico name="crop" /></button>}
         <button type="button" className="icon" title={t("Odstranit sekci", "Remove the section")} onClick={onRemove}><Ico name="trash" /></button>
       </div>
-      {mode === "view" && <div className="bk-shown" data-annot-section={section.code}><Shown text={content} img={img} lang={lang} fallback={fallback} /></div>}
+      {mode === "view" && <div className="bk-shown" data-annot-section={section.code}><Shown text={content} img={img} lang={lang} fallback={fallback} objects={objects} /></div>}
       {mode === "edit" && (rich
         ? <><PartsEditor content={content} latest={latest} lang={lang} img={img} onChange={change} toEdit={() => setMode("source")} />
           <div className="bk-ip-foot"><button type="button" className="link" onClick={() => setRich(false)}>{t("Upravovat komponenty na místě", "Edit the components in place")}</button></div></>
@@ -185,6 +224,15 @@ function SectionView({ page, section, lang, fallback, img, mode, setMode, first,
             <button type="button" className="link" onClick={() => setRich(true)}>{t("editor formátování", "formatting editor")}</button></div></>)}
       {mode === "source" && <SourceEditor original={section.content ?? ""} content={content} onChange={change} toast={toast} />}
     </section>
+  );
+}
+
+/** Arrows out (full width) or in (back). */
+function WideIco({ on }) {
+  return (
+    <svg className="ico" viewBox="0 0 24 24" aria-hidden="true">
+      {on ? <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" /> : <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />}
+    </svg>
   );
 }
 
@@ -267,9 +315,13 @@ function SourceEditor({ original, content, onChange }) {
 }
 
 /** A text of the book as uuBookKit shows it: its pictures loaded, captions and indexes as text (display.js). */
-export function Shown({ text, img, lang, fallback }) {
+/** `objects`: the pictures, diagrams, tables… wrapped for the review layer, which can comment on them (sectionObjects.js). */
+export function Shown({ text, img, lang, fallback, objects = false }) {
   const { shown } = useBookImages(text, img);
-  return <Uu5 text={forDisplay(inLanguage(shown, lang, fallback), { lang })} />;
+  const ctx = useBookRefs();
+  const refs = ctx ? { pages: ctx.pages, captions: captionsIn(ctx, lang), lang, fallback: fallback ?? ctx.fallback } : null;
+  const one = inLanguage(shown, lang, fallback);
+  return <Uu5 text={forDisplay(objects ? markObjects(one) : one, { lang, refs })} />;
 }
 
 /** The rich-text editor over a text of the book: its pictures shown, what it gives out with the addresses of uuBookKit. */
@@ -283,10 +335,20 @@ function BookEditor({ value, img, onChange, ...rest }) {
  * section instead, and never takes the window down.
  */
 export function Uu5({ text }) {
+  const ctx = useBookRefs();
   let children;
   try { children = new Utils.Uu5String(text).toChildren(); } catch (e) { return <Source text={text} error={e} />; }
   // level 1 as the page of uuBookKit gives it (the name of the page): a UU5.Bricks.Section of the section is h2 there, not h1
-  return <SectionBoundary text={text}><div className="bk-uu5"><LevelProvider level={1}>{children}</LevelProvider></div></SectionBoundary>;
+  return <SectionBoundary text={text}><div className="bk-uu5" onClickCapture={(e) => openPageLink(e, ctx)}><LevelProvider level={1}>{children}</LevelProvider></div></SectionBoundary>;
+}
+
+/** A click on a link to a page of the book (#bk-page=<code>, display.js): the page opens in the studio, nothing navigates. */
+function openPageLink(e, ctx) {
+  const a = e.target.closest?.("a[href^='#bk-page=']");
+  if (!a) return;
+  e.preventDefault(); e.stopPropagation();
+  const code = decodeURIComponent(a.getAttribute("href").slice("#bk-page=".length));
+  if (code) ctx?.openPage?.(code);
 }
 
 function Source({ text, error }) {

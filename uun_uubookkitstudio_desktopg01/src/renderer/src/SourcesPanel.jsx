@@ -12,12 +12,49 @@ const isDoc = (u) => /uu-bookkit-maing\d+|uu-managementkit-maing\d+|uu-coursekit
 
 const KIND = { file: t("soubor", "file"), bookkit: "uuBookKit", managementkit: "uuManagementKit", coursekit: "uuCourseKit", web: t("web", "web") };
 
+const PictureIco = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" strokeWidth="1.8" /><circle cx="9" cy="10" r="1.6" fill="currentColor" /><path d="M4 17l5-5 4 4 3-3 4 4" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" /></svg>;
+const DiagramIco = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="7" height="5" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.8" /><rect x="14" y="4" width="7" height="5" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.8" /><rect x="8.5" y="15" width="7" height="5" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.8" /><path d="M6.5 9v3h11V9M12 12v3" fill="none" stroke="currentColor" strokeWidth="1.8" /></svg>;
+const plural = (n, cs, en) => t(`${n} ${n === 1 ? cs[0] : n < 5 ? cs[1] : cs[2]}`, `${n} ${n === 1 ? en[0] : en[1]}`);
+
+/** The pictures and diagrams kept from a material: two chips, and under them a gallery the agent takes them over from. */
+function Figures({ dir, src, open, onToggle }) {
+  const [list, setList] = useState(null);
+  useEffect(() => { if (open) call("sources:figures", dir, src.id).then(setList, () => setList([])); }, [open, dir, src.id, src.fetchedAt]);
+  const { images = 0, diagrams = 0 } = src.figures ?? {};
+  return (
+    <div className="bk-figs">
+      <button type="button" className={`bk-figs-head${open ? " on" : ""}`} aria-expanded={open} onClick={onToggle} title={t("Agent je převezme do knihy tak, jak jsou", "The agent takes them over into the book as they are")}>
+        {images > 0 && <span className="bk-fig-chip"><PictureIco />{plural(images, ["obrázek", "obrázky", "obrázků"], ["picture", "pictures"])}</span>}
+        {diagrams > 0 && <span className="bk-fig-chip"><DiagramIco />{plural(diagrams, ["diagram", "diagramy", "diagramů"], ["diagram", "diagrams"])}</span>}
+        <Ico name={open ? "chevU" : "chevD"} />
+      </button>
+      {open && (!list ? <p className="mute bk-figs-wait">{t("Načítám…", "Loading…")}</p> : (
+        <ul className="bk-fig-grid">
+          {list.map((f) => (
+            <li key={f.id} className={`bk-fig ${f.kind}`} title={[f.label, f.page].filter(Boolean).join(" — ")}>
+              <div className="bk-fig-pic">
+                {f.kind === "picture" ? (f.thumb || f.src ? <img src={f.thumb ?? f.src} alt={f.label} loading="lazy" /> : <PictureIco />) : <DiagramIco />}
+                <span className="bk-fig-id">{f.id}</span>
+              </div>
+              <div className="bk-fig-cap">
+                <span className="bk-fig-label">{f.label || (f.kind === "picture" ? t("Obrázek bez popisu", "Picture without a description") : t("Diagram", "Diagram"))}</span>
+                {f.page && <span className="mute">{f.page}</span>}
+              </div>
+            </li>
+          ))}
+        </ul>
+      ))}
+    </div>
+  );
+}
+
 export default function SourcesPanel({ dir, pages = [], lang, onOpenPage }) {
   const [list, setList] = useState(null);
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState(null); // the url being picked from
   const [progress, setProgress] = useState({}); // id → { done, total }
+  const [open, setOpen] = useState(null); // the material whose pictures and diagrams are shown
   useEffect(() => on("sources:progress", (e) => { if (e.dir === dir) setProgress((p) => ({ ...p, [e.id]: e })); }), [dir]);
   const toast = useToast();
   const load = useCallback(() => call("sources:list", dir).then(setList, (e) => toast(e.message, { err: true })), [dir]);
@@ -56,6 +93,7 @@ export default function SourcesPanel({ dir, pages = [], lang, onOpenPage }) {
                 {s.kind !== "file" && <button type="button" className="icon" title={t("Stáhnout znovu", "Download again")} disabled={busy} onClick={() => run(() => call("sources:refresh", dir, s.id))}><Ico name="sync" /></button>}
                 <button type="button" className="icon" title={t("Odebrat", "Remove")} disabled={busy} onClick={() => run(() => call("sources:remove", dir, s.id))}><Ico name="trash" /></button>
               </div>
+              {(s.figures?.images > 0 || s.figures?.diagrams > 0) && <Figures dir={dir} src={s} open={open === s.id} onToggle={() => setOpen(open === s.id ? null : s.id)} />}
               {s.lessonOids?.length > 0 && <div className="bk-src-pages mute">{t("Použito na stránkách:", "Used on pages:")} {s.lessonOids.map((c, i) => <React.Fragment key={c}>{i > 0 && ", "}<button type="button" className="link" onClick={() => onOpenPage?.(c)}>{nameOf[c] ?? c}</button></React.Fragment>)}</div>}
             </li>
           ))}

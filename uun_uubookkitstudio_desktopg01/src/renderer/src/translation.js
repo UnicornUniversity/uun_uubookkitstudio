@@ -6,6 +6,8 @@ import { projectUu5, fingerprint } from "./anchors.js";
 
 /** The reader's text of a uu5string. */
 const textOf = (uu5) => projectUu5(String(uu5 ?? ""), null).text.replace(/\s+/g, " ").trim();
+/** A language item has something to show: text, or an object without text (a video, a picture, a diagram: a self-closing component). */
+const hasContent = (uu5) => Boolean(textOf(uu5)) || /<(?!uu5string\b|br\b)[A-Za-z][\w.]*\b(?:[^>"]|"(?:[^"\\]|\\.)*")*\/>/.test(String(uu5 ?? ""));
 
 /** The text of a section in `lang` (all its Lsi blocks): "" when it has none; null when the section is not in Lsi (language-neutral). */
 export function sectionLangText(content, lang) {
@@ -99,7 +101,7 @@ export function inLanguage(content, lang, fallback = null) {
   return "<uu5string/>" + blocks.map((b) => {
     if (!b.lsi) return String(b.text).replace(/^\s*<uu5string\s*\/>/, "");
     const items = b.lsi.items;
-    const it = items.find((x) => x.lang === lang && textOf(x.inner)) ?? items.find((x) => x.lang === fallback) ?? items[0];
+    const it = items.find((x) => x.lang === lang && hasContent(x.inner)) ?? items.find((x) => x.lang === fallback) ?? items[0];
     return String(it?.inner ?? "").replace(/^\s*<uu5string\s*\/>/, "");
   }).join("");
 }

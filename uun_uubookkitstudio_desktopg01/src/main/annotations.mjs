@@ -12,6 +12,7 @@ import { writeJson } from "@uun/uustudio-core/store";
 import { annotationSchema } from "./bookModel/schemas.mjs";
 import { readModel } from "./bookStore.mjs";
 import { projectUu5, reanchor, makeAnchor, sentenceAround, fingerprint, locate } from "../renderer/src/anchors.js";
+import { sectionObjects, findObject, targetOf, objectName } from "../renderer/src/sectionObjects.js";
 
 export const ANNOTATIONS_FILE = "annotations.json";
 /** The colours of highlights and what they mean unless the book says otherwise (`labels` of annotations.json). */
@@ -82,8 +83,19 @@ export function createAnnotations({ onChanged = () => {}, whoAmI = async () => (
     add(dir, input) {
       return change(dir, async (data) => {
         const me = input.by ?? await whoAmI();
-        let anchor = input.anchor ?? null;
-        if (!anchor && input.quote) {
+        let anchor = input.anchor ?? null, target = null;
+        // an object of the section (a picture, a diagram, a table…) instead of a piece of its text: { type, n, key? }
+        if (!anchor && input.target?.type) {
+          if (input.kind === "suggestion") throw new Error("A suggested edit needs a piece of text; for a picture or a diagram write a comment.");
+          const model = await readModel(dir);
+          const s = model.section[`${input.page}/${input.section}`];
+          if (!s) throw new Error(`The section ${input.page}/${input.section} does not exist.`);
+          const list = sectionObjects(s.content, input.lang, model.book?.primaryLanguage ?? null);
+          const o = (input.target.key && findObject(list, { count: null, ...input.target })) || list.find((x) => x.type === input.target.type && x.n === Number(input.target.n));
+          if (!o) throw new Error(`The section ${input.section} has no ${input.target.type} ${input.target.n ?? ""} (objects: ${list.map((x) => `${x.type} ${x.n}`).join(", ") || "none"}).`);
+          target = targetOf(o);
+        }
+        if (!anchor && !target && input.quote) {
           const model = await readModel(dir);
           const s = model.section[`${input.page}/${input.section}`];
           if (!s) throw new Error(`The section ${input.page}/${input.section} does not exist.`);
@@ -92,10 +104,10 @@ export function createAnnotations({ onChanged = () => {}, whoAmI = async () => (
           if (!at) throw new Error(`The text „${String(input.quote).slice(0, 80)}“ is not in the section ${input.section}. Quote it exactly as it is in the section.`);
           anchor = makeAnchor(text, at.start, at.end);
         }
-        if (!anchor) throw new Error("An annotation needs a piece of text (anchor or quote).");
+        if (!anchor && !target) throw new Error("An annotation needs a piece of text (anchor or quote) or an object of the section (target).");
         const at = now();
         const a = check({
-          id: newId(), kind: input.kind ?? "comment", page: input.page, section: input.section, lang: input.lang ?? null, anchor,
+          id: newId(), kind: input.kind ?? "comment", page: input.page, section: input.section, lang: input.lang ?? null, anchor, ...(target ? { target } : {}),
           color: input.color ?? (input.kind === "highlight" ? "yellow" : null), label: input.label ?? null, replacement: input.replacement ?? null,
           thread: input.body ? [{ id: newId(), author: me.uuIdentity, authorName: input.agent ? "Agent" : me.name, agent: Boolean(input.agent), body: String(input.body), at }] : [],
           status: "open", visibility: input.visibility ?? "team", createdAt: at, updatedAt: at,
@@ -157,13 +169,21 @@ export function createAnnotations({ onChanged = () => {}, whoAmI = async () => (
       const sections = new Set(keys.filter((k) => k.startsWith("section/")).map((k) => k.slice(8)));
       if (!sections.size) return Promise.resolve(0);
       return change(dir, async (data) => {
-        const hit = data.items.filter((a) => sections.has(`${a.page}/${a.section}`) && (a.anchor || a.lastAnchor));
+        const hit = data.items.filter((a) => sections.has(`${a.page}/${a.section}`) && (a.anchor || a.lastAnchor || a.target));
         if (!hit.length) return { write: false, result: 0 };
         const model = await readModel(dir);
         const pages = new Set();
         let n = 0;
         for (const a of hit) {
           const s = model.section[`${a.page}/${a.section}`];
+          if (a.target) {
+            // an object: found again by its key (or its number), else marked gone (shown with its last name)
+            const o = s ? findObject(sectionObjects(s.content, a.lang, model.book?.primaryLanguage ?? null), a.target) : null;
+            const next = o ? targetOf(o) : { ...a.target, gone: true };
+            if (JSON.stringify(next) === JSON.stringify(a.target)) continue;
+            a.target = next; a.updatedAt = now(); pages.add(a.page); n++;
+            continue;
+          }
           const old = a.anchor ?? a.lastAnchor;
           const next = s ? reanchor(sectionText(s.content, a.lang), old) : null;
           const same = next && a.anchor && next.exact === a.anchor.exact && next.start === a.anchor.start && next.prefix === a.anchor.prefix;
@@ -262,4 +282,4 @@ export function placeOfPoint(model, page, point, lang) {
   return { section: order[at], anchor: null };
 }
 
-export { fingerprint };
+export { fingerprint, objectName };

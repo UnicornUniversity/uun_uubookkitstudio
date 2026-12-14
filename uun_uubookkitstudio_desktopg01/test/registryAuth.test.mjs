@@ -25,3 +25,10 @@ test("adds the token to a catalogue request, leaves others and failures alone", 
   authorizeRegistryCatalogue(f, async () => { throw new Error("login"); });
   assert.deepEqual(await f.run({ url: `${BASE}/catalogue/load`, requestHeaders: {} }), {});
 });
+
+test("the Vimeo player gets the Referer of plus4u, other requests no change", async () => {
+  const { videoHeaders, PLUS4U_REFERER } = await import("../src/main/registryAuth.mjs");
+  assert.deepEqual(videoHeaders("https://player.vimeo.com/video/671630546", { referer: "app://studio/", Accept: "*/*" }), { Accept: "*/*", Referer: PLUS4U_REFERER });
+  assert.equal(videoHeaders("https://vimeo.com/671630546", {}), null);
+  assert.equal(videoHeaders("https://player.vimeo.com.evil.net/x", {}), null);
+});

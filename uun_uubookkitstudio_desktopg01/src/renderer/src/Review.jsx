@@ -7,13 +7,26 @@ import React from "react";
 import { useState, useEffect, useRef, useMemo, useCallback } from "uu5g05";
 import { call, on, lsiText, formatTs } from "./api.js";
 import { Ico, useToast } from "@uun/uustudio-ui/ui.jsx";
-import { t } from "@uun/uustudio-ui/i18n.js";
+import { t, plural } from "@uun/uustudio-ui/i18n.js";
 import { domText, domOffset, domRange, locate, makeAnchor, quoteOf } from "./anchors.js";
+import { objectName, objectOfElement } from "./sectionObjects.js";
+import { uiLang } from "@uun/uustudio-ui/i18n.js";
 
 export const COLORS = ["yellow", "green", "red", "blue", "purple"];
 const KIND = { comment: t("Komentář", "Comment"), highlight: t("Zvýraznění", "Highlight"), suggestion: t("Návrh úpravy", "Suggested edit"), task: t("Úkol", "Task") };
 const STATUS = { open: t("otevřené", "open"), resolved: t("vyřešené", "resolved"), accepted: t("přijatý", "accepted"), rejected: t("zamítnutý", "rejected") };
 export const isOpen = (a) => a.status === "open";
+/** A comment on a picture, diagram, table… (not on a piece of text). */
+const onObject = (a) => Boolean(a?.target);
+/** What an annotation points at, for a card or the list: the quoted text or the name of the object. */
+export const whatOf = (a, lang = null) => (a.target ? objectName(a.target, lang ?? uiLang) : a.anchor?.exact ?? a.lastAnchor?.exact ?? "");
+/** The wrapper of an object of a shown section (markObjects): by its key, else by its number. */
+function objectElement(sectionEl, target) {
+  const els = [...sectionEl.querySelectorAll("[data-annot-object]")].map((el) => ({ el, o: objectOfElement(el) })).filter((x) => x.o?.type === target.type);
+  return (els.find((x) => x.o.key === target.key) ?? els.find((x) => x.o.n === target.n))?.el ?? null;
+}
+/** The box of a wrapper (display: contents has none of its own). */
+const boxOf = (el) => { const r = el.ownerDocument.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect(); };
 const labelOf = (labels, c) => (labels?.[c] && typeof labels[c] === "object" ? t(labels[c].cs, labels[c].en) : labels?.[c]) || c;
 
 /** The annotations of the book, kept fresh: { items, reviewed, labels, reload }. */
@@ -29,7 +42,7 @@ export function useAnnotations(dir) {
 export function askText(a, pageName, question) {
   const thread = a.thread.map((m) => `${m.agent ? "Agent" : m.authorName ?? "?"}: ${m.body}`).join("\n");
   return [
-    `The annotation ${a.id} (${a.kind}) on the page ${a.page} „${pageName}“, section ${a.section}, over the text ${a.anchor ? quoteOf(a.anchor) : "(orphaned)"}.`,
+    `The annotation ${a.id} (${a.kind}) on the page ${a.page} „${pageName}“, section ${a.section}, ${a.target ? `on the ${a.target.type} ${a.target.n}${a.target.label ? ` „${a.target.label}“` : ""} of the section (page_get lists its objects; read the component with section_get)${a.target.gone ? " — it is no longer in the section" : ""}` : `over the text ${a.anchor ? quoteOf(a.anchor) : "(orphaned)"}`}.`,
     a.replacement != null ? `It suggests replacing the text with: „${a.replacement}“.` : "",
     thread ? `Its thread:\n${thread}` : "",
     question ? `The author asks: ${question}` : "Answer it.",
@@ -57,6 +70,9 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
   const [places, setPlaces] = useState({}); // id → top (px in the page) | null (not found in the shown text)
   const [tick, setTick] = useState(0);
   const ranges = useRef({});
+  const objEls = useRef({}); // id → the wrapper of its object
+  const [hover, setHover] = useState(null); // { el, section, x, y } — the object under the mouse
+  const hoverTimer = useRef(null);
   const marginRef = useRef(null);
 
   const shown = useMemo(() => items.filter((a) => (showResolved || isOpen(a)) && (!only || a.color === only)), [items, showResolved, only]);
@@ -68,11 +84,21 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
     let timer = null;
     const compute = () => {
       const base = root.getBoundingClientRect().top;
-      const byKey = {}, tops = {}, rs = {};
+      const byKey = {}, tops = {}, rs = {}, objs = {};
+      for (const w of root.querySelectorAll("[data-annot-object][data-annot]")) w.removeAttribute("data-annot");
       for (const el of root.querySelectorAll("[data-annot-section]")) {
         const code = el.dataset.annotSection;
-        const mine = shown.filter((a) => a.section === code && a.anchor);
-        if (!mine.length && !(draft?.section === code)) continue;
+        // comments on objects: a frame around the object, the card at its top
+        for (const a of shown.filter((x) => x.section === code && onObject(x))) {
+          const w = a.target.gone ? null : objectElement(el, a.target);
+          if (!w) { tops[a.id] = null; continue; }
+          objs[a.id] = w;
+          w.setAttribute("data-annot", !isOpen(a) ? "resolved" : a.color && COLORS.includes(a.color) ? a.color : "comment");
+          tops[a.id] = boxOf(w).top - base;
+        }
+        if (draft?.target && draft.section === code) { const w = objectElement(el, draft.target); if (w) { w.setAttribute("data-annot", "draft"); tops.__draft = boxOf(w).top - base; } }
+        const mine = shown.filter((a) => a.section === code && a.anchor && !onObject(a));
+        if (!mine.length && !(draft?.section === code && draft.anchor)) continue;
         const proj = domText(el);
         for (const a of mine) {
           const at = locate(proj.text, a.anchor);
@@ -83,12 +109,13 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
           (byKey[hlKey(a)] ??= []).push(r);
           tops[a.id] = r.getBoundingClientRect().top - base;
         }
-        if (draft?.section === code) {
+        if (draft?.section === code && draft.anchor) {
           const at = locate(proj.text, draft.anchor);
           if (at) { const r = domRange(proj, at.start, at.end); if (r) { (byKey["bk-hl-draft"] ??= []).push(r); tops.__draft = r.getBoundingClientRect().top - base; } }
         }
       }
       ranges.current = rs;
+      objEls.current = objs;
       if (canHighlight) {
         for (const k of HL) if (k !== "bk-hl-active") { if (byKey[k]?.length) CSS.highlights.set(k, new Highlight(...byKey[k])); else CSS.highlights.delete(k); }
       }
@@ -107,6 +134,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
   // the active annotation: a stronger highlight
   useEffect(() => {
     if (!canHighlight) return;
+    for (const [id, w] of Object.entries(objEls.current)) { if (id === active) w.setAttribute("data-annot-active", ""); else w.removeAttribute("data-annot-active"); }
     const r = active && ranges.current[active];
     if (r) CSS.highlights.set("bk-hl-active", new Highlight(r)); else CSS.highlights.delete("bk-hl-active");
   }, [active, places]);
@@ -116,7 +144,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
     if (!focus?.id) return;
     setActive(focus.id);
     if (!isOpen(items.find((a) => a.id === focus.id) ?? { status: "open" })) setShowResolved(true);
-    const go = () => { const r = ranges.current[focus.id]; if (r) r.startContainer.parentElement?.scrollIntoView({ block: "center", behavior: "smooth" }); };
+    const go = () => { const r = ranges.current[focus.id], w = objEls.current[focus.id]; if (r) r.startContainer.parentElement?.scrollIntoView({ block: "center", behavior: "smooth" }); else w?.firstElementChild?.scrollIntoView({ block: "center", behavior: "smooth" }); };
     setTimeout(go, 400);
   }, [focus?.n]);
 
@@ -140,18 +168,36 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
     // a click on highlighted text opens its card
     const click = (ev) => {
       if (!window.getSelection()?.isCollapsed) return;
+      const w = ev.target.closest?.("[data-annot-object]");
+      const onIt = w && Object.entries(objEls.current).find(([, x]) => x === w);
+      if (onIt) { setActive(onIt[0]); return; }
       const p = document.caretPositionFromPoint?.(ev.clientX, ev.clientY);
       const node = p?.offsetNode, off = p?.offset;
       if (!node) return;
       const hit = Object.entries(ranges.current).find(([, r]) => { try { return r.isPointInRange(node, off); } catch { return false; } });
       if (hit) setActive(hit[0]);
     };
+    // the object under the mouse: a button to comment on it
+    const move = (ev) => {
+      const w = ev.target.closest?.("[data-annot-object]");
+      const sec = w?.closest("[data-annot-section]");
+      if (!w || !sec || !root.contains(sec)) { leave(); return; }
+      clearTimeout(hoverTimer.current);
+      const b = boxOf(w);
+      setHover((h) => (h?.el === w ? h : { el: w, section: sec.dataset.annotSection, x: b.left, y: b.top }));
+    };
+    const leave = () => { clearTimeout(hoverTimer.current); hoverTimer.current = setTimeout(() => setHover(null), 350); };
+    const scrolled = () => setHover(null);
+    root.addEventListener("mouseover", move);
+    root.addEventListener("mouseleave", leave);
+    window.addEventListener("scroll", scrolled, true);
+    root.setAttribute("data-reviewing", "");
     root.addEventListener("mouseup", up);
     root.addEventListener("keyup", up);
     root.addEventListener("click", click);
     const away = (ev) => { if (!ev.target.closest?.(".bk-bubble")) setBubble(null); };
     document.addEventListener("mousedown", away);
-    return () => { root.removeEventListener("mouseup", up); root.removeEventListener("keyup", up); root.removeEventListener("click", click); document.removeEventListener("mousedown", away); };
+    return () => { root.removeEventListener("mouseup", up); root.removeEventListener("keyup", up); root.removeEventListener("click", click); document.removeEventListener("mousedown", away); root.removeEventListener("mouseover", move); root.removeEventListener("mouseleave", leave); window.removeEventListener("scroll", scrolled, true); root.removeAttribute("data-reviewing"); clearTimeout(hoverTimer.current); };
   }, [rootRef]);
 
   const add = async (input) => {
@@ -161,23 +207,33 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
     const b = bubble;
     setBubble(null);
     window.getSelection()?.removeAllRanges();
-    if (what === "highlight") return add({ kind: "highlight", section: b.section, anchor: b.anchor, color });
+    const where = b.target ? { target: b.target } : { anchor: b.anchor };
+    if (what === "highlight") return add({ kind: "highlight", section: b.section, ...where, color });
     if (folded) fold(false);
-    setDraft({ section: b.section, anchor: b.anchor, kind: what === "suggestion" ? "suggestion" : "comment", body: what === "agent" ? "@agent " : "", replacement: what === "suggestion" ? b.anchor.exact : null });
+    setDraft({ section: b.section, ...where, kind: what === "suggestion" && !b.target ? "suggestion" : "comment", body: what === "agent" ? "@agent " : "", replacement: what === "suggestion" && !b.target ? b.anchor.exact : null });
   };
   const saveDraft = async () => {
     const d = draft;
     const agent = /^\s*@agent\b/i.test(d.body);
     const body = d.body.replace(/^\s*@agent\b\s*/i, "").trim();
-    if (d.kind === "suggestion" && (d.replacement ?? "") === d.anchor.exact) { toast(t("Návrh je stejný jako text.", "The suggestion is the same as the text."), { err: true }); return; }
+    if (d.kind === "suggestion" && (d.replacement ?? "") === d.anchor?.exact) { toast(t("Návrh je stejný jako text.", "The suggestion is the same as the text."), { err: true }); return; }
     if (d.kind === "comment" && !body && !agent) return;
-    const a = await add({ kind: d.kind, section: d.section, anchor: d.anchor, body: body || (agent ? t("(otázka pro agenta)", "(a question for the agent)") : undefined), replacement: d.replacement ?? undefined });
+    const a = await add({ kind: d.kind, section: d.section, ...(d.target ? { target: d.target } : { anchor: d.anchor }), body: body || (agent ? t("(otázka pro agenta)", "(a question for the agent)") : undefined), replacement: d.replacement ?? undefined });
     setDraft(null);
     if (a && agent) onAsk?.(a, body);
   };
 
-  const orphans = shown.filter((a) => !a.anchor || places[a.id] === null);
-  const placed = shown.filter((a) => a.anchor && places[a.id] != null).sort((x, y) => places[x.id] - places[y.id]);
+  const placedAt = (a) => (onObject(a) ? !a.target.gone : Boolean(a.anchor)) && places[a.id] != null;
+  const orphans = shown.filter((a) => !placedAt(a));
+  const placed = shown.filter(placedAt).sort((x, y) => places[x.id] - places[y.id]);
+  const commentObject = () => {
+    const h = hover;
+    setHover(null);
+    const o = objectOfElement(h.el);
+    if (!o) return;
+    const b = boxOf(h.el);
+    setBubble({ x: b.left + b.width / 2, y: b.top, section: h.section, target: o, object: true });
+  };
 
   // the cards follow their lines, pushed down so they do not overlap; the active one keeps its place
   React.useLayoutEffect(() => {
@@ -201,9 +257,16 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
         <div className="bk-bubble" role="toolbar" aria-label={t("Revize výběru", "Review the selection")} style={{ left: bubble.x, top: bubble.y }} onMouseDown={(e) => e.preventDefault()}>
           <button type="button" onClick={() => fromBubble("comment")}><Ico name="comment" /><span>{t("Komentovat", "Comment")}</span></button>
           <span className="bk-bubble-colors">{COLORS.map((c) => <button key={c} type="button" className={`bk-dot bk-c-${c}`} title={t(`Zvýraznit: ${labelOf(labels, c)}`, `Highlight: ${labelOf(labels, c)}`)} aria-label={labelOf(labels, c)} onClick={() => fromBubble("highlight", c)} />)}</span>
-          <button type="button" onClick={() => fromBubble("suggestion")}><Ico name="file" /><span>{t("Navrhnout úpravu", "Suggest an edit")}</span></button>
+          {!bubble.object && <button type="button" onClick={() => fromBubble("suggestion")}><Ico name="file" /><span>{t("Navrhnout úpravu", "Suggest an edit")}</span></button>}
           {onAsk && <button type="button" onClick={() => fromBubble("agent")}><Ico name="sparkle" /><span>{t("Zeptat se agenta", "Ask the agent")}</span></button>}
         </div>
+      )}
+      {hover && !bubble && (
+        <button type="button" className="bk-obj-btn" style={{ left: hover.x, top: hover.y }} title={t("Komentovat tento objekt (obrázek, diagram, tabulku…)", "Comment on this object (picture, diagram, table…)")}
+          onMouseEnter={() => clearTimeout(hoverTimer.current)} onMouseLeave={() => { hoverTimer.current = setTimeout(() => setHover(null), 350); }}
+          onMouseDown={(e) => e.preventDefault()} onClick={commentObject}>
+          <Ico name="comment" /><span>{t("Komentovat", "Comment")} {objectName(objectOfElement(hover.el), uiLang).toLowerCase()}</span>
+        </button>
       )}
       {folded ? (
         <aside className="bk-margin bk-folded" aria-label={t("Revize stránky", "Page review")}>
@@ -242,7 +305,7 @@ function Draft({ draft, top, setDraft, onSave, onCancel }) {
   const key = (e) => { if (e.key === "Escape") onCancel(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); onSave(); } };
   return (
     <div className="bk-card bk-active bk-draft" data-top={top}>
-      <div className="bk-quote">„{draft.anchor.exact}“</div>
+      <div className="bk-quote">{draft.target ? <span className="bk-objname"><Ico name="layers" /> {objectName(draft.target, uiLang)}</span> : `„${draft.anchor.exact}“`}</div>
       {draft.kind === "suggestion" && <textarea ref={ref} className="bk-repl" rows={2} value={draft.replacement} aria-label={t("Nový text", "New text")} onChange={(e) => setDraft({ ...draft, replacement: e.target.value })} onKeyDown={key} />}
       <textarea ref={draft.kind === "suggestion" ? null : ref} rows={2} value={draft.body} placeholder={draft.kind === "suggestion" ? t("Proč (nepovinné)", "Why (optional)") : t("Komentář… (@agent pošle otázku agentovi)", "Comment… (@agent asks the agent)")} onChange={(e) => setDraft({ ...draft, body: e.target.value })} onKeyDown={key} />
       <div className="bk-card-actions">
@@ -269,7 +332,7 @@ function Card({ a, dir, labels, top, active, setActive, onAsk, orphan = false, m
   };
   const set = (patch) => run(call("annotations:update", dir, a.id, patch));
   const accept = async () => { const r = await run(call("annotations:accept", dir, a.id)); if (r) { toast(t("Návrh je v textu (⌘Z vrátí).", "The suggestion is in the text (⌘Z undoes it).")); mutateDone?.(r); } };
-  const quote = a.anchor?.exact ?? a.lastAnchor?.exact ?? "";
+  const quote = onObject(a) ? "" : a.anchor?.exact ?? a.lastAnchor?.exact ?? "";
   const msgs = active || a.thread.length < 3 ? a.thread : [a.thread[0], a.thread.at(-1)];
   return (
     <div className={`bk-card bk-k-${a.kind}${active ? " bk-active" : ""}${isOpen(a) ? "" : " bk-closed"}`} data-top={orphan ? undefined : top}
@@ -289,6 +352,7 @@ function Card({ a, dir, labels, top, active, setActive, onAsk, orphan = false, m
           {a.kind === "task" && <button type="button" className="link" onClick={() => { setMenu(false); set({ kind: "comment" }); }}>{t("Jen komentář", "Just a comment")}</button>}
         </div>
       )}
+      {onObject(a) && <div className={`bk-quote bk-objname${orphan ? " bk-gone" : ""}`} title={orphan ? t("Objekt už v sekci není", "The object is no longer in the section") : undefined}><Ico name="layers" /> {objectName(a.target, uiLang)}</div>}
       {quote && <div className={`bk-quote${orphan ? " bk-gone" : ""}`} title={orphan ? t("Text, ke kterému se vztahuje, už na stránce není", "Its text is no longer on the page") : undefined}>„{quote.length > 140 ? `${quote.slice(0, 140)}…` : quote}“</div>}
       {a.kind === "suggestion" && <div className="bk-sugg"><del>{quote}</del> <ins>{a.replacement}</ins></div>}
       {msgs.map((m) => (
@@ -325,7 +389,7 @@ function Card({ a, dir, labels, top, active, setActive, onAsk, orphan = false, m
 }
 
 /** All annotations of the book: filters, counts, a click opens the page at the annotation. */
-export function ReviewPanel({ ann, pages, lang, onOpen, onBookReview = null }) {
+export function ReviewPanel({ ann, pages, lang, onOpen, onBookReview = null, onBookCitationCheck = null }) {
   const [status, setStatus] = useState("open");
   const [kind, setKind] = useState("");
   const [color, setColor] = useState("");
@@ -344,7 +408,7 @@ export function ReviewPanel({ ann, pages, lang, onOpen, onBookReview = null }) {
         <div><strong>{open.length}</strong><span className="mute">{t("otevřených", "open")}</span></div>
         <div><strong>{open.filter((a) => a.kind === "suggestion").length}</strong><span className="mute">{t("návrhů úprav", "suggested edits")}</span></div>
         <div><strong>{open.filter((a) => a.kind === "task").length}</strong><span className="mute">{t("úkolů", "tasks")}</span></div>
-        <div><strong>{ann.items.filter((a) => !a.anchor).length}</strong><span className="mute">{t("bez místa v textu", "not in the text")}</span></div>
+        <div><strong>{ann.items.filter((a) => (onObject(a) ? a.target.gone : !a.anchor)).length}</strong><span className="mute">{t("bez místa v textu", "not in the text")}</span></div>
         <div><strong>{reviewed} / {pages.length}</strong><span className="mute">{t("stránek zrevidováno", "pages reviewed")}</span></div>
       </div>
       {onBookReview && (
@@ -353,6 +417,13 @@ export function ReviewPanel({ ann, pages, lang, onOpen, onBookReview = null }) {
           <span className="grow">{t("Jazyková kontrola celé knihy: agent projde stránky jednu po druhé a nálezy zapíše jako návrhy úprav. Mezitím můžete dál pracovat.", "Language review of the whole book: the agent goes through the pages one by one and writes its findings as suggested edits. You can keep working meanwhile.")}</span>
           <button type="button" className="secondary" onClick={() => onBookReview("unreviewed")} disabled={reviewed >= pages.length}>{t(`Nezrevidované (${pages.length - reviewed})`, `Not reviewed (${pages.length - reviewed})`)}</button>
           <button type="button" className="secondary" onClick={() => onBookReview("all")}>{t(`Všechny stránky (${pages.length})`, `All pages (${pages.length})`)}</button>
+        </div>
+      )}
+      {onBookCitationCheck && (
+        <div className="bk-bookrev">
+          <Ico name="search" />
+          <span className="grow">{t("Kontrola citací a autorských práv: agent vyhledá pasáže stránek na internetu a shody se zdroji, které kniha necituje, zapíše jako komentáře se znakem ©. Knihu nemění.", "Citation and copyright check: the agent searches the internet for passages of the pages and writes matches with sources the book does not cite as comments marked ©. It does not change the book.")}</span>
+          <button type="button" className="secondary" onClick={onBookCitationCheck}>{t("Zkontroluj citace", "Check citations")}</button>
         </div>
       )}
       <div className="bk-review-filters">
@@ -371,11 +442,15 @@ export function ReviewPanel({ ann, pages, lang, onOpen, onBookReview = null }) {
             <button key={a.id} type="button" className={`bk-review-item${isOpen(a) ? "" : " bk-closed"}`} onClick={() => onOpen(a.page, a.id)}>
               {a.color ? <span className={`bk-dot bk-c-${a.color} sm`} /> : <Ico name={a.kind === "suggestion" ? "file" : "comment"} />}
               <span className="bk-review-text">
-                <span className="bk-review-quote">{a.anchor ? `„${a.anchor.exact.slice(0, 120)}“` : <em className="mute">{t("bez místa v textu", "not in the text")}: „{(a.lastAnchor?.exact ?? "").slice(0, 100)}“</em>}</span>
+                <span className="bk-review-quote">{onObject(a) ? <span className="bk-objname"><Ico name="layers" /> {objectName(a.target, uiLang)}{a.target.gone ? <em className="mute"> · {t("už není v sekci", "no longer in the section")}</em> : null}</span> : a.anchor ? `„${a.anchor.exact.slice(0, 120)}“` : <em className="mute">{t("bez místa v textu", "not in the text")}: „{(a.lastAnchor?.exact ?? "").slice(0, 100)}“</em>}</span>
                 {a.kind === "suggestion" && <span className="bk-sugg"><ins>{a.replacement}</ins></span>}
                 {a.thread[0] && <span className="mute">{a.thread.at(-1).agent ? "Agent" : a.thread.at(-1).authorName}: {a.thread.at(-1).body.slice(0, 140)}</span>}
               </span>
-              <span className="mute bk-review-meta">{KIND[a.kind]}{a.thread.length > 1 ? ` · ${a.thread.length}` : ""}{isOpen(a) ? "" : ` · ${STATUS[a.status]}`}</span>
+              {(() => {
+                // the kind only when it is not a plain comment (the icon says that); replies and a closed state
+                const meta = [a.kind !== "comment" ? KIND[a.kind] : null, a.thread.length > 1 ? plural(a.thread.length, ["zpráva", "zprávy", "zpráv"], ["message", "messages"]) : null, isOpen(a) ? null : STATUS[a.status]].filter(Boolean);
+                return meta.length ? <span className="mute bk-review-meta">{meta.join(" · ")}</span> : null;
+              })()}
             </button>
           ))}
         </section>

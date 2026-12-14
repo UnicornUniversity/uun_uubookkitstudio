@@ -134,3 +134,12 @@ test("copy into a new book: one language, links to the copied pages, no comment 
     assert.equal(server.order.length, 5);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test("inLanguage: an item with only videos (no text) is shown in its language", async () => {
+  const { inLanguage } = await import("../src/renderer/src/translation.js");
+  const s = `<uu5string/><UU5.Bricks.Lsi><UU5.Bricks.Lsi.Item language="en"><UU5.Bricks.Row><UuContentKit.Multimedia.Vimeo height="400px" src="https://player.vimeo.com/video/1"/></UU5.Bricks.Row></UU5.Bricks.Lsi.Item><UU5.Bricks.Lsi.Item language="cs"><UU5.Bricks.Div>Česky</UU5.Bricks.Div></UU5.Bricks.Lsi.Item></UU5.Bricks.Lsi>`;
+  assert.match(inLanguage(s, "en", "cs"), /Vimeo/);
+  assert.match(inLanguage(s, "cs", "en"), /Česky/);
+  const empty = s.replace(/<UU5\.Bricks\.Row>.*?<\/UU5\.Bricks\.Row>/, "<UU5.Bricks.P><br/></UU5.Bricks.P>");
+  assert.match(inLanguage(empty, "en", "cs"), /Česky/);
+});

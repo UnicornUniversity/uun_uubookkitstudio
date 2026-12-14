@@ -1,7 +1,7 @@
 // A uuCourseKit course as a study material of a book (a book written for a course that exists): the branch of the course (?bid= in the
 // address: ?bid= or ?id=) is read as text — blocks, topics and lessons with their knowledge cards and questions. Reads
 // only (branch/load, branch/loadStructure, lesson/loadContentByBidAndOid), with the author's sign-in, through `get(cmd, params)`.
-import { uu5ToText } from "@uun/uustudio-core/bookDownload";
+import { uu5ToText, figureCollector } from "@uun/uustudio-core/bookDownload";
 
 export const COURSE_RE = /^(https:\/\/[^/]+\/uu-coursekit-maing\d+\/(?:\d+-)?[0-9a-f]{32})(?:[/?#]|$)/i;
 
@@ -83,7 +83,10 @@ export async function downloadCourse(get, { bid, lang = null, only = null, paral
   if (!bid) throw new Error(NO_BRANCH);
   const { branch, cfg, structure } = await head(get, bid);
   const l = langsOf(cfg, lang);
-  const txt = (v, inline = false) => { const s = lsi(v, l.lang, l.primary); if (!s) return ""; const out = uu5ToText(s, 0, l.lang ?? l.primary); return inline ? out.replace(/\s+/g, " ").trim() : out; };
+  // the pictures and diagrams of the texts (not of the one-line names) stay as they were, a marker in the text
+  const figs = figureCollector();
+  let atLesson = "";
+  const txt = (v, inline = false) => { const s = lsi(v, l.lang, l.primary); if (!s) return ""; const from = figs.list.length; const out = uu5ToText(s, 0, l.lang ?? l.primary, inline ? null : figs); for (const x of figs.list.slice(from)) x.page = atLesson; return inline ? out.replace(/\s+/g, " ").trim() : out; };
   const pick = Array.isArray(only) && only.length ? new Set(only) : null;
   const blocks = blocksOf(cfg, structure);
   const lessons = [];
@@ -120,6 +123,7 @@ export async function downloadCourse(get, { bid, lang = null, only = null, paral
         if (!wanted.has(le.oid)) continue;
         const c = content.get(le.oid), data = c?.data ?? le;
         out.push(`#### ${txt(data.name, true) || txt(le.name, true) || le.oid}`);
+        atLesson = txt(data.name, true) || txt(le.name, true) || le.oid;
         if (!c) { out.push(`> (${t("Lekci se nepodařilo stáhnout", "The lesson could not be downloaded")}: ${failed.find((f) => f.code === le.oid)?.error ?? ""})`); continue; }
         for (const f of [data.desc, data.startDesc, data.studyMaterial]) { const s = txt(f); if (s) out.push(s); }
         const items = c.lessonContentList ?? [];
@@ -130,5 +134,5 @@ export async function downloadCourse(get, { bid, lang = null, only = null, paral
     }
   }
   failed.sort((a, b) => lessons.findIndex((x) => x.oid === a.code) - lessons.findIndex((x) => x.oid === b.code));
-  return { title: titleOf(branch, cfg, l), text: out.join("\n\n"), pages: lessons.length - failed.length, total, failed };
+  return { title: titleOf(branch, cfg, l), text: out.join("\n\n"), pages: lessons.length - failed.length, total, failed, figures: figs.list };
 }

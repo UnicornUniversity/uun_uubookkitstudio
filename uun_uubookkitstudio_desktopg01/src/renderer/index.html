@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' app:; script-src 'self' app: 'unsafe-inline' 'unsafe-eval' https://*.plus4u.net; style-src 'self' app: 'unsafe-inline' https://*.plus4u.net https://fonts.googleapis.com; font-src 'self' data: https://*.plus4u.net https://fonts.gstatic.com; img-src 'self' app: data: blob: https:; connect-src 'self' app: https://*.plus4u.net;" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' app:; script-src 'self' app: 'unsafe-inline' 'unsafe-eval' https://*.plus4u.net; style-src 'self' app: 'unsafe-inline' https://*.plus4u.net https://fonts.googleapis.com; font-src 'self' data: https://*.plus4u.net https://fonts.gstatic.com; img-src 'self' app: data: blob: https:; connect-src 'self' app: https://*.plus4u.net; frame-src https://player.vimeo.com https://www.youtube.com https://www.youtube-nocookie.com https://*.plus4u.net; media-src 'self' app: blob: https:;" />
 <title>uuBookKit Studio</title>
 <!-- the look shared with the other uu Studio apps (@uun/uustudio-ui, copied into dist/ui by the build), then the course's own -->
 <link rel="stylesheet" href="dist/ui/mockstudio-app.css" />
@@ -15,13 +15,21 @@
 <!-- the libraries the window imports besides uu5g05 (the loader takes their versions from here) -->
 <script>window.uu5DemoDependencies = { "uu_editablecomponentcontentg04": "4.x", "uu5stringg01": "1.x" };</script>
 <script src="https://cdng02.plus4u.net/b686718ad49d3ec4d88936576cd830c2/uu-uu5g05/1.x/assets/example-config.js?base=0" crossorigin></script>
+<!-- uu5richtextg01: Ecc imports uu5richtextg01-forms for its text editor, and the example config does not map it (the same version as RichEditor of @uun/uustudio-ui) -->
+<script>
+  (() => {
+    const cdn = "https://cdng02.plus4u.net/b686718ad49d3ec4d88936576cd830c2/uu-uu5richtextg01/3.5.1/";
+    if ((window.Uu5Loader.config().imports ?? {})["uu5richtextg01-forms"]) return;
+    window.Uu5Loader.config({ imports: Object.fromEntries([["uu5richtextg01/", cdn], ...["uu5richtextg01", "uu5richtextg01-elements", "uu5richtextg01-forms", "uu5richtextg01-bricks"].map((n) => [n, cdn + n + ".min.js"])]) });
+  })();
+</script>
 </head>
 <body>
 <div id="uu5"><div class="boot">Načítám uuBookKit Studio…</div></div>
 <script>
   window.addEventListener("DOMContentLoaded", () => {
     window.Uu5Loader.import(new URL("dist/app.js", location.href).href).catch((e) => {
-      document.getElementById("uu5").innerHTML = '<div class="boot">Aplikaci se nepodařilo načíst: ' + String(e && e.message || e) + "</div>";
+      document.getElementById("uu5").innerHTML = '<div class="boot boot-err">Aplikaci se nepodařilo načíst: ' + String(e && e.message || e) + "</div>";
       console.error(e);
     });
   });

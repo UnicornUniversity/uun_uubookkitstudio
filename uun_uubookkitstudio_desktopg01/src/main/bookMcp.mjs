@@ -10,11 +10,13 @@ import { checkUu5, checkEdit } from "./uu5String.mjs";
 import { splitBlocks, lsiGet, lsiSet, languagesOf, wrapLsi } from "../renderer/src/lsi.js";
 import { textParts, plainText } from "../renderer/src/textBlocks.js";
 import { addAssetFile, assetUrl, imageTag } from "./bookAssets.mjs";
+import { figuresForAgent, figureOf } from "./sourceFigures.mjs";
 import { listSources, readSource, searchSources, saveSources } from "@uun/uustudio-core/sources";
 import { readRules, readGlobalRules, appendRule, appendGlobalRule, writeRules, writeGlobalRules } from "@uun/uustudio-core/rules";
 import { parseRules, editItem } from "@uun/uustudio-core/rulesDoc";
 import { diagramFromMermaid, withDiagram, readDiagrams } from "@uun/uustudio-core/uubmlDiagram";
 import { quoteOf } from "../renderer/src/anchors.js";
+import { sectionObjects, parseObjectRef } from "../renderer/src/sectionObjects.js";
 import { coverage, pageStatus, sectionStatus, setTranslation } from "../renderer/src/translation.js";
 import { readTranslations, recordTranslation, readGlossary, setGlossaryTerm } from "./translations.mjs";
 import { readFile } from "node:fs/promises";
@@ -26,7 +28,7 @@ const fail = (t) => ({ content: [{ type: "text", text: t }], isError: true });
 const lsi = (v, lang) => (v && typeof v === "object" ? v[lang] ?? Object.values(v).find(Boolean) ?? "" : v ?? "");
 
 /** Tools that change the book: taken away in Plan mode (reading and the rules stay). */
-export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_set", "page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "image_insert", "coverage_set", "logo_set"];
+export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_set", "page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "image_insert", "source_figure_insert", "coverage_set", "logo_set"];
 export const writeToolNames = () => WRITE_TOOLS.map((t) => `mcp__${SERVER}__${t}`);
 export const RULE_WRITE_TOOLS = ["rules_add", "rules_update"].map((t) => `mcp__${SERVER}__${t}`);
 
@@ -74,10 +76,12 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
         const states = pages.reduce((a, p) => { a[p.state] = (a[p.state] ?? 0) + 1; return a; }, {});
         return text({ book: { name: lsi(model.book?.name, lang), languages: model.book?.languages, primaryLanguage: model.book?.primaryLanguage, editingLanguage: lang }, states, pages });
       })),
-    tool("page_get", "A page: name, perex (desc), state, and its sections in order with code, languages and the uu5string content. With `text: true` the sections come as plain text only (cheaper, for reading or a review).", { code: page, text: z.boolean().optional() },
+    tool("page_get", "A page: name, perex (desc), state, and its sections in order with code, languages and the uu5string content. With `text: true` the sections come as plain text only (cheaper, for reading or a review). `objects` of a section lists its pictures, diagrams, tables, code samples, videos, charts and formulas (\"image 1\", \"diagram 2\"…), which annotation_add can comment on; `source` is the line next to the object that says where it comes from (\"Zdroj: …\", \"vlastní zpracování\", a licence), null when the app found none.", { code: page, text: z.boolean().optional() },
       guard(async ({ code, text: plain }) => {
         const { model, p } = await pageOf(code);
-        const sections = p.sectionOrderList.map((c) => { const content = model.section[`${code}/${c}`]?.content ?? ""; return { code: c, languages: languagesOf(content), ...(plain ? { text: readerText(lsiGet(content, langOf()) ?? content) } : { content }) }; });
+        // the objects of a section (pictures, diagrams, tables, code…): what annotation_add can point at with `object`
+        const objectsIn = (content) => { const list = sectionObjects(content, langOf(), model.book?.primaryLanguage ?? null).map((o) => ({ object: `${o.type} ${o.n}`, component: o.name, ...(o.label ? { label: o.label } : {}), ...(o.caption ? { caption: o.caption } : {}), source: o.source ?? null })); return list.length ? { objects: list } : {}; };
+        const sections = p.sectionOrderList.map((c) => { const content = model.section[`${code}/${c}`]?.content ?? ""; return { code: c, languages: languagesOf(content), ...(plain ? { text: readerText(lsiGet(content, langOf()) ?? content) } : { content }), ...objectsIn(content) }; });
         return text({ code, name: p.name, desc: p.desc ?? "", state: p.state, sections });
       })),
     tool("section_get", "One section: its uu5string content, its blocks (a section may be several Lsi blocks) and its editable texts in the editing language (rich-text blocks and headers, with the components around them). Use it before section_update with search/replace.", { page, code: section },
@@ -263,6 +267,34 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       guard(async ({ id, offset, limit }) => text(await readSource(dir, id, { offset, limit })))),
     tool("sources_search", "Find lines in the texts of the materials that contain all the given words.", { query: z.string() },
       guard(async ({ query }) => text(await searchSources(dir, query)))),
+    tool("source_figures", "The pictures and diagrams of a material (a uuBookKit book, a uuManagementKit document, a uuCourseKit course), kept as they were: its text has a marker in their place, \"[F3 diagram: …]\" or \"[F2 picture: …]\". A picture has `file` (look at it) and alt, a diagram a summary of its blocks; with `figure` one of them, a diagram also as Mermaid. Take them over into the book with source_figure_insert; do not draw them again.", { id: z.string(), figure: z.string().optional() },
+      guard(async ({ id, figure }) => {
+        const list = await figuresForAgent(dir, id, { figure, full: Boolean(figure) });
+        if (!list.length) return text(figure ? `The material ${id} has no figure ${figure}.` : `The material ${id} has no pictures or diagrams kept (download it again in Materials if it should have some).`);
+        return text(list);
+      })),
+    tool("source_figure_insert", "Put a picture or a diagram of a material into the book as it was in the material (from source_figures: material `id`, `figure` like F3): a diagram as the same UuBml.Draw.Diagram, a picture as a picture of the book. Into the section `code` of `page` (a diagram into the editing language: mode append | prepend | replace with `index`, `block` for a section of several blocks; a picture appended to the section), or, without `code`, as a new section at the end of the page. To change a diagram afterwards (labels in another language, a detail), read it with diagram_read and write it with diagram_set mode replace. `alt` overrides the description of a picture.", {
+      id: z.string(), figure: z.string(), page, code: section.optional(), block: z.number().int().min(0).optional(), mode: z.enum(["append", "prepend", "replace"]).optional(), index: z.number().int().min(0).optional(), alt: z.string().optional(),
+    }, guard(async ({ id, figure, page: pg, code, block = 0, mode, index, alt }) => {
+      const { model } = await pageOf(pg);
+      const f = await figureOf(dir, id, figure);
+      if (f.kind === "image") {
+        const tag = f.file ? imageTag(assetUrl(dir, await addAssetFile(dir, f.file)), alt ?? f.alt) : imageTag(f.src, alt ?? f.alt);
+        if (!code) { const r = await mutate("addSection", pg, { content: `<uu5string/>${tag}` }); return done(r, { page: pg, code: r.result, figure }); }
+        const before = model.section[`${pg}/${code}`]?.content;
+        if (before == null) throw new Error(`No section ${code} on page ${pg}.`);
+        return done(await mutate("updateSection", pg, code, `${before}${tag}`), { page: pg, code, figure });
+      }
+      if (!code) { const r = await mutate("addSection", pg, { content: sectionText(`<uu5string/>${f.tag}`) }); return done(r, { page: pg, code: r.result, figure }); }
+      const before = model.section[`${pg}/${code}`]?.content;
+      if (before == null) throw new Error(`No section ${code} on page ${pg}.`);
+      const blocks = splitBlocks(before), b = blocks[block];
+      if (!b) throw new Error(`The section has ${blocks.length} blocks.`);
+      const lang = langOf();
+      const inner = b.lsi ? lsiGet(b.text, lang) ?? "<uu5string/>" : b.text;
+      blocks[block] = { text: b.lsi ? lsiSet(b.text, lang, withDiagram(inner, f.tag, { mode, index })) : withDiagram(inner, f.tag, { mode, index }) };
+      return done(await mutate("updateSection", pg, code, blocks.map((x) => x.text).join("")), { page: pg, code, figure });
+    })),
     tool("coverage_set", "Record which materials a page is written from (the author sees which materials are used and where).", { page, sourceIds: z.array(z.string()) },
       guard(async ({ page: pg, sourceIds }) => {
         const want = new Set(sourceIds);
@@ -291,7 +323,8 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
   function annotationTools() {
     const brief = (a) => ({
       id: a.id, kind: a.kind, status: a.status, page: a.page, section: a.section, color: a.color ?? undefined, label: a.label ?? undefined,
-      quote: a.anchor ? quoteOf(a.anchor) : `(orphaned — the text is gone; it was „${a.lastAnchor?.exact ?? ""}“)`,
+      ...(a.target ? { object: `${a.target.type} ${a.target.n}${a.target.label ? ` „${a.target.label}“` : ""}${a.target.gone ? " (gone from the section)" : ""}` }
+        : { quote: a.anchor ? quoteOf(a.anchor) : `(orphaned — the text is gone; it was „${a.lastAnchor?.exact ?? ""}“)` }),
       replacement: a.replacement ?? undefined,
       thread: a.thread.map((m) => `${m.agent ? "Agent" : m.authorName ?? "?"}: ${m.body}`),
       fromBook: a.origin?.bookThreadId ? true : undefined,
@@ -302,15 +335,22 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
           const { items } = await annotations.list(dir, { page: pg ?? null });
           return text(items.filter((a) => (status === "all" || a.status === status) && (!kind || a.kind === kind)).map(brief));
         })),
-      tool("annotation_add", "Annotate a piece of a section without changing it. quote = the exact text as the reader sees it (plain text, no tags; a sentence or a few words, unique in the section — add prefix/suffix when it repeats). kind: comment (a remark, body required), suggestion (a proposed rewrite of the quoted text: replacement = the new plain text, body = why; the author accepts or rejects it), highlight (color: yellow check, green ok, red rewrite, blue translate, purple expand), task. Use suggestions for language review findings, one per finding.", {
-        page, section, quote: z.string().min(1), prefix: z.string().optional(), suffix: z.string().optional(),
+      tool("annotation_add", "Annotate a piece of a section without changing it. quote = the exact text as the reader sees it (plain text, no tags; a sentence or a few words, unique in the section — add prefix/suffix when it repeats). kind: comment (a remark, body required), suggestion (a proposed rewrite of the quoted text: replacement = the new plain text, body = why; the author accepts or rejects it), highlight (color: yellow check, green ok, red rewrite, blue translate, purple expand), task. Use suggestions for language review findings, one per finding. To comment on a picture, a UuBml diagram, a table, a code sample, a video, a chart or a formula give `object` instead of quote (as page_get lists it, e.g. \"image 1\", \"diagram 2\"); kinds comment, highlight or task.", {
+        page, section, quote: z.string().min(1).optional(), object: z.string().optional().describe("instead of quote: an object of the section as page_get lists it, e.g. 'image 1', 'diagram 2', 'table 1'"), prefix: z.string().optional(), suffix: z.string().optional(),
         kind: z.enum(["comment", "suggestion", "highlight", "task"]), body: z.string().optional(), replacement: z.string().optional(),
         color: z.enum(["yellow", "green", "red", "blue", "purple"]).optional(),
       }, guard(async (a) => {
         if (a.kind === "suggestion" && a.replacement == null) return fail("A suggestion needs `replacement`.");
         if ((a.kind === "comment" || a.kind === "task") && !a.body) return fail("A comment needs `body`.");
-        const r = await annotations.add(dir, { ...a, lang: langOf(), agent: true, visibility: "team" });
-        return text({ ok: true, id: r.id, quote: quoteOf(r.anchor) });
+        const { object, ...rest } = a;
+        let target;
+        if (object) {
+          target = parseObjectRef(object);
+          if (!target) return fail(`\`object\` is like "image 1" or "diagram 2" (types: image, diagram, table, code, video, chart, formula), not „${object}“.`);
+          if (a.kind === "suggestion") return fail("A suggestion needs a quoted text; comment on an object with kind comment.");
+        } else if (!a.quote) return fail("Give `quote` (a piece of the text) or `object` (a picture, diagram, table… of the section).");
+        const r = await annotations.add(dir, { ...rest, ...(target ? { target, quote: undefined } : {}), lang: langOf(), agent: true, visibility: "team" });
+        return text({ ok: true, id: r.id, ...(r.target ? { object: `${r.target.type} ${r.target.n}` } : { quote: quoteOf(r.anchor) }) });
       })),
       tool("annotation_reply", "Reply in the thread of an annotation (answer the author's question or comment; say what you changed).", { id: z.string(), body: z.string().min(1) },
         guard(async ({ id, body }) => { await annotations.reply(dir, id, body, { agent: true }); return text({ ok: true }); })),

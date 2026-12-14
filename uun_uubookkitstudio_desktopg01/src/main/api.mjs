@@ -29,13 +29,16 @@ import { createBookChanges } from "./bookChanges.mjs";
 import { createAnnotations, sectionText } from "./annotations.mjs";
 import { replaceAnchored } from "../renderer/src/anchors.js";
 import { bookImage } from "./bookImages.mjs";
+import { bookRefs } from "../renderer/src/bookRefs.js";
+import { dictionaryEntry, refreshDictionary } from "./bookDictionary.mjs";
 import { bookPictures } from "./bookPictures.mjs";
 import { courseTarget, previewCourse, downloadCourse, NO_BRANCH } from "./courseSource.mjs";
+import { saveFigures, removeFigures, figuresForAgent } from "./sourceFigures.mjs";
 import { saveBookLogo, readBookLogo } from "./bookLogo.mjs";
 import { startDesign, designForWindow, patchDesign, setPicture, removePicture, importPlus4uSettings, saveRendered, SIZES as LOGO_SIZES } from "./bookLogoDesign.mjs";
 import { addAssetFile, assetUrl, imageTag, readAsset, downloadImages, saveAsset as saveAssetBuf } from "./bookAssets.mjs";
 import * as imageGen from "@uun/uustudio-core/imageGen";
-import { readFile as readText, writeFile as writeText, mkdir as mkdirp } from "node:fs/promises";
+import { readFile, readFile as readText, writeFile as writeText, mkdir as mkdirp } from "node:fs/promises";
 import { checkEdit } from "./uu5String.mjs";
 import { fingerprint as fingerprintOf } from "../renderer/src/anchors.js";
 import { listProjects, createProject, linkedBook, projectsRoot, setProjectOrder, removeProject } from "./projects.mjs";
@@ -97,7 +100,13 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
   const pullImages = async (dir, baseUri) => {
     try { return await downloadImages({ dir, baseUri, download: (c) => client(baseUri).getBinaryData(c), onProgress: (x) => emit("pull:progress", { dir, ...x }) }); } catch (e) { return { error: e.message }; }
   };
-  const sessions = agents ?? createAgentSessions({ emit, changes, root, annotations, images, appDir: userDataDir });
+  // the label of a model as the chat lists it ("GPT-6.1 Terra", "Opus"): the agent names it in the credit of the AI on the sources page
+  const modelLabel = async (id) => {
+    const list = await agentList({ refresh: false }).catch(() => []);
+    for (const p of list ?? []) { const m = (p.models ?? []).find((x) => x.id === (id ?? "")); if (m) return m.label; }
+    return null;
+  };
+  const sessions = agents ?? createAgentSessions({ emit, changes, root, annotations, images, appDir: userDataDir, modelLabel });
 
   /** GET of a uuCmd of any Plus4U application with the author's token (materials from uuBookKit / uuManagementKit). */
   const uuAppGet = (base) => async (cmd, params = {}) => {
@@ -108,6 +117,23 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     const err = Object.entries(body.uuAppErrorMap ?? {}).find(([, e]) => !e?.type || e.type === "error");
     if (!res.ok || err) throw new Error(`${cmd}: ${err?.[1]?.message ?? err?.[0] ?? `HTTP ${res.status}`}`);
     return body;
+  };
+  /** The bytes of a picture of a material: a Plus4U address with the author's sign-in, another one as it is. → { type, data }. */
+  const downloadPicture = async (url) => {
+    const base = /^(https:\/\/[^/]+\/[\w-]+\/(?:\d+-)?[0-9a-f]{32})\//i.exec(url)?.[1];
+    const headers = {};
+    if (base && /\.plus4u\.net\//i.test(url)) headers.Authorization = `Bearer ${await tokenOf(base)}`;
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(30000) });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return { type: res.headers.get("content-type") ?? "", data: Buffer.from(await res.arrayBuffer()) };
+  };
+  /** Keeps the pictures and diagrams of a downloaded material next to its text (they go to the agent as they were). */
+  const keepFigures = async (dir, id, figures, onProgress) => {
+    if (!figures?.length) return removeFigures(dir, id);
+    onProgress({ step: "images", done: 0, total: figures.length });
+    const r = await saveFigures(dir, id, figures, { download: downloadPicture });
+    onProgress({ step: "images", done: figures.length, total: figures.length });
+    return r;
   };
   /** Downloads a linked material again: a web page, or a book / document as the text of its pages. */
   async function refreshSource(dir, id) {
@@ -123,14 +149,16 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       const lang = (await readModel(dir).catch(() => null))?.book?.primaryLanguage ?? null;
       r = await downloadCourse(uuAppGet(c.base), { bid: c.bid, lang, only, onProgress, t: L });
       if (!r.pages && r.failed.length) throw new Error(r.failed[0].error);
-      const saved = await saveSourceText(dir, id, r.text, { title: src.title && src.title !== src.url ? src.title : r.title, pages: only ?? undefined, pageCount: r.pages, bookPages: r.total, failedPages: r.failed.length });
+      const figures = await keepFigures(dir, id, r.figures, onProgress);
+      const saved = await saveSourceText(dir, id, r.text, { title: src.title && src.title !== src.url ? src.title : r.title, pages: only ?? undefined, pageCount: r.pages, bookPages: r.total, failedPages: r.failed.length, figures: figures && { images: figures.images, diagrams: figures.diagrams } });
       emit("sources:changed", { dir });
       return saved;
     }
     if (src.kind === "managementkit") { const t = mkTarget(src.url); if (!t) throw new Error("Not an address of a uuManagementKit document."); r = await downloadMkDocument(uuAppGet(t.base), { oid: t.oid, onProgress, only }); }
     else { const base = bookBase(src.url); if (!base) throw new Error("Not an address of a uuBookKit book."); r = await downloadBook(uuAppGet(base), { onProgress, only }); }
     if (!r.pages) throw new Error(r.failed[0]?.error ?? "The book has no pages that could be read.");
-    const saved = await saveSourceText(dir, id, r.text, { title: src.title && src.title !== src.url ? src.title : r.title, pages: only ?? undefined, pageCount: r.pages, bookPages: r.total, failedPages: r.failed.length });
+    const figures = await keepFigures(dir, id, r.figures, onProgress);
+    const saved = await saveSourceText(dir, id, r.text, { title: src.title && src.title !== src.url ? src.title : r.title, pages: only ?? undefined, pageCount: r.pages, bookPages: r.total, failedPages: r.failed.length, figures: figures && { images: figures.images, diagrams: figures.diagrams } });
     emit("sources:changed", { dir });
     return saved;
   }
@@ -311,6 +339,15 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       });
       return { dir, project, book: model.book, pages, remote: remote ? { pulledAt: remote.pulledAt, book: remote.book ?? null } : null, localChanges: remote ? localChanges(model, remote) : [] };
     },
+    /** What the components of uuBookKit show from the whole book: the numbered captions by language, the quoted dictionary entries. */
+    "book:refs": async (dir) => bookRefs(await readModel(await inRoot(dir))),
+    /** An entry of the dictionary of the book a page quotes: kept in .studio/dictionary, else downloaded. */
+    "book:dictionary": async (dir, code) => {
+      dir = await inRoot(dir);
+      if (typeof code !== "string" || !/^[\w.-]{1,100}$/.test(code)) throw new Error("Invalid code of a dictionary entry.");
+      const project = await readProject(dir);
+      return dictionaryEntry(dir, code, project?.book?.baseUri ? client(project.book.baseUri) : null);
+    },
     /** One page with the content of its sections and what uuBookKit knows of them (rev, last author, lock). */
     "book:page": async (dir, code) => {
       dir = await inRoot(dir);
@@ -356,6 +393,8 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
         try { emit("pull:progress", { dir, step: "comments" }); r.comments = await annotations.importThreads(dir, await c.listCommentThreads()); } catch (e) { r.commentsError = e.message; }
         await reanchorAll(dir);
         r.images = await pullImages(dir, project.book.baseUri);
+        // the dictionary entries the pages quote, for the quotations offline (a failure keeps what was kept)
+        try { emit("pull:progress", { dir, step: "dictionary" }); r.dictionary = await refreshDictionary(dir, bookRefs(await readModel(dir)).quotations, c); } catch (e) { r.dictionaryError = e.message; }
         try { r.logo = await saveBookLogo(dir, c); } catch (e) { r.logoError = e.message; }
         emit("pull:progress", { dir, step: "done" });
         emit("book:changed", { dir, keys: [] });
@@ -524,7 +563,17 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       if (kind === "managementkit") { const t = mkTarget(u); if (!t) throw new Error(L("Neplatná adresa dokumentu uuManagementKit.", "Not an address of a uuManagementKit document.")); return { kind, ...(await previewMkDocument(uuAppGet(t.base), { oid: t.oid })) }; }
       return { kind, title: u, pages: [] };
     },
-    "sources:remove": async (dir, id) => { const r = await removeSource(await inRoot(dir), id); emit("sources:changed", { dir }); return r; },
+    /** The pictures and diagrams of a material for the gallery: pictures as data: addresses (small enough), diagrams with their label. */
+    "sources:figures": async (dir, id) => {
+      const d = await inRoot(dir);
+      return Promise.all((await figuresForAgent(d, id)).map(async (f) => {
+        if (f.kind !== "picture") return { id: f.figure, kind: "diagram", page: f.page, label: f.label ?? "", summary: f.summary ?? "" };
+        let thumb = null;
+        if (f.file) { const buf = await readFile(f.file).catch(() => null); const ext = path.extname(f.file).slice(1).toLowerCase(); if (buf && buf.length < 4 * 1024 * 1024) thumb = `data:image/${ext === "jpg" ? "jpeg" : ext === "svg" ? "svg+xml" : ext};base64,${buf.toString("base64")}`; }
+        return { id: f.figure, kind: "picture", page: f.page, label: f.alt ?? "", thumb, src: f.src ?? null };
+      }));
+    },
+    "sources:remove": async (dir, id) => { const d = await inRoot(dir); const r = await removeSource(d, id); await removeFigures(d, id).catch(() => {}); emit("sources:changed", { dir }); return r; },
     "sources:open": async (dir, id) => {
       dir = await inRoot(dir);
       const src = (await listSources(dir)).find((s) => s.id === id);

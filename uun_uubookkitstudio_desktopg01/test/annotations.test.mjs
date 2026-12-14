@@ -95,3 +95,35 @@ test("annotations: the agent tools", async () => {
     assert.equal((await ann.list(dir)).items[0].thread.at(-1).agent, true);
   } finally { await done(); }
 });
+
+test("annotations: a comment on a picture or a diagram follows it when the section changes, gone when it goes; the agent names it", async () => {
+  const { dir, ann, changes, page, section, done } = await setup();
+  try {
+    const img = (code) => `<Uu5ImagingBricks.Image src=\\"https://x/getBinaryData?code=${code}\\" alt=\\"Schéma ${code}\\"/>`;
+    const body = (inner) => `<uu5string/><UU5.Bricks.Lsi><UU5.Bricks.Lsi.Item language="cs"><Uu5RichTextBricks.Block uu5String="<uu5string/>Text.${inner}"/><UuBml.Draw.Diagram code="d1" data="x"/></UU5.Bricks.Lsi.Item></UU5.Bricks.Lsi>`;
+    await changes.mutate(dir, "updateSection", page, section, body(img("a") + img("b")));
+    const a = await ann.add(dir, { kind: "comment", page, section, lang: "cs", target: { type: "image", n: 2 }, body: "Chybí zdroj" });
+    assert.deepEqual([a.anchor, a.target.type, a.target.n, a.target.key, a.target.label], [null, "image", 2, "src:b", "Schéma b"]);
+    await assert.rejects(ann.add(dir, { kind: "comment", page, section, lang: "cs", target: { type: "image", n: 3 }, body: "x" }), /has no image 3/);
+    await assert.rejects(ann.add(dir, { kind: "suggestion", page, section, lang: "cs", target: { type: "diagram", n: 1 }, replacement: "x" }), /needs a piece of text/);
+    // the first picture goes: the comment follows its picture (now the first one)
+    await changes.mutate(dir, "updateSection", page, section, body(img("b")));
+    await settle();
+    let [x] = (await ann.list(dir)).items;
+    assert.equal(x.target.n, 1);
+    assert.equal(x.target.gone, undefined);
+    await changes.mutate(dir, "updateSection", page, section, body(img("c") + img("d")));
+    await settle();
+    [x] = (await ann.list(dir)).items;
+    assert.equal(x.target.gone, true);
+    // the agent: page_get lists the objects, annotation_add comments on one
+    const tools = createBookTools({ dir, lang: () => "cs", mutate: () => {}, annotations: ann });
+    const run = async (name, args) => JSON.parse((await tools.tools.find((t) => t.name === name).handler(args)).content[0].text);
+    const p = await run("page_get", { code: page, text: true });
+    assert.deepEqual(p.sections.find((s) => s.code === section).objects.map((o) => o.object), ["image 1", "image 2", "diagram 1"]);
+    const r = await run("annotation_add", { page, section, object: "diagram 1", kind: "comment", body: "© Převzatý diagram" });
+    assert.equal(r.object, "diagram 1");
+    const listed = await run("annotations_list", { page });
+    assert.match(listed.find((y) => y.id === r.id).object, /^diagram 1/);
+  } finally { await done(); }
+});

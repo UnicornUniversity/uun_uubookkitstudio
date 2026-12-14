@@ -19,7 +19,9 @@ import SourcesPanel from "./SourcesPanel.jsx";
 import PublishPanel, { CommentsToBook } from "./PublishPanel.jsx";
 import TranslationPanel from "./TranslationPanel.jsx";
 import BookReader from "./BookReader.jsx";
+import { BookRefsProvider } from "./BookRefsUi.jsx";
 import { useAnnotations, ReviewPanel, askText, isOpen } from "./Review.jsx";
+import { citationCheckRequest } from "./citationCheck.js";
 import BookOverview from "./BookOverview.jsx";
 import BookStructureView from "./BookStructureView.jsx";
 import BookGraphics from "./BookGraphics.jsx";
@@ -28,7 +30,7 @@ import BookHistory from "./BookHistory.jsx";
 import RulesDialog from "./RulesDialog.jsx";
 import { roleOf, rightsOf } from "./rights.js";
 
-const STEP = { comments: t("komentáře", "comments"), book: t("kniha", "book"), structure: t("struktura", "structure"), pages: t("stránky", "pages"), write: t("ukládám", "saving"), done: t("hotovo", "done") };
+const STEP = { comments: t("komentáře", "comments"), dictionary: t("slovník", "dictionary"), book: t("kniha", "book"), structure: t("struktura", "structure"), pages: t("stránky", "pages"), write: t("ukládám", "saving"), done: t("hotovo", "done") };
 
 export default function BookScreen({ project, account, onAccountChange, onBack, onOpenProject, onNewProject }) {
   const dir = project.dir;
@@ -52,6 +54,13 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
   useEffect(() => { if (view !== "rules") setRulesScope((r) => (r.scope ? { scope: null, n: r.n } : r)); }, [view]);
   const [chatOpen, setChatOpen] = useState(() => { try { return localStorage.getItem("bkstudio.chat") !== "0"; } catch { return true; } });
   useEffect(() => { try { localStorage.setItem("bkstudio.chat", chatOpen ? "1" : "0"); } catch { /* per viewer */ } }, [chatOpen]);
+  // focused review: the page over the whole width — the agent and the structure step aside (the structure stays as a rail at the edge);
+  // only while reviewing a page, the saved layout is not touched
+  const [wide, setWide] = useState(false);
+  const openChat = () => { setChatOpen(true); setWide(false); };
+  const wideRef = useRef(false);
+  wideRef.current = wide;
+  useEffect(() => { if (view !== "page" || reading) setWide(false); }, [view, reading]);
   const [planHandle, setPlanHandle] = useState(null); // the plan of the agent open over the canvas (ChatPanel owns it)
   const [planReq, setPlanReq] = useState(null);
   const [waiting, setWaiting] = useState(null); // a proposed plan waiting for the author
@@ -92,7 +101,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     ro.observe(pane);
     return () => ro.disconnect();
   }, [book == null, rights.readOnly]);
-  const docked = treePinned && !narrowPane;
+  const docked = treePinned && !narrowPane && !wide;
   const [treeFilter, setTreeFilter] = useState("");
   const findRef = useRef(null);
   useEffect(() => {
@@ -150,7 +159,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     else if (id === "book:pull") pull();
     else if (id === "book:publish" && pulled && rights.publish) { setReading(null); setView("publish"); }
     else if (id === "book:openRemote" && book?.project?.book?.baseUri) call("help:openUrl", book.project.book.url ?? `${book.project.book.baseUri}/book`).catch(() => {});
-    else if (id === "chat:toggle" && rights.agent) setChatOpen((o) => !o);
+    else if (id === "chat:toggle" && rights.agent) { if (wideRef.current) openChat(); else setChatOpen((o) => !o); }
   };
   useMenuAction((id) => menuRef.current?.(id), useRef, useEffect);
 
@@ -185,20 +194,20 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
   const selected = [...sel].filter((c) => pageOf[c]);
   // what the agent is told the author has open
   const context = view === "sources" ? "the materials of the book" : view === "review" ? "the list of review annotations of the book" : view === "translation" ? "the translation overview of the book (languages, what is translated)" : current && pageOf[current] ? `the page ${current} „${lsiText(pageOf[current].name, lang)}“${selected.length > 1 ? ` (selected pages: ${selected.join(", ")})` : ""}` : "";
-  const withChat = chatOpen && pulled && hasAgent && rights.agent;
+  const withChat = chatOpen && !wide && pulled && hasAgent && rights.agent;
   const openCount = ann.items.filter(isOpen).length;
   // an annotation for the agent: it answers in the thread (and may change the text)
   const askAgent = hasAgent ? (a, pageName, question) => {
-    setChatOpen(true);
+    openChat();
     const quote = a.anchor?.exact ?? a.lastAnchor?.exact ?? "";
     setSendReq({ n: Date.now(), text: askText(a, pageName, question), display: `@agent · „${quote.slice(0, 80)}${quote.length > 80 ? "…" : ""}“${question ? ` — ${question}` : ""}` });
   } : null;
   const languageReview = (code, pageName) => {
-    setChatOpen(true);
+    openChat();
     setSendReq({ n: Date.now(), text: `Do a language review of the page ${code} „${pageName}“: spelling, grammar, punctuation, style, terminology and consistency with the rules of the book. Read it with page_get (text: true). Do NOT change the sections: add one suggestion per finding with annotation_add (kind suggestion, quote = the exact wrong text, replacement = the corrected text, body = a short reason in the author's language). Skip findings that are already open suggestions (annotations_list). At the end say how many suggestions you added.`, display: t(`Jazyková kontrola stránky „${pageName}“`, `Language review of the page “${pageName}”`) });
   };
   const translate = ({ lang: to, from, pages }) => {
-    setChatOpen(true);
+    openChat();
     const list = pages.map((p) => `${p.code} „${p.name}“ (${p.status})`).join(", ");
     setSendReq({ n: Date.now(), text: `Translate ${pages.length === 1 ? "the page" : `these ${pages.length} pages`} from ${from} into ${to} inside the book (Lsi): ${list}. For each page: translation_status (lang ${to}, page) → for every section that is missing or stale translation_get and translation_set block by block; translate the page name with page_name_set and the perex (code "desc") when it is missing. Follow glossary_get and the rules; keep the structure, components, links, codes and pictures exactly as in the source; do not change ${from}. ${pages.length > 3 ? "Work page by page and say after each how far you are. " : ""}At the end list what you translated and terms worth adding to the glossary.`, display: t(`Překlad do ${to}: ${pages.length === 1 ? `„${pages[0].name}“` : `${pages.length} stránek`}`, `Translation into ${to}: ${pages.length === 1 ? `“${pages[0].name}”` : `${pages.length} pages`}`) });
   };
@@ -206,10 +215,19 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
   const bookReview = (scope) => {
     const list = (book?.pages ?? []).filter((p) => scope === "all" || !ann.reviewed?.[p.code]).filter((p) => p.sections > 0);
     if (!list.length) return;
-    setChatOpen(true);
+    openChat();
     setSendReq({ n: Date.now(), text: `Do a language review of ${list.length} pages of the book, one page at a time, in this order: ${list.map((p) => `${p.code} „${lsiText(p.name, lang) || p.code}“`).join(", ")}. For each page: page_get (text: true), then one annotation_add (kind suggestion, quote = the exact wrong text, replacement = the corrected text, body = a short reason in the author's language) per finding: spelling, grammar, punctuation, style, terminology (glossary_get) and consistency with the rules of the book. Do NOT change the sections. Skip findings that are already open suggestions (annotations_list). After every page say in one line how many suggestions it got; at the end give the totals and the pages with the most findings.`, display: t(`Jazyková kontrola knihy (${list.length} stránek)`, `Language review of the book (${list.length} pages)`) });
   };
-  const review = { items: ann.items, labels: ann.labels, reviewed: ann.reviewed, focus, onAsk: askAgent, onLanguageReview: languageReview };
+  /** Check of citations and copyright against the internet (citationCheck.js): one page, or the pages of the book; comments only. */
+  const citationCheck = (pages) => {
+    const list = pages.filter((p) => p?.code);
+    if (!list.length) return;
+    openChat();
+    setSendReq({ n: Date.now(), text: citationCheckRequest(list), display: list.length === 1 ? t(`Kontrola citací stránky „${list[0].name}“`, `Citation check of the page “${list[0].name}”`) : t(`Kontrola citací knihy (${list.length} stránek)`, `Citation check of the book (${list.length} pages)`) });
+  };
+  const pageCitationCheck = (code, pageName) => citationCheck([{ code, name: pageName }]);
+  const bookCitationCheck = () => citationCheck((book?.pages ?? []).filter((p) => p.sections > 0).map((p) => ({ code: p.code, name: lsiText(p.name, lang) || p.code })));
+  const review = { items: ann.items, labels: ann.labels, reviewed: ann.reviewed, focus, onAsk: askAgent, onLanguageReview: languageReview, onCitationCheck: pageCitationCheck, wide, onWide: setWide };
 
   // ---- the layout of uuCourseKit Studio: the switcher in the header, the structure pinned or folded to a rail, the views as tabs
   const views = [
@@ -248,7 +266,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
       <div className="cs-tree-head">
         <span className="ct-head">{t("Struktura knihy", "Book structure")}</span>
         {pulled && rights.edit && <button type="button" className="icon" title={t("Přidat stránku za vybranou", "Add a page after the selected one")} onClick={async () => { const r = await mutate("addPage", { after: current, lang }); if (r) { setCurrent(r.result); setView("page"); } }}><Ico name="plus" /></button>}
-        <button type="button" className={`icon cs-pin${treePinned ? " on" : ""}`} title={treePinned ? t("Odepnout: schovat k okraji, vyjede po najetí myší", "Unpin: hide at the edge, slides out on hover") : t("Připnout vedle obsahu", "Pin next to the content")} aria-pressed={treePinned} onClick={() => { setTreePinned(!treePinned); setPeek(false); }}>
+        <button type="button" className={`icon cs-pin${treePinned && !wide ? " on" : ""}`} title={treePinned ? t("Odepnout: schovat k okraji, vyjede po najetí myší", "Unpin: hide at the edge, slides out on hover") : t("Připnout vedle obsahu", "Pin next to the content")} aria-pressed={treePinned} onClick={() => { if (wide) { setWide(false); setTreePinned(true); } else setTreePinned(!treePinned); setPeek(false); }}>
           <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4h6l-1 6 3 3v2H7v-2l3-3z" /><line x1="12" y1="15" x2="12" y2="21" /></svg>
         </button>
       </div>
@@ -296,7 +314,10 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     </>
   );
   const openPage = (c) => { if (pageOf[c]) { setCurrent(c); setView("page"); } };
-  const ask = hasAgent && rights.agent ? (text) => { planHandle?.close(); setChatOpen(true); setSendReq({ n: Date.now(), text }); } : null;
+  // the same function for the context of the components (a table of contents, a link to a page), so the context does not change
+  const openPageNow = useRef(openPage); openPageNow.current = openPage;
+  const openPageRef = useCallback((c) => openPageNow.current(c), []);
+  const ask = hasAgent && rights.agent ? (text) => { planHandle?.close(); openChat(); setSendReq({ n: Date.now(), text }); } : null;
   const content = () => {
     if (!book) return <div className="cs-loading" role="status"><span className="cs-spin" aria-hidden="true" /><span>{t("Otevírám knihu…", "Opening the book…")}</span></div>;
     if (!pulled && view !== "sources") return <div className="cv-card">{t("Kniha zatím není stažená. Přihlaste se do Plus4U a stáhněte ji tlačítkem „Stáhnout knihu“. Uloží se do počítače a můžete s ní pracovat offline.", "The book isn’t downloaded yet. Sign in to Plus4U and download it with the “Download book” button. It’s saved to your computer and you can work with it offline.")}</div>;
@@ -307,21 +328,22 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
       case "states": return <BookStates book={book} lang={lang} onSetState={async (codes, state) => Boolean(await mutate("setStates", codes, state))} onOpenPage={openPage} />;
       case "history": return <BookHistory dir={dir} lang={lang} onOpenPage={openPage} onChanged={() => { load(); setRev((x) => x + 1); }} />;
       case "rules": return <RulesDialog embedded key={`rules:${dir}:${rulesScope.n}`} dir={dir} scope={rulesScope.scope} bookName={name} onImport={hasAgent && rights.agent ? ({ id, title, scope }) => {
-        planHandle?.close(); setChatOpen(true);
+        planHandle?.close(); openChat();
         setSendReq({ n: Date.now(), plan: false, rulesOnly: true, newChat: true, display: scope === "global" ? t(`Vytvoř pravidla pro všechny knihy z příručky „${title}“.`, `Create rules for all books from the guide “${title}”.`) : t(`Vytvoř pravidla knihy z příručky „${title}“.`, `Create book rules from the guide “${title}”.`), text: guideMessage(id, title, scope) });
       } : undefined} />;
       case "translation": return <TranslationPanel dir={dir} signedIn={Boolean(account?.signedIn)} mutate={mutate} onTranslate={hasAgent && rights.agent ? translate : null} onOpenPage={openPage} />;
       case "publish": return <PublishPanel key={`pub:${dir}`} dir={dir} lang={lang} onOpenPage={openPage} onDone={(r) => { load(); setRev((x) => x + 1); if (r.remap && current && r.remap[current]) setCurrent(r.remap[current]); }} />;
-      case "review": return <><CommentsToBook dir={dir} signedIn={Boolean(account?.signedIn)} /><ReviewPanel ann={ann} pages={book?.pages ?? []} lang={lang} onBookReview={hasAgent && rights.agent ? bookReview : null} onOpen={(c, id) => { openPage(c); if (id) setFocus({ id, n: Date.now() }); }} /></>;
+      case "review": return <><CommentsToBook dir={dir} signedIn={Boolean(account?.signedIn)} /><ReviewPanel ann={ann} pages={book?.pages ?? []} lang={lang} onBookReview={hasAgent && rights.agent ? bookReview : null} onBookCitationCheck={hasAgent && rights.agent ? bookCitationCheck : null} onOpen={(c, id) => { openPage(c); if (id) setFocus({ id, n: Date.now() }); }} /></>;
       case "sources": return <SourcesPanel dir={dir} pages={book?.pages ?? []} lang={lang} onOpenPage={openPage} />;
       default: return current && pageOf[current] ? <PageView key={`${current}:${rev}`} dir={dir} code={current} lang={lang} book={book} mutate={mutate} review={rights.review ? review : null} readOnly={!rights.edit} /> : null;
     }
   };
 
   // a reader only reads: the preview over the whole window, closing it goes back to the books
-  if (rights.readOnly) return book ? <BookReader dir={dir} book={book} lang={lang} languages={languages} onLang={pickLang} start={null} review={null} onClose={onBack} onEdit={null} /> : <div className="cs-loading" role="status"><span className="cs-spin" aria-hidden="true" /><span>{t("Otevírám knihu…", "Opening the book…")}</span></div>;
+  if (rights.readOnly) return book ? <BookRefsProvider dir={dir} book={book} lang={lang} openPage={openPageRef}><BookReader dir={dir} book={book} lang={lang} languages={languages} onLang={pickLang} start={null} review={null} onClose={onBack} onEdit={null} /></BookRefsProvider> : <div className="cs-loading" role="status"><span className="cs-spin" aria-hidden="true" /><span>{t("Otevírám knihu…", "Opening the book…")}</span></div>;
 
   return (
+    <BookRefsProvider dir={dir} book={book} lang={lang} openPage={openPageRef}>
     <div id="dash" className={`cs${withChat ? " with-chat" : ""}${docked ? " with-tree" : ""}`}>
       {reading && <BookReader key={reading.n ?? 0} dir={dir} book={book} lang={lang} languages={languages} onLang={pickLang} start={reading.start} review={rights.review ? review : null} onClose={(c) => { setReading(null); if (c && pageOf[c]) setCurrent(c); }} onEdit={rights.edit ? (c) => { setReading(null); openPage(c); } : null} />}
       {withChat && <ChatPanel profile={bookChatProfile} onPlan={setPlanHandle} onPlansChanged={refreshPlans} openPlanRequest={planReq} sendRequest={sendReq} dir={dir} context={context} lang={lang} onClose={() => setChatOpen(false)} onOpenSources={() => { planHandle?.close(); setView("sources"); }} onOpenHistory={() => { planHandle?.close(); setView("history"); }} />}
@@ -362,12 +384,12 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
               )}
             </div>
             {waiting && !planHandle && rights.agent && (
-              <button id="planwait" type="button" title={t(`Agent navrhl plán a čeká na vaše schválení: ${waiting.title}`, `The agent proposed a plan and is waiting for your approval: ${waiting.title}`)} onClick={() => { setChatOpen(true); setPlanReq({ chatId: waiting.chatId, index: waiting.index, n: Date.now() }); }}>
+              <button id="planwait" type="button" title={t(`Agent navrhl plán a čeká na vaše schválení: ${waiting.title}`, `The agent proposed a plan and is waiting for your approval: ${waiting.title}`)} onClick={() => { openChat(); setPlanReq({ chatId: waiting.chatId, index: waiting.index, n: Date.now() }); }}>
                 <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h9l4 4v14H6z" /><path d="M14 3v5h5" /><path d="M9 13h7M9 17h5" /></svg><span>{t("Plán ke schválení", "Plan to approve")}</span>
               </button>
             )}
             <div id="projsw" className="tbgroup" role="group" aria-label={t("Kniha", "Book")}>
-              {!withChat && agentsNow && pulled && rights.agent && <button type="button" disabled={!hasAgent} title={hasAgent ? t("Zobrazit agenta (⇧⌘L)", "Show agent (⇧⌘L)") : t("Agent není k dispozici: nainstalujte a přihlaste Claude Code nebo Codex (Nastavení…)", "No agent available: install and sign in to Claude Code or Codex (Settings…)")} onClick={() => setChatOpen(true)}><svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg><span>Agent</span></button>}
+              {!withChat && agentsNow && pulled && rights.agent && <button type="button" disabled={!hasAgent} title={hasAgent ? t("Zobrazit agenta (⇧⌘L)", "Show agent (⇧⌘L)") : t("Agent není k dispozici: nainstalujte a přihlaste Claude Code nebo Codex (Nastavení…)", "No agent available: install and sign in to Claude Code or Codex (Settings…)")} onClick={() => openChat()}><svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" /></svg><span>Agent</span></button>}
               {pulled && <button id="previewbtn" type="button" className={reading ? "on" : ""} aria-pressed={Boolean(reading)} title={t("Náhled a revize: kniha očima čtenáře, projít stránky, označit a okomentovat (⌥⌘V)", "Preview and review: the book as a reader sees it, go through pages, mark and comment (⌥⌘V)")} onClick={() => (reading ? setReading(null) : setReading({ start: view === "page" ? current : null, n: Date.now() }))}><Ico name="eye" /><span>{t("Náhled", "Preview")}</span></button>}
               {pulled && <button id="syncbtn" type="button" className={pulling ? "spin" : ""} disabled={Boolean(pulling) || !account?.signedIn} title={account?.signedIn ? t(`Stáhnout aktuální stav z uuBookKit (⇧⌘R) · staženo ${formatTs(book.remote.pulledAt)}`, `Download the current state from uuBookKit (⇧⌘R) · downloaded ${formatTs(book.remote.pulledAt)}`) : t("Pro stažení se přihlaste do Plus4U", "Sign in to Plus4U to download")} onClick={pull}><Ico name={pulling ? "sync" : "cloudDown"} /><span>{t("Stáhnout", "Download")}</span></button>}
               {!book ? null : pulled
@@ -423,6 +445,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
       </section>
       {menu && <StateMenu at={menu} onClose={() => setMenu(null)} onPick={(state) => { setMenu(null); mutate("setStates", menu.codes ?? [menu.key], state); }} />}
     </div>
+    </BookRefsProvider>
   );
 }
 

@@ -36,7 +36,7 @@ export const providerOfModel = (model) => (/^codex(:|$)/.test(String(model ?? ""
 const lsi = (v, lang) => (v && typeof v === "object" ? v[lang] || Object.values(v).find(Boolean) || "" : v ?? "");
 
 /** `changes` = createBookChanges (agentMutate writes the agent's changes with the journal of its request). */
-export function createAgentSessions({ emit = () => {}, changes, root, makeClaude = (o) => new ClaudeAgent(o), makeCodex = (o) => new CodexAgent(o), startHttp = studioMcpHttp.startBrowserMcpHttp, annotations = null, images = null, appDir = null }) {
+export function createAgentSessions({ emit = () => {}, changes, root, modelLabel = async () => null, makeClaude = (o) => new ClaudeAgent(o), makeCodex = (o) => new CodexAgent(o), startHttp = studioMcpHttp.startBrowserMcpHttp, annotations = null, images = null, appDir = null }) {
   const sessions = new Map(); // dir → { agent, provider, chatId, busy, http }
 
   async function turnFor(dir, { context, lang, rulesOnly = false, journal }, provider) {
@@ -99,11 +99,15 @@ export function createAgentSessions({ emit = () => {}, changes, root, makeClaude
     const turn = await turnFor(dir, { context, lang, rulesOnly, journal }, provider);
     s.agent = (provider === "codex" ? makeCodex : makeClaude)({ cwd: dir, onEvent, sessionId: sessionId ?? undefined, turn });
     s.busy = true;
+    // the model the author picked and today's date: the credit of the AI and the [cit. …] dates on the sources page (agentPrompt.mjs)
+    const shown = await modelLabel(model).catch(() => null);
+    const facts = `[MODEL: ${shown || (model ? String(model).replace(/^codex:?/, "") : "") || "Default"} (${provider === "codex" ? "Codex" : "Claude"}${model ? `, ${model}` : ""}). TODAY: ${new Date().toISOString().slice(0, 10)}.]`;
     const tagged = rulesOnly ? `[Mode: Rules — only read the guide and propose rules; change nothing.]\n\n${prompt}`
       : plan ? `[Mode: Plan — do not change the book now; answer with a plan: a \`# title\`, a short summary and the complete \`\`\`book-plan block.]\n\n${prompt}`
-      : `[Mode: Agent — change the book now with the book-studio tools (find them with ToolSearch if needed); they are available for this message, whatever earlier messages said.]\n\n${prompt}`;
+      : `[Mode: Agent — change the book now with the book-studio tools (find them with ToolSearch if needed); they are available for this message, whatever earlier messages said.]\n\n${prompt}`
+    const withFacts = `${facts}\n${tagged}`;
     const attached = provider === "codex" ? chatPictures(dir, pictures) : [];
-    try { await s.agent.send(tagged, provider === "codex" ? String(model).replace(/^codex:?/, "") || undefined : model || undefined, { plan: plan || rulesOnly, economy, images: attached }); }
+    try { await s.agent.send(withFacts, provider === "codex" ? String(model).replace(/^codex:?/, "") || undefined : model || undefined, { plan: plan || rulesOnly, economy, images: attached }); }
     finally { s.busy = false; }
     return { chatId: chat.id };
   }

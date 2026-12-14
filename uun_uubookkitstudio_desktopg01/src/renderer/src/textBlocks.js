@@ -100,3 +100,6 @@ export function setPart(content, part, value) {
 
 /** The text of a uu5string without tags (for the label of a part, a search, a count of words). */
 export const plainText = (uu5) => String(uu5 ?? "").replace(/<uu5string\s*\/>/g, "").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/\s+/g, " ").trim();
+
+/** Whether a uu5string has any text: between tags or in a text attribute (uuBookKit writes a perex as <UU5.RichText.Block uu5string="…"/>). */
+export const hasText = (uu5) => Boolean(plainText(uu5) || textParts(uu5).some((p) => plainText(p.value)));

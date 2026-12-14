@@ -168,6 +168,7 @@ const SENT_REASON = {
   sectionChanged: t("sekce má nepublikované změny", "the section has unpublished changes"),
   notPublished: t("stránka nebo sekce ještě není v uuBookKit", "the page or section is not in uuBookKit yet"),
   orphaned: t("text komentáře už v sekci není", "the commented text is gone"),
+  object: t("komentář k obrázku či diagramu zůstává jen ve Studiu", "a comment on a picture or diagram stays in the studio only"),
   empty: t("komentář nemá text", "the comment has no text"),
 };
 
