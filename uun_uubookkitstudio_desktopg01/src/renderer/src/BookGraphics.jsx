@@ -7,6 +7,7 @@ import { Ico } from "@uun/uustudio-ui/ui.jsx";
 import { t } from "@uun/uustudio-ui/i18n.js";
 import { useBookImages } from "./useBookImages.js";
 import LogoDesigner from "./LogoDesigner.jsx";
+import PageTemplates from "./PageTemplates.jsx";
 import { themeOf, themeFromDesign, dominantColor, toHex, parseColor, fontColorFor } from "./bookTheme.js";
 
 const noAlt = (p) => !String(p.alt ?? "").trim();
@@ -151,8 +152,9 @@ function Pic({ src, img, alt }) {
   return <img src={shown} alt={alt ?? ""} loading="lazy" onError={() => setBroken(true)} />;
 }
 
-export default function BookGraphics({ dir, book, lang, onOpenPage, onAsk, canPublish = false, mutate = null }) {
+export default function BookGraphics({ dir, book, lang, page = null, onOpenPage, onAsk, onLookFromBooks = null, canPublish = false, mutate = null }) {
   const [designing, setDesigning] = useState(false);
+  const pageRow = page ? (book?.pages ?? []).find((p) => p.code === page) : null;
   const [pics, setPics] = useState(null);
   const [err, setErr] = useState(null);
   const load = useCallback(() => call("book:pictures", dir).then((p) => { setPics(p); setErr(null); }, (e) => setErr(e.message)), [dir]);
@@ -179,6 +181,17 @@ export default function BookGraphics({ dir, book, lang, onOpenPage, onAsk, canPu
         ? <LogoDesigner dir={dir} book={book} lang={lang} canPublish={canPublish} onAsk={onAsk} onClose={() => setDesigning(false)} />
         : <LogoCard dir={dir} name={bookName} onDesign={() => setDesigning(true)} />}
       {!designing && <ThemeCard dir={dir} name={bookName} theme={book?.book?.theme} mutate={mutate} />}
+      {/* the style of formatting from other books: the agent studies them and proposes rules of the look (Rules, "Look from a book") */}
+      {!designing && onLookFromBooks && (
+        <div className="cv-card bt-card">
+          <div className="gv-head"><b>{t("Styl formátování z jiných knih", "Formatting style from other books")}</b>
+            <button type="button" className="primary" style={{ marginLeft: "auto" }} onClick={onLookFromBooks}><Ico name="sparkle" />{t("Vybrat knihy", "Pick books")}</button>
+          </div>
+          <p className="mute bt-note">{t("Agent projde vybrané knihy (odkazem na uuBookKit nebo knihy ve Studiu), zjistí, jaké komponenty a nastavení používají pro který obsah a jak stavějí stránky, a navrhne z jejich společného stylu pravidla vzhledu. Rozdíly mezi knihami vám předloží k rozhodnutí; pravidla zapíše až podle vašeho výběru.", "The agent goes through the books you pick (a link to uuBookKit or books in Studio), finds which components and settings they use for which content and how they build pages, and proposes rules of the look from their common style. It puts the differences between the books to you; the rules are recorded only as you pick them.")}</p>
+        </div>
+      )}
+      {/* templates of how a page looks: the look of the book, not its content (they used to be among the materials) */}
+      {!designing && <PageTemplates dir={dir} page={pageRow ? page : null} pageName={pageRow ? lsiText(pageRow.name, lang) || page : ""} onAsk={onAsk} />}
 
       <div className="gv-bar">
         <b>{t("Obrázky v knize", "Pictures in the book")}</b>

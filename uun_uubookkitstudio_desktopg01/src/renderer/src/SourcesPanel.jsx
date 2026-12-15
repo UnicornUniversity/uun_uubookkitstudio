@@ -6,7 +6,6 @@ import { call, on, lsiText } from "./api.js";
 import { Ico, useToast } from "@uun/uustudio-ui/ui.jsx";
 import { t } from "@uun/uustudio-ui/i18n.js";
 import LinkPreview from "@uun/uustudio-ui/LinkPreview.jsx";
-import PageTemplates from "./PageTemplates.jsx";
 import DiagramShot from "./DiagramShot.jsx";
 
 /** A book of uuBookKit or a document of uuManagementKit: first the structure to pick pages from. */
@@ -112,7 +111,6 @@ export default function SourcesPanel({ dir, pages = [], lang, onOpenPage, page =
           ))}
         </ul>
       )}
-      <PageTemplates dir={dir} page={page && nameOf[page] ? page : null} pageName={nameOf[page] ?? ""} onAsk={onAsk} />
     </div>
   );
 }

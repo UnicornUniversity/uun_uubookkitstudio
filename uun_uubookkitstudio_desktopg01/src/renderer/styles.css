@@ -710,6 +710,12 @@ body[data-glass] #fsmode.on{background:var(--acc);color:#fff}
 #rules .rc-guide-row .field{flex:1;min-width:0}
 #rules .rc-guide-row.end{justify-content:flex-end}
 #rules .rc-guide-busy{display:flex;align-items:center;gap:8px}
+#rules .rc-looks{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:12px}
+#rules .rc-looks li{display:flex;align-items:center;gap:8px;padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
+#rules .rc-looks li .ico{width:14px;height:14px;flex:none;color:var(--mute)}
+#rules .rc-looks li.empty{border-style:dashed;background:none;justify-content:center}
+#rules .rc-looks li.error{border-color:color-mix(in srgb,#c62828 40%,var(--line))}
+#rules .rc-look-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* authors from Plus4U People (PersonPicker) */
 .ef-author{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:8px;align-items:center}
 .pp{position:relative}
@@ -2419,8 +2425,14 @@ body[data-glass] #bookreader .fsbtn.on{background:var(--acc);color:#fff}
 .bsv-tools{display:inline-flex;align-items:center;gap:0;margin-left:auto;flex:none}
 .bsv-tools .pv-cbtn .ico{width:14px;height:14px}
 .bsv-tools .pv-cbtn:disabled{visibility:hidden}
-.bsv .sv-head:focus-within .pv-cbtn,.bsv .pv-lesson>header:focus-within .pv-cbtn,.bsv .pv-items li:focus-within .pv-cbtn{opacity:1}
-.bsv .pv-lesson h4{display:flex;align-items:center;gap:7px;min-width:0}
+.bsv .sv-head:focus-within .pv-cbtn,.bsv .pv-items li:focus-within .pv-cbtn{opacity:1}
+.bsv .pv-lesson h4{display:flex;align-items:flex-start;gap:7px;min-width:0}
+.bsv .pv-lesson h4 .bsv-name{text-align:left;white-space:normal;overflow-wrap:anywhere}
+.bsv .pv-lesson h4>:first-child{margin-top:.45em}
+/* the tools of a card are in its footer: the name has the whole width; shown on hover or focus */
+.bsv .bsv-foot{display:flex;align-items:center;gap:8px;min-height:30px;padding-top:2px}
+.bsv .bsv-foot>span{flex:1;min-width:0}
+.bsv .pv-lesson:hover .bsv-foot .pv-cbtn,.bsv .bsv-foot:focus-within .pv-cbtn{opacity:1}
 .bsv-name{min-width:0;overflow:hidden;text-overflow:ellipsis}
 .bsv-hidden{display:inline-grid;place-items:center;color:var(--mute);flex:none}
 .bsv-hidden .ico{width:13px;height:13px}
@@ -2541,12 +2553,12 @@ body[data-glass] .bk-obj-btn { background: var(--glass-thick); -webkit-backdrop-
 .bk-pt .bk-pt-icon.on { background: color-mix(in srgb, var(--acc) 14%, transparent); }
 .bk-pt-short { display: none; }
 /* narrow page: the agent checks keep a short word next to their icon ("Jazyk", "Citace"), never an icon alone */
-@container (max-width: 560px) { .bk-pt-group .bk-pt-long { display: none; } .bk-pt-group .bk-pt-short { display: inline; } .bk-pt-group .bk-pt-btn { padding: 0 10px; } }
+@container (max-width: 1040px) { .bk-pt-group .bk-pt-long { display: none; } .bk-pt-group .bk-pt-short { display: inline; } .bk-pt-group .bk-pt-btn { padding: 0 10px; } }
 /* one row always: the comment of the page becomes a round icon next to the state, then the checks lose their words (tooltips stay) */
 .bk-pt > * { flex: none; }
 .bk-pt .grow { flex: 1 1 0; min-width: 0; }
 .bk-pt-note .ico { color: #b7791f; }
-@container (max-width: 680px) { .bk-pt-note > span { display: none; } .bk-pt-note { width: 30px; padding: 0; justify-content: center; } }
+@container (max-width: 1040px) { .bk-pt-note > span { display: none; } .bk-pt-note { width: 30px; padding: 0; justify-content: center; } }
 @container (max-width: 380px) { .bk-pt-group .bk-pt-short { display: none; } .bk-pt-group .bk-pt-btn { padding: 0 9px; } }
 .bk-pt-btn .ico { width: 15px; height: 15px; }
 .bk-pt-group .bk-pt-btn .ico { color: inherit; width: 16px; height: 16px; }
@@ -2583,7 +2595,8 @@ body[data-glass] .bk-obj-btn { background: var(--glass-thick); -webkit-backdrop-
 .bt-v{font-size:12px}
 .bt-dot{display:inline-block;width:11px;height:11px;border-radius:50%;vertical-align:-1px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.15)}
 .bt-note{margin:2px 0 0;font-size:12px}
-.bt-from select{max-width:220px}
+.bt-from select{flex:1 1 0;min-width:0;max-width:none}
+.bt-from .bt-url{flex-basis:100%}
 .bt-url{display:flex;gap:6px;flex:1 1 220px;min-width:0}
 .bt-url .field{flex:1;min-width:0}
 .bt-msg{margin:0;font-size:12px;color:var(--fg)}
@@ -2601,3 +2614,96 @@ body[data-glass] .bk-obj-btn { background: var(--glass-thick); -webkit-backdrop-
 /* zoomed in, the page scrolls sideways: its tools stay over the visible part, the bar of a section at its right edge */
 .bk-zoomed-in .bk-paper-zoom .bk-page-tools { position: sticky; left: var(--bk-pad, 0px); width: calc(var(--bk-vis, 100%) - 2 * var(--bk-pad, 0px)); box-sizing: border-box; z-index: 4; }
 .bk-zoomed-in .bk-paper-zoom .bk-section-bar { right: auto; left: calc(var(--bk-scroll, 0px) + var(--bk-vis, 0px) - 2 * var(--bk-pad, 0px)); transform: translateX(-100%); }
+
+/* the persona check of the review: the picked persona and its editor under the row */
+.bk-persona .bk-persona-desc { flex-basis: 100%; margin: 0; font-size: 12px; }
+.bk-persona-edit { flex-basis: 100%; display: flex; flex-direction: column; gap: 10px; }
+.bk-persona-edit fieldset { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; margin: 0; }
+.bk-persona-edit fieldset .link { align-self: flex-start; }
+.bk-persona-actions { display: flex; gap: 8px; align-items: center; }
+.bk-persona-actions .grow { flex: 1; }
+
+/* Publish as in uuCourseKit Studio: what goes (all changes / picked, unchanged too) and the tree to pick from */
+.pub-scope { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+.pub-full { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--fg); cursor: pointer; }
+.pub-full:has(input:disabled) { opacity: .6; cursor: default; }
+.pub-why { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--mute); }
+.pub-why > .ico { width: 15px; height: 15px; flex: none; }
+.pub-why.warn { color: #b9801f; }
+.pub-why .link { padding: 0; font-size: 12.5px; }
+.pub-done { display: flex; align-items: flex-start; gap: 10px; }
+.pub-done > .ico { color: var(--ok, #2e9d5b); width: 20px; height: 20px; flex: none; margin-top: 1px; }
+.pub-ghead { display: flex; align-items: center; gap: 10px; }
+.pub-ghead > b { flex: 1; }
+.pub-all { display: inline-flex; gap: 6px; }
+.pk-tree { list-style: none; margin: 6px 0 0; padding: 0; max-height: 420px; overflow: auto; }
+.pk-row { display: flex; align-items: center; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); cursor: pointer; }
+.pk-row .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pk-st { font-size: 11.5px; color: var(--mute); }
+.pk-st.create { color: var(--acc); }
+.pk-st.delete, .pk-st.conflict { color: #e5484d; }
+.pk-n { font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.pk-added { margin: 8px 0 0; font-size: 12.5px; }
+/* the shared data of the book (ShareData.jsx), as in uuCourseKit Studio */
+.sh-offer { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; border-color: color-mix(in srgb, var(--acc) 40%, transparent); background: color-mix(in srgb, var(--acc) 6%, var(--panel)); }
+.sh-offer .ico { width: 16px; height: 16px; color: var(--acc); flex: none; }
+.sh-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 6px 8px 6px 14px; box-shadow: none; }
+.sh-bar:not(.new):not(.err) { background: transparent; border-style: dashed; }
+.sh-bar.new { border-color: color-mix(in srgb, var(--acc) 45%, transparent); background: color-mix(in srgb, var(--acc) 7%, var(--panel)); }
+.sh-bar b { font-size: 13px; font-weight: 600; }
+.sh-bar .grow { flex: 1; min-width: 0; }
+.sh-status { font-size: 12.5px; min-width: 0; }
+.sh-bar.new .sh-status { color: #b07a10; }
+.sh-bar.err .sh-status { color: #e5484d; }
+.sh-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--line); }
+.sh-dot.ok { background: #2fa36b; } .sh-dot.todo { background: color-mix(in srgb, #e0a030 70%, transparent); } .sh-dot.new { background: var(--acc); } .sh-dot.err { background: #e5484d; }
+.sh-bar button { height: 30px !important; padding: 0 12px !important; font-size: 12.5px; }
+.sh-bar button.sh-quiet { background: none; border-color: transparent; color: var(--mute); }
+.sh-bar button.sh-quiet:not(:disabled):hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 6%, transparent); }
+/* handing unpublished changes to a colleague (ChangePack.jsx), as in uuCourseKit Studio */
+.hp-card { display: flex; flex-direction: column; gap: 10px; }
+.hp-card > .cv-row > .ico { flex: none; color: var(--acc); }
+.hp-sub { font-size: 12.5px; margin: 2px 0 0; }
+.hp-warn { color: #c27712; }
+.hp-form { display: flex; flex-direction: column; gap: 8px; }
+.hp-form textarea { width: 100%; resize: vertical; }
+#takedlg { width: min(760px, 92vw); }
+.tk-list { max-height: 55vh; overflow: auto; display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+.tk-conf { border: 1px solid color-mix(in srgb, #d98a1c 45%, transparent); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.tk-row { display: flex; align-items: center; gap: 10px; padding: 4px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.tk-ch { font-size: 11.5px; padding: 1px 7px; border-radius: 6px; background: color-mix(in srgb, var(--fg) 7%, transparent); }
+.tk-ch.added { background: color-mix(in srgb, #2fa36b 16%, transparent); } .tk-ch.removed { background: color-mix(in srgb, #e5484d 14%, transparent); }
+.tr-inl { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; }
+/* the review bar never runs out to the left under the structure panel: it starts on the left (the spacer pushes the checks right),
+   with four agent checks the short labels come in sooner, the state as an icon when even that is too wide; what is left scrolls */
+.bk-pt { justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
+.bk-pt::-webkit-scrollbar { display: none; }
+@container (max-width: 640px) { .bk-pt-state .bk-pt-long, .bk-pt-state .bk-pt-short { display: none; } .bk-pt-state { width: 30px; padding: 0; justify-content: center; } }
+@container (max-width: 520px) { .bk-pt-group .bk-pt-short { display: none; } .bk-pt-group .bk-pt-btn { padding: 0 9px; } }
+/* the comment card, calm: the delete and "more" icons without frames, only on the active card or on hover; the object it is about as one
+   quiet line; the actions as text (Agent on the left, Resolve on the right), the reply field without a resize grip */
+.bk-card-head { min-height: 22px; }
+.bk-card-head .icon.sm { width: 22px; height: 22px; border: 0 !important; background: none !important; box-shadow: none !important; color: var(--mute); opacity: 0; transition: opacity .12s; }
+.bk-card-head .icon.sm .ico { width: 14px; height: 14px; }
+.bk-card.bk-active .bk-card-head .icon.sm, .bk-card:hover .bk-card-head .icon.sm { opacity: .6; }
+.bk-card-head .icon.sm:hover { opacity: 1 !important; color: var(--fg); background: color-mix(in srgb, var(--fg) 7%, transparent) !important; }
+.bk-card-head .bk-del:hover { color: #d04040; }
+.bk-card-head > .ico { width: 14px; height: 14px; }
+.bk-card-obj { display: block; font-size: 12px; font-style: normal; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 2px 0 0; }
+.bk-card .bk-reply textarea { resize: none; min-height: 32px; font-size: 12.5px; }
+.bk-card-actions { margin-top: 4px; }
+.bk-card-actions .link, .bk-card-actions .bk-resolve { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px !important; border: 0 !important; border-radius: 7px; background: none !important; box-shadow: none !important; color: var(--mute); font-size: 12px; text-decoration: none; cursor: pointer; }
+.bk-card-actions .link:hover, .bk-card-actions .bk-resolve:hover { color: var(--fg); background: color-mix(in srgb, var(--fg) 6%, transparent) !important; }
+.bk-card-actions .bk-resolve { color: #1f7a42; font-weight: 600; }
+.bk-card-actions .bk-resolve:hover { color: #1f7a42; background: #e8f6ee !important; }
+.bk-card-actions .ico { width: 13px; height: 13px; }
+/* the previous / next page next to the crumbs */
+.cv-crumbs .grow { flex: 1; }
+.cv-crumbs ol { flex: 1; }
+.bk-pager { display: inline-flex; align-items: center; gap: 2px; flex: none; margin-left: auto; }
+.bk-pager-btn { width: 28px; height: 28px; display: inline-grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--mute); cursor: pointer; }
+.bk-pager-btn:not(:disabled):hover { background: color-mix(in srgb, var(--fg) 7%, transparent); color: var(--fg); }
+.bk-pager-btn:disabled { opacity: .35; cursor: default; }
+.bk-pager-btn .ico { width: 16px; height: 16px; }
+.bk-pager-next .ico { transform: scaleX(-1); }
+.bk-pager-pos { font-size: 12px; min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }

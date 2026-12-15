@@ -24,7 +24,7 @@ import { styleOfProject, styleOfRemote, styleToTake } from "./bookStyle.mjs";
 import { createLogoModels, courseLogos, bookLogos } from "./logoModels.mjs";
 import { entityMap, keyOf, normalizeWorkspace } from "./bookModel/normalize.mjs";
 import { pull, localChanges } from "./sync/pull.mjs";
-import { preparePublish, planPublish, publish as runPublish, takeRemote } from "./sync/publish.mjs";
+import { preparePublish, planPublish, publish as runPublish, takeRemote, scopePlan, planTree } from "./sync/publish.mjs";
 import { planComments, sendComments } from "./sync/sendComments.mjs";
 import { copyToBook } from "./sync/copyToBook.mjs";
 import { readTranslations, recordTranslation, remapTranslations, readGlossary, setGlossaryTerm } from "./translations.mjs";
@@ -33,12 +33,15 @@ import { createBookChanges } from "./bookChanges.mjs";
 import { createAnnotations, sectionText } from "./annotations.mjs";
 import { replaceAnchored } from "../renderer/src/anchors.js";
 import { bookImage } from "./bookImages.mjs";
-import { bookRefs } from "../renderer/src/bookRefs.js";
+import { bookRefs, captionWithoutCode } from "../renderer/src/bookRefs.js";
 import { dictionaryEntry, refreshDictionary } from "./bookDictionary.mjs";
 import { bookPictures } from "./bookPictures.mjs";
 import { courseTarget, previewCourse, downloadCourse, NO_BRANCH } from "./courseSource.mjs";
 import { saveFigures, removeFigures, figuresForAgent, readFigures, diagramTag } from "./sourceFigures.mjs";
 import { readNotesFile, setNoteFile, clearNotesFile, importNotes } from "./notes.mjs";
+import { readPersonas, writePersonas } from "./personas.mjs";
+import { packState, uploadPack, planPack, takePack, dismissPack, markPackPublished } from "./changePack.mjs";
+import { shareState, uploadShared, downloadShared, autoTakeShared, dismissShared } from "./bookShare.mjs";
 import { saveBookLogo, readBookLogo } from "./bookLogo.mjs";
 import { startDesign, designForWindow, patchDesign, setPicture, removePicture, importPlus4uSettings, saveRendered, SIZES as LOGO_SIZES, readDesign, colorsOf } from "./bookLogoDesign.mjs";
 import { addAssetFile, assetUrl, imageTag, readAsset, downloadImages, saveAsset as saveAssetBuf } from "./bookAssets.mjs";
@@ -73,13 +76,26 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     busy.add(dir);
     try { return await fn(); } finally { busy.delete(dir); }
   }
-  async function replan(dir, resolutions) {
+  /** The name of the book in its first language (the file name of the shared data). */
+  const lsiName = (v) => (v && typeof v === "object" ? Object.values(v).find(Boolean) ?? "" : String(v ?? ""));
+  /** The shared data came in: the windows read the rules, materials, comments and notes again. */
+  const sharedChanged = (dir) => { for (const ev of ["rules:changed", "sources:changed", "annotations:changed", "notes:changed"]) emit(ev, { dir, pages: ["*"] }); };
+  async function replan(dir, resolutions, opts = prepared.get(dir)?.opts) {
     const p = prepared.get(dir);
     if (!p) throw new Error("Nejdřív připravte publikaci.");
     const [local, remoteJson] = await Promise.all([readModel(dir), readRemote(dir)]);
-    const plan = planPublish({ local, remote: p.remote, base: remoteJson?.entities ?? {}, resolutions });
-    prepared.set(dir, { ...p, plan, resolutions });
-    return planView(plan);
+    const plan = planPublish({ local, remote: p.remote, base: remoteJson?.entities ?? {}, resolutions, full: Boolean(opts?.full) });
+    return keepPlan(dir, { ...p, plan, local, resolutions }, opts);
+  }
+  /**
+   * What to publish, as in uuCourseKit Studio: all changes, or (`full`) the unchanged sections too, and all of it or (`only`: the picked
+   * parts "page/<code>" | "book") a part. Kept as the plan `publish:run` sends; → the view of it with the tree to pick from.
+   */
+  function keepPlan(dir, p, opts = {}) {
+    const o = { full: Boolean(opts?.full), only: Array.isArray(opts?.only) ? opts.only.map(String) : null };
+    const scoped = o.only ? scopePlan(p.plan, o.only, p.local) : { plan: p.plan, added: [], selected: null };
+    prepared.set(dir, { ...p, opts: o, scoped: scoped.plan });
+    return { ...planView(scoped.plan), tree: planTree(p.plan, p.local), added: scoped.added, selected: scoped.selected, full: o.full, total: p.plan.items.length };
   }
   /** The plan as the window shows it: no content of the remote model, conflicts with both texts. */
   const planView = (plan) => ({ items: plan.items, conflicts: plan.conflicts, incoming: plan.incoming, blocked: plan.blocked, summary: plan.summary });
@@ -178,6 +194,19 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
    * here } or { url: a link to a uuBookKit book }; `take` = ["theme", "logo"] (both by default). The theme is a change of the book
    * (undo, journal, published with updateBook); the logo design changes in .studio/logo. Returns { name, theme, logo }.
    */
+  /** A sample book for rules of the look (look:* of the dialog, look_add of the agent): a link to uuBookKit or a book here. */
+  const lookFromBook = async (dir, { url = null, book = null, pages = null } = {}) => {
+    if (url) {
+      const u = String(url).trim(), base = linkKind(u) === "bookkit" ? bookBase(u) : null;
+      if (!base) throw new Error(L("Vzhled lze převzít z odkazu na knihu uuBookKit (…/uu-bookkit-maing01/…).", "The look is taken from a link to a uuBookKit book (…/uu-bookkit-maing01/…)."));
+      const only = Array.isArray(pages) && pages.length ? pages.map(String).slice(0, 2000) : null;
+      const sample = await sampleFromBook(uuAppGet(base), { only });
+      return saveLook(dir, { ...sample, url: u, from: { kind: "bookkit" } });
+    }
+    const src = book ?? dir;
+    const sample = sampleFromModel(await readModel(src));
+    return saveLook(dir, { ...sample, title: sample.title || path.basename(src), from: { kind: "book", book: path.basename(src) } });
+  };
   const styleFromBook = async (dir, from = {}, take = ["theme", "logo"], journal = null) => {
     let src;
     if (from.url) {
@@ -201,7 +230,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     if (!out.theme && !out.logo) throw new Error(L(`Kniha „${src.name}“ nemá nastavené barvy ani logo, ze kterého by šly převzít.`, `The book “${src.name}” has no colours or logo to take them from.`));
     return out;
   };
-  const sessions = agents ?? createAgentSessions({ emit, changes, root, annotations, images, appDir: userDataDir, modelLabel, templates, logoModels, styleFromBook });
+  const sessions = agents ?? createAgentSessions({ emit, changes, root, annotations, images, appDir: userDataDir, modelLabel, templates, logoModels, styleFromBook, lookFromBook });
 
   /** GET of a uuCmd of any Plus4U application with the author's token (materials from uuBookKit / uuManagementKit). */
   const uuAppGet = (base) => async (cmd, params = {}) => {
@@ -526,6 +555,8 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
         // the dictionary entries the pages quote, for the quotations offline (a failure keeps what was kept)
         try { emit("pull:progress", { dir, step: "dictionary" }); r.dictionary = await refreshDictionary(dir, bookRefs(await readModel(dir)).quotations, c); } catch (e) { r.dictionaryError = e.message; }
         try { r.logo = await saveBookLogo(dir, c); } catch (e) { r.logoError = e.message; }
+        // the shared data of the other authors (rules, materials, comments) comes along when it loses nothing here
+        try { emit("pull:progress", { dir, step: "share" }); r.share = await autoTakeShared(dir, c); if (r.share.taken) sharedChanged(dir); } catch (e) { r.share = { error: e.message }; }
         emit("pull:progress", { dir, step: "done" });
         emit("book:changed", { dir, keys: [] });
         return r;
@@ -535,14 +566,16 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
      * Reads uuBookKit and compares it with the working copy: what the publish would do (items), conflicts to decide, what came in
      * uuBookKit meanwhile, what cannot be published. `resolutions` { key: "mine" } keeps conflicts decided for the local version.
      */
-    "publish:prepare": async (dir, resolutions = {}) => {
+    "publish:prepare": async (dir, resolutions = {}, opts = {}) => {
       dir = await inRoot(dir);
       return exclusive(dir, "prepare", async () => {
         const project = await readProject(dir);
-        const r = await preparePublish({ dir, client: client(project.book.baseUri), resolutions, onProgress: (p) => emit("publish:progress", { dir, phase: "prepare", ...p }) });
-        prepared.set(dir, { ...r, resolutions });
+        // captions without a code (written before the studio gave them one) get it now: uuBookKit numbers them and builds its indexes by it
+        const model = await readModel(dir);
+        for (const s of Object.values(model.section ?? {})) if (captionWithoutCode(s.content)) await changes.mutate(dir, "updateSection", s.page, s.code, s.content);
+        const r = await preparePublish({ dir, client: client(project.book.baseUri), resolutions, full: Boolean(opts?.full), onProgress: (p) => emit("publish:progress", { dir, phase: "prepare", ...p }) });
         emit("publish:progress", { dir, step: "done" });
-        return planView(r.plan);
+        return keepPlan(dir, { ...r, resolutions }, opts);
       });
     },
     /** A conflict (or an incoming change) taken from uuBookKit into the working copy; → the new plan. */
@@ -557,23 +590,28 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       return replan(dir, p.resolutions);
     },
     /** The plan again over the uuBookKit state read by publish:prepare (after a decision): `resolutions` { key: "mine" }. */
-    "publish:replan": async (dir, resolutions = {}) => replan(await inRoot(dir), resolutions),
+    "publish:replan": async (dir, resolutions = {}, opts) => replan(await inRoot(dir), resolutions, opts),
     /** Publishes the plan prepared last (the one the author saw). */
     "publish:run": async (dir) => {
       dir = await inRoot(dir);
       const p = prepared.get(dir);
       if (!p) throw new Error("Nejdřív připravte publikaci.");
-      if (p.plan.conflicts.length) throw new Error("Nejdřív rozhodněte konflikty.");
+      const plan = p.scoped ?? p.plan; // the part the author picked, or all of it
+      if (plan.conflicts.length) throw new Error("Nejdřív rozhodněte konflikty.");
       prepared.delete(dir);
       return exclusive(dir, "publish", async () => {
         const project = await readProject(dir);
         const r = await runPublish({
-          dir, client: client(project.book.baseUri), plan: p.plan, by: await whoAmI(),
+          dir, client: client(project.book.baseUri), plan, by: await whoAmI(),
           onProgress: (x) => emit("publish:progress", { dir, phase: "run", ...x }),
           onRemap: async (map) => { await annotations.remap(dir, map); await remapTranslations(dir, map); },
         });
         changes.history.clear(dir); // undo would write back what is in uuBookKit now
         await reanchorAll(dir);
+        // the shared data goes to the book with every publish (only when it changed); another author's newer data is not overwritten
+        try { const ok = !r.failed.length || r.done > 0; if (ok) r.share = await uploadShared(dir, client(project.book.baseUri), { bookName: lsiName((await readModel(dir)).book?.name), by: await whoAmI() }); } catch (e) { r.share = { error: e.message }; }
+        // the changes a colleague handed over and this author took and published: the colleague sees they are published
+        try { if (!r.failed.length) await markPackPublished(dir, client(project.book.baseUri), { by: await whoAmI() }); } catch { /* only a mark */ }
         emit("book:changed", { dir, keys: [] });
         emit("journal:changed", { dir });
         return r;
@@ -683,6 +721,47 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     "notes:get": async (dir) => (await readNotesFile(await inRoot(dir))).notes,
     "notes:set": async (dir, key, text, meta) => { dir = await inRoot(dir); const r = await setNoteFile(dir, String(key), text, meta, await whoAmI()); emit("notes:changed", { dir }); return r; },
     "notes:clear": async (dir, keys) => { dir = await inRoot(dir); const r = await clearNotesFile(dir, Array.isArray(keys) ? keys.map(String) : null); emit("notes:changed", { dir }); return r; },
+    // ---- the shared data of the book (bookShare.mjs): rules, materials, comments… as one binary of the book in uuBookKit
+    "share:state": async (dir) => { dir = await inRoot(dir); const project = await readProject(dir); return shareState(dir, client(project.book.baseUri)); },
+    "share:upload": async (dir, opts = {}) => {
+      dir = await inRoot(dir);
+      const project = await readProject(dir);
+      return uploadShared(dir, client(project.book.baseUri), { bookName: lsiName((await readModel(dir)).book?.name), by: await whoAmI(), force: Boolean(opts?.force) });
+    },
+    "share:download": async (dir, opts = {}) => {
+      dir = await inRoot(dir);
+      const project = await readProject(dir);
+      const r = await downloadShared(dir, client(project.book.baseUri), { force: Boolean(opts?.force) });
+      if (r.ok) { await reanchorAll(dir); sharedChanged(dir); }
+      return r;
+    },
+    // ---- unpublished changes handed to a colleague, who reviews and publishes them (changePack.mjs), as one binary of the book
+    "changes:packState": async (dir) => { dir = await inRoot(dir); const project = await readProject(dir); return packState(dir, client(project.book.baseUri)); },
+    "changes:packUpload": async (dir, { note = "" } = {}) => {
+      dir = await inRoot(dir);
+      const project = await readProject(dir), c = client(project.book.baseUri), by = await whoAmI();
+      const r = await uploadPack(dir, c, { from: by, note });
+      // the comments and rules go along, so the colleague reviews with them
+      try { r.share = await uploadShared(dir, c, { bookName: lsiName((await readModel(dir)).book?.name), by }); } catch (e) { r.share = { error: e.message }; }
+      return r;
+    },
+    "changes:packPlan": async (dir) => { dir = await inRoot(dir); const project = await readProject(dir); return planPack(dir, client(project.book.baseUri)); },
+    "changes:packTake": async (dir, resolutions = {}) => {
+      dir = await inRoot(dir);
+      if (busy.has(dir)) throw new Error("S knihou se právě synchronizuje (stahování nebo publikace).");
+      const project = await readProject(dir);
+      prepared.delete(dir);
+      const r = await takePack(dir, client(project.book.baseUri), resolutions && typeof resolutions === "object" ? resolutions : {});
+      changes.history.clear(dir);
+      await reanchorAll(dir);
+      emit("book:changed", { dir, keys: [] });
+      return r;
+    },
+    "changes:packDismiss": async (dir) => { dir = await inRoot(dir); const project = await readProject(dir); return dismissPack(dir, client(project.book.baseUri)); },
+    "share:dismiss": async (dir) => { dir = await inRoot(dir); const project = await readProject(dir); return dismissShared(dir, client(project.book.baseUri)); },
+    // the readers the agent plays in the persona check of the review (personas.mjs)
+    "personas:get": async (dir) => readPersonas(await inRoot(dir)),
+    "personas:set": async (dir, v) => writePersonas(await inRoot(dir), v ?? {}),
     "notes:import": async (dir, notes) => { dir = await inRoot(dir); const r = await importNotes(dir, notes); emit("notes:changed", { dir }); return r; },
     // ---- templates of how a page looks (all books)
     "templates:list": async () => templates.list(),
@@ -694,20 +773,9 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     "templates:remove": async (id) => templates.remove(String(id)),
     // ---- the look of a sample book (rules of formatting): its pages kept as uu5strings in .studio/looks of the project
     "look:list": async (dir) => listLooks(await inRoot(dir)),
-    "look:fromLink": async (dir, url, pages) => {
-      const d = await inRoot(dir), u = String(url ?? "").trim();
-      const base = linkKind(u) === "bookkit" ? bookBase(u) : null;
-      if (!base) throw new Error(L("Vzhled lze převzít z odkazu na knihu uuBookKit (…/uu-bookkit-maing01/…).", "The look is taken from a link to a uuBookKit book (…/uu-bookkit-maing01/…)."));
-      const only = Array.isArray(pages) && pages.length ? pages.map(String).slice(0, 2000) : null;
-      const sample = await sampleFromBook(uuAppGet(base), { only });
-      return saveLook(d, { ...sample, url: u, from: { kind: "bookkit" } });
-    },
+    "look:fromLink": async (dir, url, pages) => lookFromBook(await inRoot(dir), { url, pages }),
     /** `other` = a book here (a folder of a project), or none for this book. */
-    "look:fromProject": async (dir, other) => {
-      const d = await inRoot(dir), src = other ? await inRoot(other) : d;
-      const sample = sampleFromModel(await readModel(src));
-      return saveLook(d, { ...sample, title: sample.title || path.basename(src), from: { kind: "book", book: path.basename(src) } });
-    },
+    "look:fromProject": async (dir, other) => { const d = await inRoot(dir); return lookFromBook(d, { book: other ? await inRoot(other) : d }); },
     // ---- materials of the book (sources/ of the project)
     "sources:list": async (dir) => listSources(await inRoot(dir)),
     "sources:addFiles": async (dir) => addFiles(await inRoot(dir), await pickFiles()),

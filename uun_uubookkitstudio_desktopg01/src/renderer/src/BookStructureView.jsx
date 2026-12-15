@@ -77,7 +77,6 @@ function PageCard({ rows, r, lang, mutate, onOpenPage }) {
       <header>
         <span className="pv-num">{r.num}</span>
         <h4><PageLink r={r} lang={lang} onOpenPage={onOpenPage} /></h4>
-        <Tools rows={rows} r={r} mutate={mutate} lang={lang} />
       </header>
       {under.length > 0 && (
         <ul className="pv-items">
@@ -90,7 +89,11 @@ function PageCard({ rows, r, lang, mutate, onOpenPage }) {
           ))}
         </ul>
       )}
-      <footer className="mute">{[plural(r.sections ?? 0, ...SECTIONS), under.length && plural(under.length, ...SUBPAGES), under.length && tr(`celkem ${plural(sections, ...SECTIONS)}`, `${plural(sections, ...SECTIONS)} in all`)].filter(Boolean).join(" · ")}</footer>
+      <footer className="mute bsv-foot">
+        <span>{[plural(r.sections ?? 0, ...SECTIONS), under.length && plural(under.length, ...SUBPAGES), under.length && tr(`celkem ${plural(sections, ...SECTIONS)}`, `${plural(sections, ...SECTIONS)} in all`)].filter(Boolean).join(" · ")}</span>
+        {/* the tools in the footer: the name of the page has the whole width of the card */}
+        <Tools rows={rows} r={r} mutate={mutate} lang={lang} />
+      </footer>
     </article>
   );
 }

@@ -300,11 +300,17 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
 }
 
 function Draft({ draft, top, setDraft, onSave, onCancel }) {
-  const ref = useRef(null);
-  useEffect(() => { ref.current?.focus(); }, []);
+  const ref = useRef(null), cardRef = useRef(null);
+  // the card gets its place in the margin only after it renders (the layout effect of the margin): focus without the jump of the
+  // browser to where it was first, then bring the whole card into view, so the author can write at once without scrolling to it
+  useEffect(() => {
+    ref.current?.focus({ preventScroll: true });
+    const id = requestAnimationFrame(() => cardRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }));
+    return () => cancelAnimationFrame(id);
+  }, [top]);
   const key = (e) => { if (e.key === "Escape") onCancel(); if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); onSave(); } };
   return (
-    <div className="bk-card bk-active bk-draft" data-top={top}>
+    <div className="bk-card bk-active bk-draft" data-top={top} ref={cardRef}>
       <div className="bk-quote">{draft.target ? <span className="bk-objname"><Ico name="layers" /> {objectName(draft.target, uiLang)}</span> : `„${draft.anchor.exact}“`}</div>
       {draft.kind === "suggestion" && <textarea ref={ref} className="bk-repl" rows={2} value={draft.replacement} aria-label={t("Nový text", "New text")} onChange={(e) => setDraft({ ...draft, replacement: e.target.value })} onKeyDown={key} />}
       <textarea ref={draft.kind === "suggestion" ? null : ref} rows={2} value={draft.body} placeholder={draft.kind === "suggestion" ? t("Proč (nepovinné)", "Why (optional)") : t("Komentář… (@agent pošle otázku agentovi)", "Comment… (@agent asks the agent)")} onChange={(e) => setDraft({ ...draft, body: e.target.value })} onKeyDown={key} />
@@ -350,9 +356,10 @@ function Card({ a, dir, labels, top, active, setActive, onAsk, orphan = false, m
           {a.kind !== "suggestion" && <div className="bk-card-colors">{COLORS.map((c) => <button key={c} type="button" className={`bk-dot bk-c-${c}${a.color === c ? " on" : ""}`} title={labelOf(labels, c)} onClick={() => { setMenu(false); set({ color: a.color === c && a.kind !== "highlight" ? null : c }); }} />)}</div>}
           {a.kind === "comment" && <button type="button" className="link" onClick={() => { setMenu(false); set({ kind: "task" }); }}>{t("Udělat z toho úkol", "Make it a task")}</button>}
           {a.kind === "task" && <button type="button" className="link" onClick={() => { setMenu(false); set({ kind: "comment" }); }}>{t("Jen komentář", "Just a comment")}</button>}
+          {onAsk && <button type="button" className="link" title={t("Poslat vlákno agentovi", "Send the thread to the agent")} onClick={() => { setMenu(false); onAsk(a, reply.trim() || null); }}><Ico name="sparkle" /> {t("Poslat agentovi", "Send to the agent")}</button>}
         </div>
       )}
-      {onObject(a) && <div className={`bk-quote bk-objname${orphan ? " bk-gone" : ""}`} title={orphan ? t("Objekt už v sekci není", "The object is no longer in the section") : undefined}><Ico name="layers" /> {objectName(a.target, uiLang)}</div>}
+      {onObject(a) && <div className={`bk-quote bk-objname bk-card-obj${orphan ? " bk-gone" : ""}`} title={orphan ? t("Objekt už v sekci není", "The object is no longer in the section") : objectName(a.target, uiLang)}>{objectName(a.target, uiLang)}</div>}
       {quote && <div className={`bk-quote${orphan ? " bk-gone" : ""}`} title={orphan ? t("Text, ke kterému se vztahuje, už na stránce není", "Its text is no longer on the page") : undefined}>„{quote.length > 140 ? `${quote.slice(0, 140)}…` : quote}“</div>}
       {a.kind === "suggestion" && <div className="bk-sugg"><del>{quote}</del> <ins>{a.replacement}</ins></div>}
       {msgs.map((m) => (
@@ -374,11 +381,10 @@ function Card({ a, dir, labels, top, active, setActive, onAsk, orphan = false, m
             <textarea rows={1} value={reply} placeholder={t("Odpovědět… (@agent)", "Reply… (@agent)")} onChange={(e) => setReply(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }} />
           </div>
           <div className="bk-card-actions">
-            {onAsk && <button type="button" className="link" title={t("Poslat vlákno agentovi", "Send the thread to the agent")} onClick={() => onAsk(a, reply.trim() || null)}><Ico name="sparkle" /> {t("Agent", "Agent")}</button>}
             <span className="grow" />
             {reply.trim() && <button type="button" onClick={send}>{t("Odpovědět", "Reply")}</button>}
             {a.kind !== "suggestion" && (isOpen(a)
-              ? <button type="button" onClick={() => set({ status: "resolved" })}><Ico name="check" /> {t("Vyřešit", "Resolve")}</button>
+              ? <button type="button" className="bk-resolve" onClick={() => set({ status: "resolved" })}><Ico name="check" /> {t("Vyřešit", "Resolve")}</button>
               : <button type="button" onClick={() => set({ status: "open" })}>{t("Znovu otevřít", "Reopen")}</button>)}
             {a.kind === "suggestion" && !isOpen(a) && <button type="button" onClick={() => set({ status: "open" })}>{t("Znovu otevřít", "Reopen")}</button>}
           </div>
@@ -389,7 +395,7 @@ function Card({ a, dir, labels, top, active, setActive, onAsk, orphan = false, m
 }
 
 /** All annotations of the book: filters, counts, a click opens the page at the annotation. */
-export function ReviewPanel({ ann, pages, lang, onOpen, onBookReview = null, onBookCitationCheck = null }) {
+export function ReviewPanel({ ann, pages, lang, onOpen, onBookReview = null, onBookCitationCheck = null, onBookFactCheck = null, onBookPersonaCheck = null, personas = null, onPersonas = null }) {
   const [status, setStatus] = useState("open");
   const [kind, setKind] = useState("");
   const [color, setColor] = useState("");
@@ -426,6 +432,14 @@ export function ReviewPanel({ ann, pages, lang, onOpen, onBookReview = null, onB
           <button type="button" className="secondary" onClick={onBookCitationCheck}>{t("Zkontroluj citace", "Check citations")}</button>
         </div>
       )}
+      {onBookFactCheck && (
+        <div className="bk-bookrev">
+          <Ico name="check" />
+          <span className="grow">{t("Věcná kontrola: agent ověří tvrzení, čísla, verze norem, data a definice proti materiálům knihy a internetu. Nepravdy, zastaralé, nepřesné a rozporné údaje zapíše jako komentáře a návrhy úprav se znakem ⚑. Knihu nemění.", "Fact review: the agent verifies the statements, numbers, versions of standards, dates and definitions against the materials of the book and the internet. False, outdated, imprecise and contradictory facts become comments and suggested edits marked ⚑. It does not change the book.")}</span>
+          <button type="button" className="secondary" onClick={onBookFactCheck}>{t("Zkontroluj fakta", "Check the facts")}</button>
+        </div>
+      )}
+      {onBookPersonaCheck && personas && <PersonaCheck personas={personas} onPersonas={onPersonas} onRun={onBookPersonaCheck} />}
       <div className="bk-review-filters">
         <div className="seg">{[["open", t("Otevřené", "Open")], ["closed", t("Uzavřené", "Closed")], ["all", t("Vše", "All")]].map(([k, l]) => <button key={k} type="button" className={status === k ? "on" : ""} onClick={() => setStatus(k)}>{l}</button>)}</div>
         <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label={t("Druh", "Kind")}>
@@ -455,6 +469,50 @@ export function ReviewPanel({ ann, pages, lang, onOpen, onBookReview = null, onB
           ))}
         </section>
       ))}
+    </div>
+  );
+}
+
+/**
+ * The persona check of the book (as in uuCourseKit Studio): the agent reads the pages as a reader and says how hard or easy they are and
+ * what is missing. The persona is picked here (the active one is used by the button on a page too) and the personas can be edited.
+ */
+function PersonaCheck({ personas, onPersonas, onRun }) {
+  const [edit, setEdit] = useState(null); // the list being edited
+  const toast = useToast();
+  const active = personas.active ?? "";
+  const pick = (id) => onPersonas?.({ ...personas, active: id || null }).catch((e) => toast(e.message, { err: true }));
+  const save = () => onPersonas?.({ active: personas.active, list: edit }).then(() => setEdit(null), (e) => toast(e.message, { err: true }));
+  const field = (i, k, v) => setEdit((l) => l.map((p, j) => (j === i ? { ...p, [k]: v } : p)));
+  const current = personas.list.find((p) => p.id === active);
+  return (
+    <div className="bk-bookrev bk-persona">
+      <Ico name="user" />
+      <span className="grow">{t("Kontrola personou: agent si stránky přečte jako zvolený čtenář a řekne, co je pro něj těžké, co zbytečně lehké a co mu chybí (definice, příklady, předpoklady). Nálezy a celkové hodnocení obtížnosti 1–5 zapíše jako komentáře se znakem 👤. Knihu nemění.", "Persona check: the agent reads the pages as the chosen reader and says what is hard for them, what is needlessly easy and what they miss (definitions, examples, prerequisites). Findings and an overall difficulty 1–5 become comments marked 👤. It does not change the book.")}</span>
+      <select value={active} onChange={(e) => pick(e.target.value)} aria-label={t("Persona", "Persona")}>
+        <option value="">{t("Čtenář podle pravidel knihy", "The reader of the rules of the book")}</option>
+        {personas.list.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+      </select>
+      {onPersonas && <button type="button" className="secondary" onClick={() => setEdit(edit ? null : personas.list.map((p) => ({ ...p })))}>{edit ? t("Zavřít", "Close") : t("Upravit persony", "Edit personas")}</button>}
+      <button type="button" className="secondary" onClick={() => onRun(active || null)}>{t("Přečíst knihu personou", "Read the book as the persona")}</button>
+      {!edit && current && <p className="mute bk-persona-desc">{current.background}{current.goal ? ` ${t("Cíl", "Goal")}: ${current.goal}` : ""}</p>}
+      {edit && (
+        <div className="bk-persona-edit">
+          {edit.map((p, i) => (
+            <fieldset key={p.id ?? i}>
+              <input value={p.name} placeholder={t("Název persony", "Name of the persona")} onChange={(e) => field(i, "name", e.target.value)} />
+              <textarea rows={3} value={p.background} placeholder={t("Co čtenář zná a umí (vzdělání, zkušenosti, co nezná)", "What the reader knows (education, experience, what they do not know)")} onChange={(e) => field(i, "background", e.target.value)} />
+              <input value={p.goal} placeholder={t("Co od knihy chce", "What they want from the book")} onChange={(e) => field(i, "goal", e.target.value)} />
+              <button type="button" className="link" onClick={() => setEdit((l) => l.filter((_, j) => j !== i))}><Ico name="trash" /> {t("Odebrat", "Remove")}</button>
+            </fieldset>
+          ))}
+          <div className="bk-persona-actions">
+            <button type="button" className="secondary" onClick={() => setEdit((l) => [...l, { id: `p${Date.now().toString(36)}`, name: "", background: "", goal: "" }])}><Ico name="plus" /> {t("Přidat personu", "Add a persona")}</button>
+            <span className="grow" />
+            <button type="button" className="primary" onClick={save}>{t("Uložit", "Save")}</button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

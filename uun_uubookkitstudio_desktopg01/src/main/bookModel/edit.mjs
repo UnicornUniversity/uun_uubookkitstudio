@@ -2,11 +2,21 @@
 // and returns what it made (a code); bookChanges.mjs writes only the entities that changed, records undo and the journal.
 // New pages and sections get local ids (local:<12 hex>) until the publish gives them their codes in uuBookKit.
 import { cleanTheme } from "../../renderer/src/bookTheme.js";
+import { codeCaptions } from "../../renderer/src/bookRefs.js";
 import { randomBytes } from "node:crypto";
 import { PAGE_STATES } from "./schemas.mjs";
 
 export const newLocalId = () => `local:${randomBytes(6).toString("hex")}`;
 const EMPTY = "<uu5string/>";
+/**
+ * A caption without a code gets one (hexa32, as uuBookKit writes it): uuBookKit numbers captions and builds its indexes by it. The codes
+ * the section had and the new text lost are given back first, in order, so an editor that sends the text without them keeps them.
+ */
+function withCaptionCodes(content, before = "") {
+  const codesIn = (t) => [...String(t ?? "").matchAll(/<UuBookKit\.References\.Caption\b[^>]*?\scode\s*=\s*\\*"([0-9a-f]{32})\\*"/g)].map((m) => m[1]);
+  const kept = new Set(codesIn(content)), free = codesIn(before).filter((c) => !kept.has(c));
+  return codeCaptions(content, () => free.shift() ?? randomBytes(16).toString("hex"));
+}
 
 function pageOf(model, code) {
   const p = model.page[code];
@@ -99,7 +109,7 @@ export function removePage(model, code) {
 /** A new section of a page at `index` (the end when missing). */
 export function addSection(model, page, { content = EMPTY, index } = {}) {
   const p = pageOf(model, page), code = newLocalId();
-  model.section[`${page}/${code}`] = { page, code, content };
+  model.section[`${page}/${code}`] = { page, code, content: withCaptionCodes(content) };
   p.sectionOrderList.splice(index ?? p.sectionOrderList.length, 0, code);
   return code;
 }
@@ -107,7 +117,7 @@ export function addSection(model, page, { content = EMPTY, index } = {}) {
 export function updateSection(model, page, code, content) {
   const s = model.section[`${page}/${code}`];
   if (!s) throw new Error(`The section ${code} of the page ${page} does not exist.`);
-  s.content = content;
+  s.content = withCaptionCodes(content, s.content);
   return code;
 }
 

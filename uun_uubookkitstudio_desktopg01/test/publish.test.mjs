@@ -239,3 +239,72 @@ test("comments to uuBookKit: CommentPoint after the quote, thread with the quote
     assert.deepEqual(planComments({ items: [sent], model: await readModel(dir) }), { create: [], replies: [], close: [], blocked: [] });
   } finally { await t.done(); }
 });
+
+test("publish only the picked: one page goes, the rest (a new page too) stays unpublished in its place; unchanged sections again", async () => {
+  const { scopePlan, planTree, scopeOf } = await import("../src/main/sync/publish.mjs");
+  const t = await setup();
+  try {
+    const { dir, changes, server } = t;
+    const S2 = "a0000000000000000000000000000002";
+    const np = (await changes.mutate(dir, "addPage", { name: "Rate limiting", after: "56486211", child: true })).result;
+    await changes.mutate(dir, "addSection", np, { content: lsi("First.") });
+    await changes.mutate(dir, "updateSection", "56486211", S2, lsi("Picked."));
+    await changes.mutate(dir, "updatePage", "49289762", { name: "Architecture", lang: "en" });
+    await changes.mutate(dir, "setStates", ["49289762", "18037430"], "closed");
+
+    assert.equal(scopeOf("section/56486211/x"), "page/56486211");
+    assert.equal(scopeOf("page/49289762#name"), "page/49289762");
+    assert.equal(scopeOf("book#desc"), "book");
+    const { plan, local } = await preparePublish({ dir, client: server });
+    const tree = planTree(plan, local);
+    assert.equal(tree.find((n) => n.key === `page/${np}`).status, "create");
+    assert.equal(tree.find((n) => n.key === "page/56486211").status, "update");
+    assert.equal(tree.find((n) => n.key === "page/home").status, null);
+
+    // the state of two pages: only the picked page's state goes
+    const one = scopePlan(plan, ["page/56486211", "page/18037430"], local);
+    assert.deepEqual(one.plan.items.map((i) => i.op).sort(), ["states", "updateSection"]);
+    assert.deepEqual(one.plan.items.find((i) => i.op === "states").pages, ["18037430"]);
+    const r = await publish({ dir, client: server, plan: one.plan });
+    assert.deepEqual(r.failed, []);
+    assert.equal(server.pages["56486211"].body.find((s) => s.code === S2).content, lsi("Picked."));
+    assert.equal(server.pages["18037430"].state, "closed");
+    assert.notEqual(server.pages["49289762"].state, "closed");
+    assert.notDeepEqual(server.pages["49289762"].name, { en: "Architecture" });
+    assert.equal(server.calls.filter((c) => c.cmd === "addPage").length, 0);
+    // locally the rest is still a change, and the new page keeps its place after 56486211
+    const m = await readModel(dir);
+    const order = m.structure.map((s) => s.code);
+    assert.equal(order[order.indexOf("56486211") + 1], np);
+    const rest = (await preparePublish({ dir, client: server })).plan;
+    assert.deepEqual(rest.items.map((i) => i.op).sort(), ["addPage", "pageFields", "states"]);
+
+    // unchanged too: every section that is the same on both sides is sent again (none that changed only in uuBookKit)
+    const again = (await preparePublish({ dir, client: server, full: true })).plan;
+    assert.ok(again.items.filter((i) => i.again).length > 0);
+    assert.ok(again.items.filter((i) => i.again).every((i) => i.op === "updateSection"));
+  } finally { await t.done(); }
+});
+
+test("publish only the picked: a new page brings the new pages before it, moves go together, outside conflicts wait", async () => {
+  const { scopePlan } = await import("../src/main/sync/publish.mjs");
+  const local = { structure: [{ code: "a" }, { code: "local:n1" }, { code: "local:n2" }, { code: "b" }, { code: "c" }], page: { a: { name: { cs: "A" } }, b: {}, c: {}, "local:n1": {}, "local:n2": {} } };
+  const plan = {
+    items: [
+      { op: "addPage", key: "page/local:n1", page: "local:n1" }, { op: "addPage", key: "page/local:n2", page: "local:n2" },
+      { op: "move", key: "structure/b", page: "b" }, { op: "move", key: "structure/c", page: "c" },
+      { op: "updateSection", key: "section/a/s1", page: "a" },
+    ],
+    conflicts: [{ key: "section/c/s9" }, { key: "structure" }], blocked: [], incoming: [],
+  };
+  const r = scopePlan(plan, ["page/local:n2"], local);
+  assert.deepEqual(r.added, ["page/local:n1"]);
+  assert.deepEqual(r.plan.items.map((i) => i.key), ["page/local:n1", "page/local:n2"]);
+  assert.deepEqual(r.plan.conflicts.map((c) => c.key), ["structure"]); // new pages write the structure
+  const m = scopePlan(plan, ["page/b"], local);
+  assert.deepEqual(m.added, ["page/c"]);
+  assert.deepEqual(m.plan.conflicts.map((c) => c.key), ["section/c/s9", "structure"]);
+  const s = scopePlan(plan, ["page/a"], local);
+  assert.deepEqual(s.plan.items.map((i) => i.key), ["section/a/s1"]);
+  assert.deepEqual(s.plan.conflicts, []);
+});

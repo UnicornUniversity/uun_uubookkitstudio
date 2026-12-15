@@ -75,3 +75,9 @@ test("a sample from a uuBookKit book, kept in the project and read by the agent"
     assert.ok((await call("look_page", { id: saved.id, page: "nope" })).isError);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("the agent prompt: with several sample books only the shared style becomes rules, the differences a question", async () => {
+  const { RULES_MODE: p } = await import("../src/main/agentPrompt.mjs");
+  assert.match(p, /SEVERAL sample books/);
+  assert.match(p, /a question for the author instead of a rule/);
+});

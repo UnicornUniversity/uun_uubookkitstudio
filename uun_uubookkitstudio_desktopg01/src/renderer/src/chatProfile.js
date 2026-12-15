@@ -3,17 +3,25 @@
 import { t } from "@uun/uustudio-ui/i18n.js";
 import { extractPlan, isPlanAnswer, approvalMessage, answerMessage, revisionMessage, plansFromHistory, inheritStructure } from "./bookPlan.js";
 import { planCounts } from "./BookPlanStructure.jsx";
-import { useNotes, notesList, notesMessage, clearNotes } from "./bookNotes.js";
+import { useAgentNotes, agentNotesList, agentNotesMessage, clearAgentNotes, agentNotesChip } from "./agentNotes.js";
 import { isItemDrag, itemAttachment } from "./dragItem.js";
-import { call } from "./api.js";
+import { call, lsiText } from "./api.js";
 
 const SOURCE_KIND = () => ({ file: t("soubor", "file"), web: t("web", "web"), bookkit: "uuBookKit", managementkit: "uuManagementKit", coursekit: "uuCourseKit" });
 
-/** What "@" in the chat offers: the look templates (all books) and the materials of this book. */
+/** What "@" in the chat offers: the pages of the book (linked in the text as [#n]), the look templates (all books) and the materials of this book. */
 export async function bookMentions(dir) {
-  const [templates, sources] = await Promise.all([call("templates:list").catch(() => []), call("sources:list", dir).catch(() => [])]);
+  const [templates, sources, book] = await Promise.all([call("templates:list").catch(() => []), call("sources:list", dir).catch(() => []), call("book:open", dir).catch(() => null)]);
+  const pages = (book?.pages ?? []).map((p) => {
+    const name = lsiText(p.name, book?.book?.primaryLanguage ?? "cs") || p.code, label = t(`Stránka „${name}“`, `Page “${name}”`);
+    return {
+      key: `p:${p.code}`, kind: "page", kindLabel: t("Stránka", "Page"), label: `${"  ".repeat(p.indent ?? 0)}${name}`.trimStart(), hint: p.indent ? t("podstránka", "subpage") : undefined,
+      attachment: { item: true, label, text: t(`Část knihy: ${label} [${p.code}] (přečti ji nástrojem page_get)`, `Part of the book: ${label} [${p.code}] (read it with page_get)`) },
+    };
+  });
   const kinds = SOURCE_KIND();
   return [
+    ...pages,
     ...templates.map((tp) => ({
       key: `t:${tp.id}`, kind: "template", kindLabel: t("Šablona", "Template"), label: tp.name, hint: tp.from?.title && tp.from.title !== tp.name ? tp.from.title : t(`${tp.sections} sekce`, `${tp.sections} sections`),
       attachment: { item: true, chip: t("Šablona vzhledu", "Look template"), label: tp.name, text: `The look template “${tp.name}” (id ${tp.id}): read it with template_get and build the page from its sections exactly, changing only the texts and values${tp.note ? `; the author's instructions for it: ${tp.note}` : ""}.` },
@@ -45,8 +53,9 @@ export const bookChatProfile = {
     menuMeta: (p) => (p.lessons ? t(`${p.lessons} stránek`, `${p.lessons} pages`) : ""),
   },
   // comments on pages and sections go with the next message; a page or a section dragged into the chat is attached to it
-  notes: { use: useNotes, list: notesList, message: notesMessage, clear: clearNotes },
+  // the comments on pages and sections and the comments of the review in the text: a chip above the input, sent with the next message
+  notes: { use: useAgentNotes, list: agentNotesList, message: agentNotesMessage, clear: clearAgentNotes, chip: agentNotesChip },
   itemDrag: { is: isItemDrag, attachment: itemAttachment },
-  mentions: bookMentions, // "@" in a message: a look template or a material of the book
+  mentions: bookMentions, // "@" in a message: a page of the book ([#n] in the text), a look template or a material of the book
   webLinks: true, // a web page linked in a message is downloaded as a material (text and how it looks)
 };

@@ -139,6 +139,10 @@ export function createBookKitClient({ baseUri, token, fetch = globalThis.fetch, 
     unlockBookSection: (code) => post("unlockBookSection", { code }),
     /** A new binary (a picture): { name, filename, contentType, data: Buffer, code? } → the binary with its code. */
     createBinary: ({ data, filename, contentType, ...dto }) => postFile("createBinary", { filename, contentType, ...dto }, { name: filename, type: contentType, data, field: "data" }),
+    /** The metadata of a binary of the book (name, size, sys.mts, sys.rev…), null when the book has none of that code. */
+    getBinary: async (code) => { try { return await get("getBinary", { code }); } catch (e) { if (e.status === 404 || /doesNotExist|notFound|not exist/i.test(`${e.code ?? ""} ${e.message}`)) return null; throw e; } },
+    /** Replaces the content of a binary of the book: { code, filename, contentType, data: Buffer }. */
+    updateBinaryData: ({ data, filename, contentType, ...dto }) => postFile("updateBinaryData", { filename, contentType, ...dto }, { name: filename, type: contentType, data, field: "data" }),
     trashPageSection: (page, code) => post("trashPageSection", { page, code }),
     // ---- comments (the optional step "Odeslat do uuBookKit")
     createCommentThread: (dto) => post("createCommentThread", dto),

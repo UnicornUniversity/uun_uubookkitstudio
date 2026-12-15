@@ -185,6 +185,8 @@ export default function BookReader({ dir, book, lang, languages = [], onLang, st
                   </div>
                   {review.onLanguageReview && <button type="button" className="link br-lang" onClick={() => review.onLanguageReview(code, nameOf(page))}><Ico name="sparkle" />{t("Jazyková kontrola stránky", "Language review of the page")}</button>}
                   {review.onCitationCheck && <button type="button" className="link br-lang" onClick={() => review.onCitationCheck(code, nameOf(page))}><Ico name="search" />{t("Zkontroluj citace", "Check citations")}</button>}
+                  {review.onFactCheck && <button type="button" className="link br-lang" onClick={() => review.onFactCheck(code, nameOf(page))}><Ico name="check" />{t("Věcná kontrola stránky", "Fact review of the page")}</button>}
+                  {review.onPersonaCheck && <button type="button" className="link br-lang" onClick={() => review.onPersonaCheck(code, nameOf(page))}><Ico name="user" />{review.persona ? t(`Přečíst jako persona: ${review.persona}`, `Read as the persona: ${review.persona}`) : t("Přečíst jako čtenář knihy", "Read as the reader of the book")}</button>}
                   <PageLink url={bookKitUrl} className="br-lang" />
                 </aside>
                 <ReviewLayer dir={dir} page={code} pageName={nameOf(page)} lang={lang} rootRef={pageRef} items={review.items.filter((a) => a.page === code)} labels={review.labels} focus={null} onAsk={review.onAsk ? (a, q) => review.onAsk(a, nameOf(page), q) : null} mutateDone={() => reload()} />

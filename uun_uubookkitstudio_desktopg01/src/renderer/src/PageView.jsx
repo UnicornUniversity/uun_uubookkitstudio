@@ -61,6 +61,11 @@ const SpellIco = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="tru
 /** Citation check: quotation marks with a magnifier. */
 const CiteIco = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M9.5 7C6.5 8 5 10.3 5 13.5V17h4.5v-4.5H6.2M19 7c-3 1-4.5 3.3-4.5 6.5V17H19v-4.5h-3.3" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>;
 
+/** Fact review: a flag (a statement checked against the facts). */
+const FactIco = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4m0 0h11l-2 4 2 4H5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+/** Persona check: a reader. */
+const PersonaIco = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5" fill="none" stroke="currentColor" strokeWidth="2" /><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>;
+
 export default function PageView({ dir, code, lang, book, mutate, review = null, readOnly = false }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState("");
@@ -118,6 +123,8 @@ export default function PageView({ dir, code, lang, book, mutate, review = null,
             <span className="bk-pt-group" role="group" aria-label={t("Kontroly agentem", "Agent checks")}>
               <button type="button" className="bk-pt-btn" title={t("Agent projde text stránky a navrhne opravy pravopisu, stylu a terminologie jako návrhy úprav", "The agent reads the page and suggests fixes of spelling, style and terminology as suggested edits")} onClick={() => review.onLanguageReview(code, pageName)}><SpellIco /><span className="bk-pt-long">{t("Jazyková kontrola", "Language review")}</span><span className="bk-pt-short">{t("Jazyk", "Language")}</span></button>
               {review.onCitationCheck && <button type="button" className="bk-pt-btn" title={t("Agent vyhledá pasáže stránky na internetu, zkontroluje zdroje obrázků, tabulek a diagramů a nálezy zapíše jako komentáře", "The agent searches the internet for passages of the page, checks the sources of pictures, tables and diagrams and writes the findings as comments")} onClick={() => review.onCitationCheck(code, pageName)}><CiteIco /><span className="bk-pt-long">{t("Kontrola citací", "Citation check")}</span><span className="bk-pt-short">{t("Citace", "Citations")}</span></button>}
+              {review.onFactCheck && <button type="button" className="bk-pt-btn" title={t("Agent ověří tvrzení, čísla, verze norem a data stránky proti materiálům a internetu; chyby, zastaralé a nepřesné údaje zapíše jako komentáře a návrhy úprav (⚑)", "The agent verifies the statements, numbers, versions of standards and dates of the page against the materials and the internet; errors, outdated and imprecise facts become comments and suggested edits (⚑)")} onClick={() => review.onFactCheck(code, pageName)}><FactIco /><span className="bk-pt-long">{t("Věcná kontrola", "Fact review")}</span><span className="bk-pt-short">{t("Fakta", "Facts")}</span></button>}
+              {review.onPersonaCheck && <button type="button" className="bk-pt-btn" title={t(`Agent si stránku přečte jako čtenář (${review.persona ?? "podle pravidel knihy"}) a řekne, co je těžké, co lehké a co chybí (👤). Personu vyberete v Revizi.`, `The agent reads the page as a reader (${review.persona ?? "by the rules of the book"}) and says what is hard, what is easy and what is missing (👤). Pick the persona in Review.`)} onClick={() => review.onPersonaCheck(code, pageName)}><PersonaIco /><span className="bk-pt-long">{t("Persona", "Persona")}</span><span className="bk-pt-short">{t("Persona", "Persona")}</span></button>}
             </span>
           )}
           <span className="bk-pt-icons">

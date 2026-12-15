@@ -65,3 +65,17 @@ test("book-studio: outline, add a page with sections, edit, states, one journal 
     assert.throws(() => replaceOnce("aXbXc", "X", ""), /more than once/);
   } finally { await done(); }
 });
+
+test("look_add: a sample book from a link for rules of the look (only with the app's reader), url or book", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "bkmcp-look-"));
+  try {
+    const got = [];
+    const { tools } = createBookTools({ dir, mutate: async () => ({}), lookFromBook: async (from) => { got.push(from); return { id: "look1", title: "Vzor", pages: 3 }; } });
+    const look = tools.find((t) => t.name === "look_add");
+    const r = await look.handler({ url: "https://uuapp.plus4u.net/uu-bookkit-maing01/0123456789abcdef0123456789abcdef/" }, {});
+    assert.equal(JSON.parse(r.content[0].text).id, "look1");
+    assert.deepEqual(got, [{ url: "https://uuapp.plus4u.net/uu-bookkit-maing01/0123456789abcdef0123456789abcdef/" }]);
+    assert.ok((await look.handler({}, {})).isError);
+    assert.equal(createBookTools({ dir, mutate: async () => ({}) }).tools.some((t) => t.name === "look_add"), false);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

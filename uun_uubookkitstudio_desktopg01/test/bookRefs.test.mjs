@@ -59,3 +59,30 @@ test("the agent prompt: sources by chapters in ISO 690 and the credit of the AI 
   assert.match(SOURCES_RULE, /NEVER invent a source/);
   assert.match(bookAgentPrompt({ bookName: "B" }), /SOURCES AND THE AI CREDIT/);
 });
+
+test("codeCaptions: a caption without a code gets one, with the quotes of its level; one with a code stays", async () => {
+  const { codeCaptions } = await import("../src/renderer/src/bookRefs.js");
+  let n = 0; const next = () => `k${++n}`;
+  assert.equal(codeCaptions('<uu5string/><UuBookKit.References.Caption type="diagram" content="Tok"/>', next), '<uu5string/><UuBookKit.References.Caption type="diagram" content="Tok" code="k1"/>');
+  assert.equal(codeCaptions(`<UU5.RichText.Block uu5string="<uu5string/><UuBookKit.References.Caption type=\\"figure\\" content=\\"A\\" />"/>`, next), `<UU5.RichText.Block uu5string="<uu5string/><UuBookKit.References.Caption type=\\"figure\\" content=\\"A\\" code=\\"k2\\"/>"/>`);
+  assert.equal(codeCaptions('<UuBookKit.References.Caption type="table" content="T" code=""/>', next), '<UuBookKit.References.Caption type="table" content="T" code="k3"/>');
+  const kept = '<UuBookKit.References.Caption type="table" content="T" code="c9"/>';
+  assert.equal(codeCaptions(kept, next), kept);
+});
+
+test("the window may call book:refs and book:dictionary (preload), and every channel it calls", async () => {
+  const { readFileSync, readdirSync } = await import("node:fs");
+  const pre = readFileSync(new URL("../src/main/preload.cjs", import.meta.url), "utf8").split("const EVENTS")[0];
+  const allowed = new Set([...pre.matchAll(/"(\w+:\w+)"/g)].map((m) => m[1]));
+  const dir = new URL("../src/renderer/src/", import.meta.url);
+  const used = new Set(readdirSync(dir).filter((f) => /\.jsx?$/.test(f)).flatMap((f) => [...readFileSync(new URL(f, dir), "utf8").matchAll(/call\(\s*"(\w+:\w+)"/g)].map((m) => m[1])));
+  assert.deepEqual([...used].filter((c) => !allowed.has(c)), []);
+});
+
+test("captionWithoutCode: a caption lacking a code (or with an empty one)", async () => {
+  const { captionWithoutCode } = await import("../src/renderer/src/bookRefs.js");
+  assert.equal(captionWithoutCode('<UuBookKit.References.Caption type="table" content="T"/>'), true);
+  assert.equal(captionWithoutCode('<UuBookKit.References.Caption type="table" content="T" code=""/>'), true);
+  assert.equal(captionWithoutCode('<UuBookKit.References.Caption type="table" content="T" code="c1"/>'), false);
+  assert.equal(captionWithoutCode("<uu5string/>text"), false);
+});

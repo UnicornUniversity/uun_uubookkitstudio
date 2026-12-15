@@ -60,7 +60,7 @@ export function catalogueServer(home = os.homedir()) {
   return null;
 }
 
-export function createAgentSessions({ emit = () => {}, changes, root, modelLabel = async () => null, makeClaude = (o) => new ClaudeAgent(o), makeCodex = (o) => new CodexAgent(o), startHttp = studioMcpHttp.startBrowserMcpHttp, annotations = null, images = null, appDir = null, templates = null, logoModels = null, styleFromBook = null }) {
+export function createAgentSessions({ emit = () => {}, changes, root, modelLabel = async () => null, makeClaude = (o) => new ClaudeAgent(o), makeCodex = (o) => new CodexAgent(o), startHttp = studioMcpHttp.startBrowserMcpHttp, annotations = null, images = null, appDir = null, templates = null, logoModels = null, styleFromBook = null, lookFromBook = null }) {
   const sessions = new Map(); // dir → { agent, provider, chatId, busy, http }
 
   async function turnFor(dir, { context, lang, rulesOnly = false, journal }, provider) {
@@ -74,6 +74,7 @@ export function createAgentSessions({ emit = () => {}, changes, root, modelLabel
         onRules: () => emit("rules:changed", { dir }), onSources: () => emit("sources:changed", { dir }), annotations, images,
         appDir, onLogo: () => emit("logo:changed", { dir }), templates, logoModels,
         styleFromBook: styleFromBook ? (from, take) => styleFromBook(dir, from, take, journal) : null,
+        lookFromBook: lookFromBook ? (from) => lookFromBook(dir, from) : null,
       });
       if (provider === "codex") {
         const s = sessions.get(dir);

@@ -121,6 +121,8 @@ export function createAnnotations({ onChanged = () => {}, whoAmI = async () => (
     update(dir, id, patch = {}) {
       return change(dir, (data) => {
         const a = find(data, id);
+        // sentAt: when the comment went to the agent with a chat message (the chat no longer offers it as waiting)
+        if ("sentAt" in patch && Object.keys(patch).length === 1) { a.sentAt = patch.sentAt ? String(patch.sentAt) : undefined; return { result: a, pages: [a.page] }; }
         for (const k of ["color", "label", "kind", "replacement", "visibility", "status", "anchor"]) if (k in patch) a[k] = patch[k];
         a.updatedAt = now();
         Object.assign(a, check(a));

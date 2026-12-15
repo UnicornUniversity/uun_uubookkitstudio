@@ -51,7 +51,7 @@ export function replaceOnce(s, search, replace) {
  * The tools for one book folder. `mutate(op, ...args)` changes the model (bookChanges.agentMutate with the journal of the request);
  * `lang()` is the editing language; `onRules()` tells the window the rules changed.
  */
-export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRules = () => {}, onSources = () => {}, annotations = null, images = null, appDir = null, onLogo = () => {}, templates = null, logoModels = null, styleFromBook = null }) {
+export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRules = () => {}, onSources = () => {}, annotations = null, images = null, appDir = null, onLogo = () => {}, templates = null, logoModels = null, styleFromBook = null, lookFromBook = null }) {
   const guard = (fn) => async (args) => { try { return await fn(args); } catch (e) { return fail(String(e?.message ?? e)); } };
   const page = z.string().describe("code of the page (from book_outline), or a local id like local:ab12cd34ef56 for a new one");
   const section = z.string().describe("code of the section (from page_get)");
@@ -301,6 +301,18 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
     // the look of a sample book (for rules of formatting): its pages as uu5strings and what they are made of
     tool("look_list", "Sample books the author gave for rules of the look (formatting): id, title, address, number of pages read.", {},
       guard(async () => text(await listLooks(dir)))),
+    ...(lookFromBook ? [tool("look_add", "Read a sample book for rules of its look (formatting) when the author gives books to learn the style from (links in the message, or books here): its pages are kept as uu5strings, then look_get and look_page show them. url = a link to a uuBookKit book (up to 40 pages spread over it), or book = the name or folder of a book here. One call per book; a book already among look_list needs no new call. Not a material: never use sources for the look.", { url: z.string().optional(), book: z.string().optional() },
+      guard(async ({ url, book }) => {
+        if (!book === !url) throw new Error("Give either book or url.");
+        let folder = null;
+        if (book) {
+          const all = await listProjects(root);
+          const hit = all.find((p) => p.dir === book || path.basename(p.dir) === book) ?? all.find((p) => String(p.name ?? "").toLowerCase() === book.toLowerCase());
+          if (!hit) throw new Error(`No book "${book}" in the Studio. Books: ${all.map((p) => p.name || path.basename(p.dir)).join("; ")}`);
+          folder = hit.dir;
+        }
+        return text(await lookFromBook(folder ? { book: folder } : { url }));
+      }))] : []),
     tool("look_get", "What a sample book is made of, for rules of its look: the components it uses (on how many pages and sections, the values of their props such as colorScheme, significance, headerSeparator, level), the tags of its rich text, the number of sections of a page, the skeleton of each page (the outer component of each section), the perex, and the shortest example section of each main component as its uu5string. Read whole pages with look_page.", { id: z.string() },
       guard(async ({ id }) => { const l = await readLook(dir, id); return text({ id: l.id, title: l.title, url: l.url, language: l.lang, pagesInBook: l.total, ...analyzeLook(l.pages) }); })),
     tool("look_page", "One page of a sample book as it is: its perex and the uu5string of each section in order (one language), to see how a page of the kind is built.", { id: z.string(), page: z.string().describe("code of the page (from look_get skeleton)") },

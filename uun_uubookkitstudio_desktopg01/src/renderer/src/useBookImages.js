@@ -1,9 +1,11 @@
 // The pictures of the book as blob URLs: the image bricks of uu5 load a src that is not http(s) through the uuApp client (and fail),
-// a blob URL they show as it is (as in uuCourseKit Studio). The data come from app://studio/book-binary/… (the main process, cached).
+// a blob URL they show as it is (as in uuCourseKit Studio). The data come from app://studio/book-binary/… (the main process, cached)
+// and app://studio/project-asset/… (a new picture of the project).
 import { useState, useEffect, useMemo } from "uu5g05";
 import { imagesToApp, imagesBack } from "./display.js";
 
-const APP = /app:\/\/studio\/book-binary\/[\w-]+\/[\w.-]+/g;
+// the pictures of the book in uuBookKit and the new pictures of the project (assets/, until published): both need a blob URL
+const APP = /app:\/\/studio\/(?:book-binary\/[\w-]+|project-asset\/[^/"'\\\s]+)\/[\w.-]+/g;
 const cache = new Map(); // app url → Promise<blob url | null>
 const load = (url) => {
   if (!cache.has(url)) cache.set(url, fetch(url).then((r) => (r.ok ? r.blob() : null)).then((b) => (b ? URL.createObjectURL(b) : null), () => null));

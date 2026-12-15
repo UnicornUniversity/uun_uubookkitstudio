@@ -104,10 +104,12 @@ const sectionLabel = (model, page, code) => {
  * The plan of a publish: { items, conflicts, incoming, blocked, summary, structureMine, baseCodes }.
  *   local  the working model;  remote  { model, meta } of fetchRemote;  base  remote.json entities ({ key: { hash, base?, rev… } })
  *   resolutions { key: "mine" }  conflicts the author decided for the local version.
+ *   full  send again also the sections that are the same here and in uuBookKit (e.g. after a change of the format), as uuCourseKit
+ *         Studio does with "Unchanged too"; a change made only in uuBookKit is never overwritten.
  * An item: { id, op, key, page?, code?, label, … }. A conflict: { key, what, field?, label, local, remote }. Incoming: { key, label, what }.
  * Blocked (not publishable): { key, label, reason, errors? }.
  */
-export function planPublish({ local, remote, base = {}, resolutions = {} }) {
+export function planPublish({ local, remote, base = {}, resolutions = {}, full = false }) {
   const R = remote.model, items = [], conflicts = [], incoming = [], blocked = [];
   const push = (it) => items.push(it);
   const decide = (key, how, c) => {
@@ -188,7 +190,9 @@ export function planPublish({ local, remote, base = {}, resolutions = {} }) {
     const valid = (before, after) => { const v = checkEdit(before, after); if (!v.ok) blocked.push({ key: k, label, reason: "invalidUu5", errors: v.errors.slice(0, 3).map((e) => e.message.split("\n")[0]) }); return v.ok; };
     if (isLocal(code)) { if (l && valid("", l.content)) { push({ op: "addSection", key: k, page, code, label }); reordered.add(page); } continue; }
     if (l && r) {
-      if (decide(k, threeHash(b?.hash, l, r), { what: "section", label, local: l.content, remote: r.content }) === "push" && valid(r.content, l.content)) push({ op: "updateSection", key: k, page, code, label, remoteHash: hashOf(r) });
+      const how = threeHash(b?.hash, l, r);
+      if (decide(k, how, { what: "section", label, local: l.content, remote: r.content }) === "push" && valid(r.content, l.content)) push({ op: "updateSection", key: k, page, code, label, remoteHash: hashOf(r) });
+      else if (full && how === "same") push({ op: "updateSection", key: k, page, code, label, remoteHash: hashOf(r), again: true });
     } else if (!l && r && b) {
       if (b.hash === hashOf(r) || resolutions[k] === "mine") { push({ op: "trashSection", key: k, page, code, label }); reordered.add(page); }
       else conflicts.push({ key: k, what: "removedHereChangedThere", label, local: null, remote: r.content });
@@ -225,6 +229,60 @@ export function planPublish({ local, remote, base = {}, resolutions = {} }) {
   items.sort((a, b) => OPS.indexOf(a.op) - OPS.indexOf(b.op) || Number(a.id) - Number(b.id));
   const summary = Object.fromEntries(OPS.map((op) => [op, items.filter((i) => i.op === op).length]).filter(([, n]) => n));
   return { items, conflicts, incoming, blocked, summary, structureMine, baseCodes: [...baseCodes] };
+}
+
+// ---- publishing a picked part ----------------------------------------------------------------------------------------------------
+
+/** The part of the book an item, a conflict or an incoming change belongs to: "page/<code>", "book" or "structure". */
+export function scopeOf(key) {
+  const k = String(key ?? "").split("#")[0];
+  if (k === "book" || k.startsWith("book")) return "book";
+  if (k.startsWith("page/")) return k;
+  if (k.startsWith("section/")) return `page/${k.slice(8).split("/")[0]}`;
+  if (k.startsWith("structure/")) return `page/${k.slice(10)}`;
+  return "structure";
+}
+
+/**
+ * Only a picked part of a plan, as "Publish only the picked" of uuCourseKit Studio: `only` = ["page/<code>", "book"]; a page brings
+ * all its changes (name, state, perex, sections, their order, its move). What the picked needs comes with it and is listed in `added`:
+ * a new page needs the new pages right before it (uuBookKit places a new page after an existing one), and the moves of pages run
+ * together (they depend on each other). Conflicts outside the picked part do not block and wait. → { plan, added, selected }.
+ */
+export function scopePlan(plan, only, local) {
+  const picked = new Set(only ?? []), added = new Set();
+  const order = (local?.structure ?? []).map((s) => s.code);
+  for (const k of [...picked]) {
+    if (!k.startsWith("page/") || !isLocal(k.slice(5))) continue;
+    for (let i = order.indexOf(k.slice(5)) - 1; i >= 0 && isLocal(order[i]); i--) { const d = `page/${order[i]}`; if (!picked.has(d)) { picked.add(d); added.add(d); } }
+  }
+  const inScope = (it) => (it.op === "states" ? it.pages.some((c) => picked.has(`page/${c}`)) : picked.has(scopeOf(it.key)));
+  if (plan.items.some((it) => it.op === "move" && inScope(it))) for (const it of plan.items) if (it.op === "move" && !picked.has(scopeOf(it.key))) { picked.add(scopeOf(it.key)); added.add(scopeOf(it.key)); }
+  const items = plan.items.filter(inScope).map((it) => (it.op === "states" ? { ...it, pages: it.pages.filter((c) => picked.has(`page/${c}`)), label: it.pages.filter((c) => picked.has(`page/${c}`)).map((c) => pageName(local?.page?.[c]) || c).join(", ") } : it));
+  // the structure is written by new pages, trashed pages and moves: its conflict blocks only then
+  const writesStructure = items.some((it) => ["addPage", "trashPage", "move"].includes(it.op));
+  const conflicts = plan.conflicts.filter((c) => (scopeOf(c.key) === "structure" ? writesStructure : picked.has(scopeOf(c.key))));
+  const blocked = plan.blocked.filter((b) => picked.has(scopeOf(b.key)));
+  const summary = Object.fromEntries(OPS.map((op) => [op, items.filter((i) => i.op === op).length]).filter(([, n]) => n));
+  return { plan: { ...plan, items, conflicts, blocked, summary }, added: [...added], selected: [...picked] };
+}
+
+/**
+ * The parts of the book with their changes, for picking in the window: the pages in reading order with their indent, then pages
+ * removed here, then the book. [{ key, label, indent, status: "create" | "update" | "delete" | "conflict" | null, n }].
+ */
+export function planTree(plan, local) {
+  const count = new Map(), status = new Map();
+  const mark = (k, st) => { count.set(k, (count.get(k) ?? 0) + 1); const prev = status.get(k); if (!prev || st === "conflict" || (st === "create" && prev === "update") || st === "delete") status.set(k, st); };
+  for (const it of plan.items) {
+    const st = it.op === "addPage" ? "create" : it.op === "trashPage" ? "delete" : "update";
+    if (it.op === "states") for (const c of it.pages) mark(`page/${c}`, st); else mark(scopeOf(it.key), st);
+  }
+  for (const c of plan.conflicts) if (scopeOf(c.key) !== "structure") mark(scopeOf(c.key), "conflict");
+  const out = (local?.structure ?? []).map((s) => ({ key: `page/${s.code}`, label: pageName(local.page[s.code]) || s.code, indent: s.indent ?? 0, status: status.get(`page/${s.code}`) ?? null, n: count.get(`page/${s.code}`) ?? 0 }));
+  for (const it of plan.items) if (it.op === "trashPage") out.push({ key: it.key, label: it.label, indent: 0, status: "delete", n: 1 });
+  if (count.has("book")) out.push({ key: "book", label: "Kniha (vlastnosti a texty)", indent: 0, status: status.get("book"), n: count.get("book") });
+  return out;
 }
 
 // ---- running a plan ---------------------------------------------------------------------------------------------------------
@@ -453,8 +511,11 @@ export function rebase({ local, remote, base = {}, written = new Set() }) {
     if (p.kind === "section") model.section[`${p.page}/${p.code}`] = v;
   }
   for (const id of Object.keys(model.section)) if (!model.page[id.split("/")[0]]) delete model.section[id];
-  // the structure lists only pages that exist, and every page is in it
+  // the structure lists only pages that exist, and every page is in it: a new page not published yet (a publish of a picked part)
+  // keeps its place after the page before it here, a page of uuBookKit its place there
   model.structure = model.structure.filter((s) => model.page[s.code]);
+  const localOnly = new Set(Object.keys(model.page).filter((c) => !model.structure.some((s) => s.code === c) && !remote.model.structure.some((s) => s.code === c)));
+  if (localOnly.size) model.structure = insertAfterPrev(model.structure, slim(local.structure), (c) => localOnly.has(c));
   for (const code of Object.keys(model.page)) if (!model.structure.some((s) => s.code === code)) { const rs = remote.model.structure.find((s) => s.code === code); model.structure.push(rs ? { ...rs } : { code, indent: 0, visible: true }); }
   // sections in the order lists exist
   for (const p of Object.values(model.page)) p.sectionOrderList = p.sectionOrderList.filter((c) => model.section[`${p.code}/${c}`]).concat(Object.values(model.section).filter((s) => s.page === p.code && !p.sectionOrderList.includes(s.code)).map((s) => s.code));
@@ -464,11 +525,11 @@ export function rebase({ local, remote, base = {}, written = new Set() }) {
 // ---- the whole publish ------------------------------------------------------------------------------------------------------------
 
 /** Reads uuBookKit and makes the plan: → { plan, remote }. */
-export async function preparePublish({ dir, client, resolutions = {}, onProgress = () => {} }) {
+export async function preparePublish({ dir, client, resolutions = {}, full = false, onProgress = () => {} }) {
   const [local, remoteJson] = await Promise.all([readModel(dir), readRemote(dir)]);
   if (!remoteJson) throw new Error("Kniha ještě nebyla stažena: nejdřív ji stáhněte.");
   const remote = await fetchRemote(client, { onProgress });
-  return { plan: planPublish({ local, remote, base: remoteJson.entities ?? {}, resolutions }), remote };
+  return { plan: planPublish({ local, remote, base: remoteJson.entities ?? {}, resolutions, full }), remote, local };
   // (planPublish already gives updateSection items the hash uuBookKit had: checked again right before the write)
 }
 

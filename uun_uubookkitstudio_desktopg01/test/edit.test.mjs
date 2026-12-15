@@ -97,3 +97,15 @@ test("changes: only changed files, undo / redo, journal, a change elsewhere stop
     await assert.rejects(ch.mutate(dir, "dropBook"), /Unknown change/);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("addSection / updateSection: a caption without a code gets a hexa32 code, kept when an edit sends the text without it", () => {
+  const model = { structure: [{ code: "p", indent: 0 }], page: { p: { sectionOrderList: [] } }, section: {} };
+  const cap = (code) => `<uu5string/><Uu5ImagingBricks.Image src="x"/><UuBookKit.References.Caption type="diagram" content="Tok"${code ? ` code="${code}"` : ""}/>`;
+  const s = Edit.addSection(model, "p", { content: cap() });
+  const code = /code="([0-9a-f]{32})"/.exec(model.section[`p/${s}`].content)?.[1];
+  assert.ok(code);
+  Edit.updateSection(model, "p", s, cap());
+  assert.equal(model.section[`p/${s}`].content, cap(code));
+  Edit.updateSection(model, "p", s, "<uu5string/>text");
+  assert.equal(model.section[`p/${s}`].content, "<uu5string/>text");
+});

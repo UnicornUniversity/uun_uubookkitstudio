@@ -57,7 +57,7 @@ export function buildMenuTemplate({ platform = process.platform, appName = "uuBo
       item(L("Přehled", "Overview"), "book:view:overview", { accelerator: "CmdOrCtrl+1", enabled: has }),
       item(L("Struktura", "Structure"), "book:view:structure", { accelerator: "CmdOrCtrl+2", enabled: has }),
       item(L("Materiály", "Materials"), "book:view:sources", { accelerator: "CmdOrCtrl+3", enabled: has }),
-      item(L("Grafika", "Graphics"), "book:view:graphics", { accelerator: "CmdOrCtrl+4", enabled: has }),
+      item(L("Vzhled", "Look"), "book:view:graphics", { accelerator: "CmdOrCtrl+4", enabled: has }),
       item(L("Revize", "Review"), "book:view:review", { accelerator: "CmdOrCtrl+5", enabled: has }),
       item(L("Překlad", "Translation"), "book:view:translation", { accelerator: "CmdOrCtrl+6", enabled: has }),
       item(L("Stavy", "States"), "book:view:states", { accelerator: "CmdOrCtrl+7", enabled: has }),

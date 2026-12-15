@@ -49,6 +49,23 @@ export function captionsOf(model, lang, fallback = null) {
   return out;
 }
 
+/**
+ * Every caption without a code gets one from `newCode()` (uuBookKit numbers its captions and links its indexes to them by the code, as
+ * its editor writes it): the same quotes as the tag's other attributes, whatever their escaping level. A text without such a caption
+ * comes back as it was.
+ */
+export function codeCaptions(text, newCode) {
+  return String(text ?? "").replace(CAPTION, (tag, inner) => {
+    if (typeof attrs(tag).code === "string" && attrs(tag).code) return tag;
+    const q = (/=\s*(\\*)"/.exec(inner)?.[1] ?? "") + '"';
+    const rest = inner.replace(/\s+code\s*=\s*\\*"\\*"/, "").replace(/\s+$/, "");
+    return `<UuBookKit.References.Caption${rest} code=${q}${newCode()}${q}/>`;
+  });
+}
+
+/** Whether the text has a caption without a code. */
+export const captionWithoutCode = (text) => [...String(text ?? "").matchAll(CAPTION)].some((m) => { const c = attrs(m[0]).code; return typeof c !== "string" || !c; });
+
 /** The codes of the dictionary entries the book quotes (UuBookKit.References.Quotation code, in this book: without baseUri). */
 export function quotationCodes(model) {
   const out = new Set();

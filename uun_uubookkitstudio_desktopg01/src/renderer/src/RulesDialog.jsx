@@ -69,7 +69,23 @@ function GuideImport({ dir, scope, onImport, onCancel }) {
       <div className="rc-guide-row"><span className="mute">{t("nebo", "or")}</span><button type="button" disabled={Boolean(busy)} onClick={pick}>{t("Vybrat soubor", "Choose file")}</button><span className="mute">{t("md, txt, docx, html, pptx, pdf — můžete ho sem i přetáhnout", "md, txt, docx, html, pptx, pdf — you can also drag it here")}</span></div>
       {busy && <p className="rc-guide-busy"><span className="st run" />{busy}</p>}
       {err && <p className="err">{err}</p>}
-      <div className="rc-guide-row end"><button type="button" onClick={onCancel} disabled={Boolean(busy)}>{t("Zrušit", "Cancel")}</button></div>
+      <b className="rc-looks-h">{t(`Vzorové knihy (${picked.length})`, `Sample books (${picked.length})`)}</b>
+      {!picked.length && <p className="mute">{t("Zatím žádná. Přidejte jednu nebo více knih odkazem nebo ze Studia; agent je pak projde všechny najednou.", "None yet. Add one or more books by a link or from Studio; the agent then goes through all of them at once.")}</p>}
+      {picked.length > 0 && (
+        <ul className="rc-looks">
+          {picked.map((l) => (
+            <li key={l.id}>
+              <span>{l.title}</span><small className="mute">{t(`${l.pages} str.`, `${l.pages} pp.`)}</small>
+              <button type="button" className="link" disabled={Boolean(busy)} onClick={() => setPicked((list) => list.filter((x) => x.id !== l.id))} aria-label={t(`Odebrat „${l.title}“`, `Remove “${l.title}”`)}>{t("Odebrat", "Remove")}</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {picked.length === 1 && <p className="mute">{t("Přidejte další knihy, agent pak navrhne jen to, co mají společné, a rozdíly vám ukáže k rozhodnutí.", "Add more books: the agent then proposes only what they have in common and shows you the differences to decide.")}</p>}
+      <div className="rc-guide-row end">
+        <button type="button" onClick={onCancel} disabled={Boolean(busy)}>{t("Zrušit", "Cancel")}</button>
+        <button type="button" className="primary" disabled={Boolean(busy) || !picked.length} onClick={go}>{picked.length > 1 ? t(`Projít knihy (${picked.length})`, `Go through the books (${picked.length})`) : t("Projít knihu", "Go through the book")}</button>
+      </div>
     </div>
     </>
   );
@@ -117,46 +133,79 @@ function RulesImport({ pkg, dir, onCancel, onDone }) {
  * The pages are kept as uu5strings in the project (look:*), then the agent reads them and proposes rules of the look (onImport, kind "look"). */
 function LookImport({ dir, scope, onImport, onCancel }) {
   const [url, setUrl] = useState("");
-  const [busy, setBusy] = useState("");
   const [err, setErr] = useState("");
-  const [preview, setPreview] = useState(null);
+  const [preview, setPreview] = useState(null); // { key, url }: the pages of a book picked again
   const [books, setBooks] = useState([]);
+  // the sample books: [{ key, url?, book?, title, pages, id, status: "loading" | "ok" | "error", error }]
+  const [items, setItems] = useState([]);
   useEffect(() => { call("projects:list").then((l) => setBooks((Array.isArray(l) ? l : l?.projects ?? []).filter((p) => p?.dir))).catch(() => {}); }, []);
-  async function run(fn, label) {
-    setErr(""); setBusy(label);
-    try { const l = await fn(); setBusy(""); onImport({ id: l.id, title: l.title, scope, kind: "look", pages: l.pages }); }
-    catch (x) { setErr(x.message); setBusy(""); }
+  const patch = (key, v) => setItems((list) => list.map((x) => (x.key === key ? { ...x, ...v } : x)));
+  async function load(item, fn) {
+    setItems((list) => (list.some((x) => x.key === item.key) ? list.map((x) => (x.key === item.key ? { ...x, ...item, status: "loading", error: null } : x)) : [...list, { ...item, status: "loading" }]));
+    try { const l = await fn(); patch(item.key, { id: l.id, title: l.title, pages: l.pages, status: "ok" }); }
+    catch (x) { patch(item.key, { status: "error", error: x.message }); }
   }
-  function fromUrl(e) {
+  const BOOK_LINK = /^https:\/\/\S+\/uu-bookkit-maing\d+\/\S+/;
+  /** Every link in the field becomes a book of the list (its whole book: up to 40 pages spread over it). */
+  function add(e) {
     e?.preventDefault();
-    const u = url.trim();
-    if (!/\/uu-bookkit-maing\d+\//.test(u)) return setErr(t("Vložte odkaz na knihu uuBookKit (https://…/uu-bookkit-maing01/…).", "Paste a link to a uuBookKit book (https://…/uu-bookkit-maing01/…)."));
-    setErr(""); setPreview(u);
+    const links = url.split(/\s+/).filter(Boolean);
+    const bad = links.filter((u) => !BOOK_LINK.test(u));
+    if (!links.length) return;
+    if (bad.length) return setErr(t(`Toto není odkaz na knihu uuBookKit: ${bad[0]}`, `This is not a link to a uuBookKit book: ${bad[0]}`));
+    setErr(""); setUrl("");
+    for (const u of links) {
+      if (items.some((x) => x.url === u)) continue;
+      load({ key: u, url: u, title: u }, () => call("look:fromLink", dir, u));
+    }
   }
-  const fromBook = (other) => run(() => call("look:fromProject", dir, other || null), t("Čtu stránky knihy…", "Reading the pages of the book…"));
+  const fromBook = (other) => {
+    const key = `book:${other ?? dir}`;
+    if (items.some((x) => x.key === key)) return;
+    const name = other ? books.find((b) => b.dir === other)?.name : t("Tato kniha", "This book");
+    load({ key, book: other ?? dir, title: name || other }, () => call("look:fromProject", dir, other || null));
+  };
+  const ready = items.filter((x) => x.status === "ok"), loading = items.some((x) => x.status === "loading");
+  const go = () => ready.length && onImport({ kind: "look", scope, looks: ready.map(({ id, title, pages }) => ({ id, title, pages })), id: ready[0].id, title: ready.map((x) => x.title).join(", "), pages: ready.reduce((n, x) => n + (x.pages ?? 0), 0) });
   return (
     <>
-    {preview && <LinkPreview url={preview} onCancel={() => setPreview(null)} onAdd={(picked) => { const u = preview; setPreview(null); run(() => call("look:fromLink", dir, u, picked?.pages ?? undefined), t("Stahuji stránky vzorové knihy…", "Downloading the pages of the sample book…")); }} />}
+    {preview && <LinkPreview url={preview.url} onCancel={() => setPreview(null)} onAdd={(picked) => { const it = preview; setPreview(null); load({ key: it.key, url: it.url }, () => call("look:fromLink", dir, it.url, picked?.pages ?? undefined)); }} />}
     <div className="rc-guide">
-      <b>{t("Vzhled z knihy", "Look from a book")}</b>
-      <p className="mute">{t("Agent projde stránky vzorové knihy tak, jak jsou napsané v uu5stringu (komponenty, jejich nastavení, stavbu stránek a sekcí), ověří komponenty v katalogu uu5 a navrhne pravidla vzhledu a formátování. Bez výběru stránek se vezme až 40 stránek rozložených po celé knize.", "The agent goes through the pages of the sample book as they are written in uu5string (components, their settings, how pages and sections are built), checks the components in the uu5 catalogue and proposes rules of the look and formatting. Without a choice of pages, up to 40 pages spread over the book are taken.")}</p>
-      <form className="rc-guide-row" onSubmit={fromUrl}>
-        <input className="field" autoFocus value={url} placeholder={t("Odkaz na vzorovou knihu uuBookKit", "Link to a sample uuBookKit book")} onChange={(e) => setUrl(e.target.value)} disabled={Boolean(busy)} aria-label={t("Odkaz na vzorovou knihu", "Link to the sample book")} />
-        <button type="submit" className="primary" disabled={Boolean(busy) || !url.trim()}>{t("Vybrat stránky", "Pick pages")}</button>
+      <b>{t("Vzhled z knih", "Look from books")}</b>
+      <p className="mute">{t("Přidejte jednu nebo více vzorových knih. Agent je projde (komponenty, jejich nastavení, stavbu stránek a sekcí) a navrhne pravidla vzhledu podle jejich společného stylu. Z každé knihy se vezme až 40 stránek rozložených po celé knize, nebo si u knihy vyberte stránky.", "Add one or more sample books. The agent goes through them (components, their settings, how pages and sections are built) and proposes rules of the look from their common style. Up to 40 pages spread over each book are taken, or pick the pages of a book.")}</p>
+      <form className="rc-guide-row" onSubmit={add}>
+        <input className="field" autoFocus value={url} placeholder={t("Vložte odkaz na knihu uuBookKit", "Paste a link to a uuBookKit book")} onChange={(e) => setUrl(e.target.value)} aria-label={t("Odkaz na vzorovou knihu", "Link to a sample book")} />
+        <button type="submit" disabled={!url.trim()}><Ico name="plus" />{t("Přidat", "Add")}</button>
       </form>
       <div className="rc-guide-row">
         <span className="mute">{t("nebo kniha ve Studiu:", "or a book in Studio:")}</span>
-        <button type="button" disabled={Boolean(busy)} onClick={() => fromBook(null)}>{t("Tato kniha", "This book")}</button>
+        <button type="button" disabled={items.some((x) => x.key === `book:${dir}`)} onClick={() => fromBook(null)}>{t("Tato kniha", "This book")}</button>
         {books.filter((b) => b.dir !== dir).length > 0 && (
-          <select disabled={Boolean(busy)} value="" onChange={(e) => e.target.value && fromBook(e.target.value)} aria-label={t("Jiná kniha ve Studiu", "Another book in Studio")}>
+          <select value="" onChange={(e) => e.target.value && fromBook(e.target.value)} aria-label={t("Jiná kniha ve Studiu", "Another book in Studio")}>
             <option value="">{t("Jiná kniha…", "Another book…")}</option>
-            {books.filter((b) => b.dir !== dir).map((b) => <option key={b.dir} value={b.dir}>{b.name || b.dir.split(/[\\/]/).pop()}</option>)}
+            {books.filter((b) => b.dir !== dir).map((b) => <option key={b.dir} value={b.dir} disabled={items.some((x) => x.key === `book:${b.dir}`)}>{b.name || b.dir.split(/[\\/]/).pop()}</option>)}
           </select>
         )}
       </div>
-      {busy && <p className="rc-guide-busy"><span className="st run" />{busy}</p>}
       {err && <p className="err">{err}</p>}
-      <div className="rc-guide-row end"><button type="button" onClick={onCancel} disabled={Boolean(busy)}>{t("Zrušit", "Cancel")}</button></div>
+      <ul className="rc-looks" aria-label={t("Vzorové knihy", "Sample books")}>
+        {!items.length && <li className="empty mute">{t("Zatím žádná vzorová kniha.", "No sample book yet.")}</li>}
+        {items.map((x) => (
+          <li key={x.key} className={x.status}>
+            <Ico name={x.url ? "open" : "file"} />
+            <span className="rc-look-name" title={x.url ?? x.title}>{x.status === "loading" ? t("Načítám knihu…", "Loading the book…") : x.status === "error" ? (x.url ?? x.title) : x.title}</span>
+            {x.status === "loading" && <span className="st run" aria-hidden="true" />}
+            {x.status === "ok" && <small className="mute">{t(`${x.pages} stránek`, `${x.pages} pages`)}</small>}
+            {x.status === "error" && <small className="err" title={x.error}>{t("nenačteno", "not loaded")}</small>}
+            {x.url && x.status !== "loading" && <button type="button" className="link" onClick={() => setPreview({ key: x.key, url: x.url })}>{t("Vybrat stránky", "Pick pages")}</button>}
+            <button type="button" className="icon" disabled={x.status === "loading"} title={t("Odebrat", "Remove")} aria-label={t("Odebrat", "Remove")} onClick={() => setItems((list) => list.filter((y) => y.key !== x.key))}><Ico name="trash" /></button>
+          </li>
+        ))}
+      </ul>
+      <div className="rc-guide-row end">
+        <button type="button" onClick={onCancel}>{t("Zrušit", "Cancel")}</button>
+        <button type="button" className="primary" disabled={!ready.length || loading} onClick={go}>{ready.length > 1 ? t(`Projít knihy (${ready.length})`, `Go through the books (${ready.length})`) : t("Projít knihu", "Go through the book")}</button>
+      </div>
     </div>
     </>
   );
@@ -164,9 +213,9 @@ function LookImport({ dir, scope, onImport, onCancel }) {
 
 /** `dir` null = only the rules of all books (no book is open). `scope` the tab to start with ("book" | "global"), `bookName` for the
  * export, `onImport({ id, title, scope })` when a guide is downloaded (the agent then proposes its rules), `onCount(n)` of the book. */
-export default function RulesDialog({ dir, scope: startScope = null, onClose, onCount, onImport, embedded = false, bookName = "" }) {
+export default function RulesDialog({ dir, scope: startScope = null, startLook = false, onClose, onCount, onImport, embedded = false, bookName = "" }) {
   const [guide, setGuide] = useState(false);
-  const [look, setLook] = useState(false);
+  const [look, setLook] = useState(() => Boolean(startLook && dir && onImport));
   const [incoming, setIncoming] = useState(null); // rules to import (RulesImport)
   const [dropping, setDropping] = useState(false);
   const [scope, setScope] = useState(() => (!dir ? "global" : startScope === "global" || startScope === "book" ? startScope : read(SCOPE_KEY, ["book", "global"], "book")));
@@ -272,7 +321,7 @@ export default function RulesDialog({ dir, scope: startScope = null, onClose, on
           : t(<>Soubor <code>rules.md</code> v projektu knihy. Čtenáři, jazyk, tón, délka stránek, terminologie… Agent je dodržuje, když navrhuje, píše, překládá a kontroluje stránky.</>, <>The file <code>rules.md</code> in the book project. Readers, language, tone, length of pages, terminology… The agent follows them when it designs, writes, translates and reviews pages.</>)}</p>
         {incoming && <RulesImport pkg={incoming} dir={dir} onCancel={() => setIncoming(null)} onDone={(target, r) => { setIncoming(null); setMeta(t(`Importováno ${r.added} pravidel${r.skipped ? `, ${r.skipped} už jste měli` : ""}.`, `Imported ${r.added} rules${r.skipped ? `, ${r.skipped} you already had` : ""}.`)); if (target !== scope) switchScope(target); else load(target); }} />}
         {guide && dir && onImport && <GuideImport dir={dir} scope={scope} onCancel={() => setGuide(false)} onImport={(g) => { setGuide(false); setMeta(t(`Příručka „${g.title}“ je stažená. Agent teď v chatu připravuje návrh pravidel; v kartě „Návrh pravidel“ vyberete, která zapsat.`, `The guide “${g.title}” is downloaded. The agent is preparing the proposed rules in the chat; pick the ones to record in the “Proposed rules” card.`)); onImport(g); }} />}
-        {look && dir && onImport && <LookImport dir={dir} scope={scope} onCancel={() => setLook(false)} onImport={(g) => { setLook(false); setMeta(t(`Vzorová kniha „${g.title}“ je načtená (${g.pages} stránek). Agent teď v chatu připravuje návrh pravidel vzhledu; v kartě „Návrh pravidel“ vyberete, která zapsat.`, `The sample book “${g.title}” is loaded (${g.pages} pages). The agent is preparing the proposed rules of the look in the chat; pick the ones to record in the “Proposed rules” card.`)); onImport(g); }} />}
+        {look && dir && onImport && <LookImport dir={dir} scope={scope} onCancel={() => setLook(false)} onImport={(g) => { setLook(false); setMeta(t(`${g.looks?.length > 1 ? `Vzorové knihy (${g.looks.length}) jsou načtené` : `Vzorová kniha „${g.title}“ je načtená`} (${g.pages} stránek). Agent teď v chatu připravuje návrh pravidel vzhledu; v kartě „Návrh pravidel“ vyberete, která zapsat.`, `${g.looks?.length > 1 ? `The sample books (${g.looks.length}) are loaded` : `The sample book “${g.title}” is loaded`} (${g.pages} pages). The agent is preparing the proposed rules of the look in the chat; pick the ones to record in the “Proposed rules” card.`)); onImport(g); }} />}
         {md == null ? <p className="mute">{t("Načítám…", "Loading…")}</p> : mode === "code"
           ? <textarea className="rc-code" spellCheck={false} aria-label={scope === "global" ? "GLOBAL_RULES.md" : "rules.md"} value={code} onChange={(e) => setCode(e.target.value)} />
           : (

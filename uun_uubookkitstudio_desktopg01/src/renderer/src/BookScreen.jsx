@@ -22,7 +22,10 @@ import BookReader from "./BookReader.jsx";
 import { BookRefsProvider } from "./BookRefsUi.jsx";
 import { useAnnotations, ReviewPanel, askText, isOpen } from "./Review.jsx";
 import { citationCheckRequest } from "./citationCheck.js";
+import { factCheckRequest, personaCheckRequest } from "./reviewChecks.js";
 import BookOverview from "./BookOverview.jsx";
+import { ShareCard, ShareOffer } from "./ShareData.jsx";
+import { HandOverCard, TakeOffer } from "./ChangePack.jsx";
 import BookStructureView from "./BookStructureView.jsx";
 import BookGraphics from "./BookGraphics.jsx";
 import BookStates from "./BookStates.jsx";
@@ -32,7 +35,7 @@ import { roleOf, rightsOf } from "./rights.js";
 import { useNotes } from "./bookNotes.js";
 import { setDragItem } from "./dragItem.js";
 
-const STEP = { comments: t("komentáře", "comments"), dictionary: t("slovník", "dictionary"), book: t("kniha", "book"), structure: t("struktura", "structure"), pages: t("stránky", "pages"), write: t("ukládám", "saving"), done: t("hotovo", "done") };
+const STEP = { comments: t("komentáře", "comments"), dictionary: t("slovník", "dictionary"), book: t("kniha", "book"), structure: t("struktura", "structure"), pages: t("stránky", "pages"), write: t("ukládám", "saving"), share: t("sdílená data", "shared data"), done: t("hotovo", "done") };
 
 export default function BookScreen({ project, account, onAccountChange, onBack, onOpenProject, onNewProject }) {
   const dir = project.dir;
@@ -47,6 +50,10 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
   const [reading, setReading] = useState(null); // { start } while the book is read over the whole window
   const [editLang, setEditLang] = useState(() => { try { return localStorage.getItem(`bkstudio.lang:${dir}`); } catch { return null; } });
   const ann = useAnnotations(dir);
+  // the readers the agent plays in the persona check (personas.json): { active, list }
+  const [personas, setPersonas] = useState({ active: null, list: [] });
+  useEffect(() => { call("personas:get", dir).then(setPersonas, () => {}); }, [dir]);
+  const savePersonas = (v) => call("personas:set", dir, v).then(setPersonas);
   const notes = useNotes(dir); // comments for the agent on pages and sections: marked in the tree
   const [focus, setFocus] = useState(null); // { id, n }: an annotation to show on the page
   const [rulesScope, setRulesScope] = useState({ scope: null, n: 0 }); // the tab the rules open on (Rules for All Books… of the menu)
@@ -54,7 +61,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
   const openByPage = useMemo(() => ann.items.filter(isOpen).reduce((m, a) => { m[a.page] = (m[a.page] ?? 0) + 1; return m; }, {}), [ann.items]);
   const agentsNow = useAgentAvailable();
   const hasAgent = Boolean(agentsNow?.any);
-  useEffect(() => { if (view !== "rules") setRulesScope((r) => (r.scope ? { scope: null, n: r.n } : r)); }, [view]);
+  useEffect(() => { if (view !== "rules") setRulesScope((r) => (r.scope || r.look ? { scope: null, n: r.n } : r)); }, [view]);
   const [chatOpen, setChatOpen] = useState(() => { try { return localStorage.getItem("bkstudio.chat") !== "0"; } catch { return true; } });
   useEffect(() => { try { localStorage.setItem("bkstudio.chat", chatOpen ? "1" : "0"); } catch { /* per viewer */ } }, [chatOpen]);
   // focused review: the page over the whole width — the agent and the structure step aside (the structure stays as a rail at the edge);
@@ -125,7 +132,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     try {
       const r = await call("book:pull", dir);
       loadRights();
-      toast(t(`Kniha je stažená: ${r.counts.pages} stránek, ${r.counts.sections} sekcí.`, `The book is downloaded: ${r.counts.pages} pages, ${r.counts.sections} sections.`) + (r.comments?.added ? t(` Nové komentáře z uuBookKit: ${r.comments.added}.`, ` New comments from uuBookKit: ${r.comments.added}.`) : "") + (r.commentsError ? t(` Komentáře se nepodařilo načíst: ${r.commentsError}`, ` Comments could not be loaded: ${r.commentsError}`) : "") + (r.localChangesKept ? t(` Vaše lokální změny (${r.localChangesKept}) jsou uložené ve verzi.`, ` Your local changes (${r.localChangesKept}) are kept in a version.`) : "") + (r.issues.length ? t(` ${r.issues.length} položek neodpovídá modelu.`, ` ${r.issues.length} items don’t match the model.`) : ""));
+      toast(t(`Kniha je stažená: ${r.counts.pages} stránek, ${r.counts.sections} sekcí.`, `The book is downloaded: ${r.counts.pages} pages, ${r.counts.sections} sections.`) + (r.comments?.added ? t(` Nové komentáře z uuBookKit: ${r.comments.added}.`, ` New comments from uuBookKit: ${r.comments.added}.`) : "") + (r.commentsError ? t(` Komentáře se nepodařilo načíst: ${r.commentsError}`, ` Comments could not be loaded: ${r.commentsError}`) : "") + (r.localChangesKept ? t(` Vaše lokální změny (${r.localChangesKept}) jsou uložené ve verzi.`, ` Your local changes (${r.localChangesKept}) are kept in a version.`) : "") + (r.issues.length ? t(` ${r.issues.length} položek neodpovídá modelu.`, ` ${r.issues.length} items don’t match the model.`) : "") + (r.share?.taken ? t(` Převzata sdílená data od kolegy${r.share.taken.from?.name ? ` (${r.share.taken.from.name})` : ""}: pravidla, materiály a komentáře.`, ` Shared data from a colleague${r.share.taken.from?.name ? ` (${r.share.taken.from.name})` : ""} taken: rules, materials and comments.`) : ""));
     } catch (e) { toast(e.message, { err: true }); }
     setPulling(null);
   }, [dir, toast, loadRights]);
@@ -204,6 +211,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     openChat();
     const quote = a.anchor?.exact ?? a.lastAnchor?.exact ?? "";
     setSendReq({ n: Date.now(), text: askText(a, pageName, question), display: `@agent · „${quote.slice(0, 80)}${quote.length > 80 ? "…" : ""}“${question ? ` — ${question}` : ""}` });
+    call("annotations:update", dir, a.id, { sentAt: new Date().toISOString() }).catch(() => {}); // not offered in the chat chip again
   } : null;
   const languageReview = (code, pageName) => {
     openChat();
@@ -230,7 +238,24 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
   };
   const pageCitationCheck = (code, pageName) => citationCheck([{ code, name: pageName }]);
   const bookCitationCheck = () => citationCheck((book?.pages ?? []).filter((p) => p.sections > 0).map((p) => ({ code: p.code, name: lsiText(p.name, lang) || p.code })));
-  const review = { items: ann.items, labels: ann.labels, reviewed: ann.reviewed, focus, onAsk: askAgent, onLanguageReview: languageReview, onCitationCheck: pageCitationCheck, wide, onWide: setWide };
+  /** The fact review (reviewChecks.js): statements, numbers, versions against the materials and the web; comments and suggestions only. */
+  const factCheck = (pages) => {
+    const list = pages.filter((p) => p?.code);
+    if (!list.length) return;
+    openChat();
+    setSendReq({ n: Date.now(), text: factCheckRequest(list), display: list.length === 1 ? t(`Věcná kontrola stránky „${list[0].name}“`, `Fact review of the page “${list[0].name}”`) : t(`Věcná kontrola knihy (${list.length} stránek)`, `Fact review of the book (${list.length} pages)`) });
+  };
+  /** The persona check: a reader of the book (the active persona, or the readers of the rules) reads the pages; comments only. */
+  const personaCheck = (pages, personaId = personas.active) => {
+    const list = pages.filter((p) => p?.code);
+    if (!list.length) return;
+    const persona = personas.list.find((p) => p.id === personaId) ?? null;
+    const who = persona?.name ?? t("čtenář z pravidel", "the reader of the rules");
+    openChat();
+    setSendReq({ n: Date.now(), text: personaCheckRequest(list, persona), display: list.length === 1 ? t(`Kontrola personou (${who}): „${list[0].name}“`, `Persona check (${who}): “${list[0].name}”`) : t(`Kontrola personou (${who}): ${list.length} stránek`, `Persona check (${who}): ${list.length} pages`) });
+  };
+  const bookPages = () => (book?.pages ?? []).filter((p) => p.sections > 0).map((p) => ({ code: p.code, name: lsiText(p.name, lang) || p.code }));
+  const review = { items: ann.items, labels: ann.labels, reviewed: ann.reviewed, focus, onAsk: askAgent, onLanguageReview: languageReview, onCitationCheck: pageCitationCheck, onFactCheck: (code, name) => factCheck([{ code, name }]), onPersonaCheck: (code, name) => personaCheck([{ code, name }]), persona: personas.list.find((p) => p.id === personas.active)?.name ?? null, wide, onWide: setWide };
 
   // ---- the layout of uuCourseKit Studio: the switcher in the header, the structure pinned or folded to a rail, the views as tabs
   const views = [
@@ -238,7 +263,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     ...(pulled ? [["structure", t("Struktura", "Structure")]] : []),
     ["sources", t("Materiály", "Materials"), srcCount ? { n: srcCount } : null],
     ...(pulled ? [
-      ["graphics", t("Grafika", "Graphics")],
+      ["graphics", t("Vzhled", "Look")],
       ...(rights.review ? [["review", t("Revize", "Review"), openCount ? { n: openCount, warn: true, title: t(`otevřené komentáře: ${openCount}`, `open comments: ${openCount}`) } : null]] : []),
       ["translation", t("Překlad", "Translation")],
       ...(rights.edit ? [["states", t("Stavy", "States")]] : []),
@@ -246,6 +271,21 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     ...(rights.edit ? [["history", t("Historie", "History"), changes ? { n: changes, title: t(`nepublikované změny: ${changes}`, `unpublished changes: ${changes}`) } : null]] : []),
   ];
   // the way to the open page: its parents in the structure
+  // the page before and after in the order of the book (the structure collapsed or not): the pager next to the crumbs, ⌥⌘← / ⌥⌘→
+  const pager = (() => {
+    const ps = book?.pages ?? [], at = ps.findIndex((p) => p.code === current);
+    return { at, total: ps.length, prev: at > 0 ? ps[at - 1] : null, next: at >= 0 && at < ps.length - 1 ? ps[at + 1] : null };
+  })();
+  useEffect(() => {
+    if (view !== "page") return undefined;
+    const k = (e) => {
+      if (!(e.altKey && (e.metaKey || e.ctrlKey)) || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+      const to = e.key === "ArrowLeft" ? pager.prev : pager.next;
+      if (to) { e.preventDefault(); openPageNow.current(to.code); }
+    };
+    document.addEventListener("keydown", k);
+    return () => document.removeEventListener("keydown", k);
+  }, [view, pager.prev?.code, pager.next?.code]);
   const crumbs = (() => {
     if (view !== "page" || !current || !book) return null;
     const ps = book.pages, j = ps.findIndex((p) => p.code === current);
@@ -348,17 +388,18 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     switch (view) {
       case "overview": return <BookOverview dir={dir} book={book} lang={lang} ann={ann} onOpenPage={openPage} onOpenView={setView} />;
       case "structure": return <BookStructureView book={book} lang={lang} mutate={rights.edit ? mutate : null} onOpenPage={openPage} />;
-      case "graphics": return <BookGraphics dir={dir} book={book} lang={lang} onOpenPage={openPage} onAsk={ask} canPublish={rights.publish} mutate={rights.edit ? mutate : null} />;
+      case "graphics": return <BookGraphics dir={dir} book={book} lang={lang} page={current} onOpenPage={openPage} onAsk={ask} onLookFromBooks={hasAgent && rights.agent ? () => { setReading(null); setRulesScope({ scope: null, look: true, n: Date.now() }); setView("rules"); } : null} canPublish={rights.publish} mutate={rights.edit ? mutate : null} />;
       case "states": return <BookStates book={book} lang={lang} onSetState={async (codes, state) => Boolean(await mutate("setStates", codes, state))} onOpenPage={openPage} />;
       case "history": return <BookHistory dir={dir} lang={lang} onOpenPage={openPage} onChanged={() => { load(); setRev((x) => x + 1); }} />;
-      case "rules": return <RulesDialog embedded key={`rules:${dir}:${rulesScope.n}`} dir={dir} scope={rulesScope.scope} bookName={name} onImport={hasAgent && rights.agent ? ({ id, title, scope, kind }) => {
+      case "rules": return <RulesDialog embedded key={`rules:${dir}:${rulesScope.n}`} dir={dir} scope={rulesScope.scope} startLook={rulesScope.look} bookName={name} onImport={hasAgent && rights.agent ? ({ id, title, scope, kind, looks }) => {
         planHandle?.close(); openChat();
+        if (kind === "look" && looks?.length > 1) return setSendReq({ n: Date.now(), plan: false, rulesOnly: true, newChat: true, display: scope === "global" ? t(`Vytvoř pravidla vzhledu pro všechny knihy podle společného stylu knih ${looks.map((l) => `„${l.title}“`).join(", ")}.`, `Create rules of the look for all books from the common style of the books ${looks.map((l) => `“${l.title}”`).join(", ")}.`) : t(`Vytvoř pravidla vzhledu knihy podle společného stylu knih ${looks.map((l) => `„${l.title}“`).join(", ")}.`, `Create rules of the look of the book from the common style of the books ${looks.map((l) => `“${l.title}”`).join(", ")}.`), text: looksMessage(looks, scope) });
         if (kind === "look") return setSendReq({ n: Date.now(), plan: false, rulesOnly: true, newChat: true, display: scope === "global" ? t(`Vytvoř pravidla vzhledu pro všechny knihy podle knihy „${title}“.`, `Create rules of the look for all books from the book “${title}”.`) : t(`Vytvoř pravidla vzhledu knihy podle knihy „${title}“.`, `Create rules of the look of the book from the book “${title}”.`), text: lookMessage(id, title, scope) });
         setSendReq({ n: Date.now(), plan: false, rulesOnly: true, newChat: true, display: scope === "global" ? t(`Vytvoř pravidla pro všechny knihy z příručky „${title}“.`, `Create rules for all books from the guide “${title}”.`) : t(`Vytvoř pravidla knihy z příručky „${title}“.`, `Create book rules from the guide “${title}”.`), text: guideMessage(id, title, scope) });
       } : undefined} />;
       case "translation": return <TranslationPanel dir={dir} signedIn={Boolean(account?.signedIn)} mutate={mutate} onTranslate={hasAgent && rights.agent ? translate : null} onOpenPage={openPage} />;
-      case "publish": return <PublishPanel key={`pub:${dir}`} dir={dir} lang={lang} onOpenPage={openPage} onDone={(r) => { load(); setRev((x) => x + 1); if (r.remap && current && r.remap[current]) setCurrent(r.remap[current]); }} />;
-      case "review": return <><CommentsToBook dir={dir} signedIn={Boolean(account?.signedIn)} /><ReviewPanel ann={ann} pages={book?.pages ?? []} lang={lang} onBookReview={hasAgent && rights.agent ? bookReview : null} onBookCitationCheck={hasAgent && rights.agent ? bookCitationCheck : null} onOpen={(c, id) => { openPage(c); if (id) setFocus({ id, n: Date.now() }); }} /></>;
+      case "publish": return <PublishPanel key={`pub:${dir}`} dir={dir} lang={lang} onOpenPage={openPage} shareCard={<><HandOverCard dir={dir} revision={`${rev}:${changes}`} /><ShareCard dir={dir} revision={`${rev}:${ann.items.length}`} onChanged={() => ann.reload()} /></>} onDone={(r) => { load(); setRev((x) => x + 1); if (r.remap && current && r.remap[current]) setCurrent(r.remap[current]); }} />;
+      case "review": return <>{account?.signedIn && <ShareCard dir={dir} revision={`${rev}:${ann.items.length}`} onChanged={() => ann.reload()} />}<CommentsToBook dir={dir} signedIn={Boolean(account?.signedIn)} /><ReviewPanel ann={ann} pages={book?.pages ?? []} lang={lang} onBookReview={hasAgent && rights.agent ? bookReview : null} onBookCitationCheck={hasAgent && rights.agent ? bookCitationCheck : null} onBookFactCheck={hasAgent && rights.agent ? () => factCheck(bookPages()) : null} onBookPersonaCheck={hasAgent && rights.agent ? (id) => personaCheck(bookPages(), id) : null} personas={personas} onPersonas={savePersonas} onOpen={(c, id) => { openPage(c); if (id) setFocus({ id, n: Date.now() }); }} /></>;
       case "sources": return <SourcesPanel dir={dir} pages={book?.pages ?? []} lang={lang} onOpenPage={openPage} page={current} onAsk={ask} />;
       default: return current && pageOf[current] ? <PageView key={`${current}:${rev}`} dir={dir} code={current} lang={lang} book={book} mutate={mutate} review={rights.review ? review : null} readOnly={!rights.edit} /> : null;
     }
@@ -459,11 +500,20 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
             {book && <div className="cv-tabsbar"><div className="cv-tabs" role="tablist" aria-label={t("Pohledy na knihu", "Views of the book")}>
               {views.map(([id, label, badge]) => <button key={id} type="button" role="tab" aria-selected={view === id} className={view === id ? "on" : ""} onClick={() => setView(id)}>{label}{badge && <span className={`cv-tab-n${badge.warn ? " warn" : ""}`} title={badge.title}>{badge.n}</span>}</button>)}
             </div></div>}
-            {crumbs && crumbs.length > 1 && (
-              <nav className="cv-crumbs" aria-label={t("Kde jste", "Where you are")}><ol>
-                {crumbs.map((c, i) => <li key={c.code}>{i < crumbs.length - 1 ? <button type="button" onClick={() => openPage(c.code)}>{lsiText(c.name, lang) || c.code}</button> : <b aria-current="page">{lsiText(c.name, lang) || c.code}</b>}</li>)}
-              </ol></nav>
+            {crumbs && (
+              <nav className="cv-crumbs" aria-label={t("Kde jste", "Where you are")}>
+                {crumbs.length > 1 ? <ol>
+                  {crumbs.map((c, i) => <li key={c.code}>{i < crumbs.length - 1 ? <button type="button" onClick={() => openPage(c.code)}>{lsiText(c.name, lang) || c.code}</button> : <b aria-current="page">{lsiText(c.name, lang) || c.code}</b>}</li>)}
+                </ol> : <span className="grow" />}
+                <span className="bk-pager" role="group" aria-label={t("Stránky knihy", "Pages of the book")}>
+                  <button type="button" className="bk-pager-btn" disabled={!pager.prev} onClick={() => pager.prev && openPage(pager.prev.code)} title={pager.prev ? t(`Předchozí stránka: ${lsiText(pager.prev.name, lang) || pager.prev.code} (⌥⌘←)`, `Previous page: ${lsiText(pager.prev.name, lang) || pager.prev.code} (⌥⌘←)`) : t("První stránka knihy", "The first page of the book")} aria-label={t("Předchozí stránka", "Previous page")}><Ico name="back" /></button>
+                  <span className="bk-pager-pos mute">{pager.at + 1} / {pager.total}</span>
+                  <button type="button" className="bk-pager-btn bk-pager-next" disabled={!pager.next} onClick={() => pager.next && openPage(pager.next.code)} title={pager.next ? t(`Další stránka: ${lsiText(pager.next.name, lang) || pager.next.code} (⌥⌘→)`, `Next page: ${lsiText(pager.next.name, lang) || pager.next.code} (⌥⌘→)`) : t("Poslední stránka knihy", "The last page of the book")} aria-label={t("Další stránka", "Next page")}><Ico name="back" /></button>
+                </span>
+              </nav>
             )}
+            {pulled && <TakeOffer key={`take:${dir}:${book?.remote?.pulledAt ?? ""}`} dir={dir} signedIn={Boolean(account?.signedIn)} pulled={pulled} onTaken={() => { load(); setRev((x) => x + 1); }} />}
+            {pulled && <ShareOffer key={`${dir}:${book?.remote?.pulledAt ?? ""}`} dir={dir} signedIn={Boolean(account?.signedIn)} pulled={pulled} />}
             {content()}
           </div></div>
         </div>
@@ -479,6 +529,15 @@ const lookMessage = (id, title, scope) => t(
   `Projdi vzhled vzorové knihy „${title}“ (vzorek ${id}: nejdřív look_get, pak look_page pro dvě až tři stránky každého druhu) a navrhni z něj pravidla vzhledu a formátování se scope '${scope}' (blok course-rules, oddíl „Vzhled“): které komponenty uu5 a s jakým nastavením se používají pro který obsah, jak je postavená stránka a sekce, co kniha nepoužívá. Každou komponentu a vlastnost, kterou v pravidle uvedeš, ověř v katalogu komponent (brickSearch, brickDefinitionGet). Nic nezapisuj ani neměň; pravidla zapíše aplikace podle mého výběru.`,
   `Go through the look of the sample book “${title}” (sample ${id}: look_get first, then look_page for two or three pages of each kind) and propose rules of the look and formatting from it with scope '${scope}' (a course-rules block, section “Appearance”): which uu5 components with which settings are used for which content, how a page and a section are built, what the book does not use. Check every component and prop you name in a rule in the component catalogue (brickSearch, brickDefinitionGet). Do not record or change anything; the app records the rules I pick.`,
 );
+
+/** Several sample books: only the style they share becomes rules, the differences go to the author to decide. */
+const looksMessage = (looks, scope) => {
+  const list = looks.map((l) => `„${l.title}“ (${l.id})`).join(", "), listEn = looks.map((l) => `“${l.title}” (${l.id})`).join(", ");
+  return t(
+    `Projdi vzhled ${looks.length} vzorových knih: ${list}. U každé nejdřív look_get, pak look_page pro dvě až tři stránky každého druhu. Pak je porovnej a navrhni pravidla vzhledu a formátování se scope '${scope}' (blok course-rules, oddíl „Vzhled“) jen pro to, co mají společné: které komponenty uu5 a s jakým nastavením se používají pro který obsah, jak je postavená stránka a sekce, co knihy nepoužívají. U každého pravidla uveď, v kolika knihách (z ${looks.length}) a na kolika stránkách se to opakuje, a jeden krátký příklad. Co drží jen jedna kniha, nenavrhuj. Kde se knihy liší (jiná komponenta nebo nastavení pro stejný obsah), pravidlo nenavrhuj, ale vypiš to zvlášť jako otázku k rozhodnutí s variantami a knihami, které je používají. Každou komponentu a vlastnost, kterou v pravidle uvedeš, ověř v katalogu komponent (brickSearch, brickDefinitionGet). Nic nezapisuj ani neměň; pravidla zapíše aplikace podle mého výběru.`,
+    `Go through the look of ${looks.length} sample books: ${listEn}. For each, look_get first, then look_page for two or three pages of each kind. Then compare them and propose rules of the look and formatting with scope '${scope}' (a course-rules block, section “Appearance”) only for what they have in common: which uu5 components with which settings are used for which content, how a page and a section are built, what the books do not use. With each rule say in how many books (of ${looks.length}) and on how many pages it repeats, and give one short example. Do not propose what only one book keeps to. Where the books differ (another component or setting for the same content), propose no rule: list it separately as a question to decide, with the variants and the books that use them. Check every component and prop you name in a rule in the component catalogue (brickSearch, brickDefinitionGet). Do not record or change anything; the app records the rules I pick.`,
+  );
+};
 
 const guideMessage = (id, title, scope) => t(
   `Přečti celou příručku „${title}“ (materiál ${id}; nástrojem source_read po částech, dokud nepřečteš vše) a navrhni z ní pravidla pro psaní knih se scope '${scope}' (blok course-rules). Nic nezapisuj ani neměň; pravidla zapíše aplikace podle mého výběru.`,
