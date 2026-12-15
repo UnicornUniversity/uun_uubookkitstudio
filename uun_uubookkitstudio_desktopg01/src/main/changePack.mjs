@@ -1,5 +1,5 @@
 // Handing unpublished changes of a book to another author, who reviews and publishes them, as in uuCourseKit Studio (changePack.mjs
-// there): a "change pack" as a binary of the book in uuBookKit (code bkstudio-changes). The pack holds the changed entities (removed
+// there): a "change pack" as a binary of the book in uuBookKit (code bkstudiochanges). The pack holds the changed entities (removed
 // ones by their key), the hash each had in the base of the sender (the state of the last download, .studio/remote.json) and the new
 // pictures (assets/) they use. Taking it over is a three-way decision per item, as a publish compares: the receiver's item still as in
 // the sender's base → the sender's version is written; already the same → nothing; changed on both sides → a conflict the receiver
@@ -14,7 +14,7 @@ import { localChanges } from "./sync/pull.mjs";
 import { ASSETS_DIR } from "./bookAssets.mjs";
 import { versionOf } from "./bookShare.mjs";
 
-export const PACK_CODE = "bkstudio-changes";
+export const PACK_CODE = "bkstudiochanges";
 export const PACKS_FILE = path.join(STUDIO_DIR, "packs.json"); // { uploaded, taken, dismissed: version of the pack in the book, cache }
 const MAX = 100 * 1024 * 1024;
 const ASSET_URL = /app:\/\/studio\/project-asset\/[^/"'\\\s]+\/([\w.-]+)/g;
@@ -132,7 +132,7 @@ export async function uploadPack(dir, client, { from = null, note = "" } = {}) {
   const r = await remotePack(client), file = { filename: "changes.bkstudio.json.gz", contentType: "application/gzip", data: p.buf };
   const description = `Předané nepublikované změny uuBookKit Studio · ${from?.name ?? "autor"} · ${p.manifest.at.slice(0, 16).replace("T", " ")}`;
   if (r) await client.updateBinaryData({ code: PACK_CODE, description, ...file });
-  else await client.createBinary({ code: PACK_CODE, name: "uuBookKit Studio – předané změny", description, contentDisposition: "attachment", ...file });
+  else await client.createBinary({ code: PACK_CODE, name: "uuBookKit Studio – předané změny", description, ...file });
   const now = await remotePack(client).catch(() => null);
   await writePacks(dir, { ...(await readPacks(dir)), uploaded: now?.version ?? null, cache: now ? { version: now.version, manifest: p.manifest } : null });
   return { items: p.manifest.items.length };

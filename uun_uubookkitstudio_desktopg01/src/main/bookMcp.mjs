@@ -18,6 +18,7 @@ import { readRules, readGlobalRules, appendRule, appendGlobalRule, writeRules, w
 import { parseRules, editItem } from "@uun/uustudio-core/rulesDoc";
 import { diagramFromMermaid, withDiagram, readDiagrams } from "@uun/uustudio-core/uubmlDiagram";
 import { quoteOf } from "../renderer/src/anchors.js";
+import { pageFingerprint } from "./annotations.mjs";
 import { sectionObjects, parseObjectRef } from "../renderer/src/sectionObjects.js";
 import { coverage, pageStatus, sectionStatus, setTranslation } from "../renderer/src/translation.js";
 import { readTranslations, recordTranslation, readGlossary, setGlossaryTerm } from "./translations.mjs";
@@ -432,6 +433,13 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       })),
       tool("annotation_reply", "Reply in the thread of an annotation (answer the author's question or comment; say what you changed).", { id: z.string(), body: z.string().min(1) },
         guard(async ({ id, body }) => { await annotations.reply(dir, id, body, { agent: true }); return text({ ok: true }); })),
+      tool("page_checked", "Record that you finished a check of the review on a page (call it once per page when its check is done, also when you found nothing): check = language (the language review), citation (citations and copyright), fact (the fact review) or persona (reading as a persona). The Review of the Studio shows the pages checked by the agent and which changed since.", { page, check: z.enum(["language", "citation", "fact", "persona"]) },
+        guard(async ({ page: pg, check }) => {
+          const model = await readModel(dir);
+          if (!model.page[pg]) throw new Error(`No page ${pg}.`);
+          const r = await annotations.setAgentChecked(dir, pg, check, pageFingerprint(model, pg));
+          return text({ ok: true, page: pg, checks: Object.keys(r.checks ?? {}) });
+        })),
       tool("annotation_resolve", "Mark an annotation resolved (after doing what it asked) — not for suggestions, which the author accepts.", { id: z.string() },
         guard(async ({ id }) => { await annotations.update(dir, id, { status: "resolved" }); return text({ ok: true }); })),
     ];

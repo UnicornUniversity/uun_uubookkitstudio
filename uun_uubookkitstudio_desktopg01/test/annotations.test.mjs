@@ -127,3 +127,23 @@ test("annotations: a comment on a picture or a diagram follows it when the secti
     assert.match(listed.find((y) => y.id === r.id).object, /^diagram 1/);
   } finally { await done(); }
 });
+
+test("annotations: the agent marks a page checked (page_checked); the mark records its checks and grows stale when the text changes", async () => {
+  const { dir, ann, changes, page, section, content, done } = await setup();
+  try {
+    const { pageFingerprint } = await import("../src/main/annotations.mjs");
+    const tools = createBookTools({ dir, lang: () => "cs", mutate: () => {}, annotations: ann });
+    const run = async (name, args) => tools.tools.find((t) => t.name === name).handler(args);
+    const r = JSON.parse((await run("page_checked", { page, check: "fact" })).content[0].text);
+    assert.deepEqual(r.checks, ["fact"]);
+    await run("page_checked", { page, check: "language" });
+    let d = await ann.list(dir);
+    assert.deepEqual(Object.keys(d.agentChecked[page].checks).sort(), ["fact", "language"]);
+    assert.equal(d.agentChecked[page].fingerprint, pageFingerprint(await readModel(dir), page));
+    assert.ok((await run("page_checked", { page: "nope", check: "fact" })).isError);
+    await changes.mutate(dir, "updateSection", page, section, content.replace("Token bucket", "Leaky bucket"));
+    await settle();
+    d = await ann.list(dir);
+    assert.notEqual(d.agentChecked[page].fingerprint, pageFingerprint(await readModel(dir), page));
+  } finally { await done(); }
+});

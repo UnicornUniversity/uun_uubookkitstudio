@@ -24,13 +24,13 @@ import { styleOfProject, styleOfRemote, styleToTake } from "./bookStyle.mjs";
 import { createLogoModels, courseLogos, bookLogos } from "./logoModels.mjs";
 import { entityMap, keyOf, normalizeWorkspace } from "./bookModel/normalize.mjs";
 import { pull, localChanges } from "./sync/pull.mjs";
-import { preparePublish, planPublish, publish as runPublish, takeRemote, scopePlan, planTree } from "./sync/publish.mjs";
+import { preparePublish, planPublish, publish as runPublish, takeRemote, scopePlan, planTree, unpublishPages } from "./sync/publish.mjs";
 import { planComments, sendComments } from "./sync/sendComments.mjs";
 import { copyToBook } from "./sync/copyToBook.mjs";
 import { readTranslations, recordTranslation, remapTranslations, readGlossary, setGlossaryTerm } from "./translations.mjs";
 import { coverage, sectionLangLines, sectionStatus } from "../renderer/src/translation.js";
 import { createBookChanges } from "./bookChanges.mjs";
-import { createAnnotations, sectionText } from "./annotations.mjs";
+import { createAnnotations, pageFingerprint } from "./annotations.mjs";
 import { replaceAnchored } from "../renderer/src/anchors.js";
 import { bookImage } from "./bookImages.mjs";
 import { bookRefs, captionWithoutCode } from "../renderer/src/bookRefs.js";
@@ -48,7 +48,6 @@ import { addAssetFile, assetUrl, imageTag, readAsset, downloadImages, saveAsset 
 import * as imageGen from "@uun/uustudio-core/imageGen";
 import { readFile, rm, readFile as readText, writeFile as writeText, mkdir as mkdirp } from "node:fs/promises";
 import { checkEdit } from "./uu5String.mjs";
-import { fingerprint as fingerprintOf } from "../renderer/src/anchors.js";
 import { listProjects, createProject, linkedBook, projectsRoot, setProjectOrder, removeProject } from "./projects.mjs";
 
 /**
@@ -95,10 +94,12 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     const o = { full: Boolean(opts?.full), only: Array.isArray(opts?.only) ? opts.only.map(String) : null };
     const scoped = o.only ? scopePlan(p.plan, o.only, p.local) : { plan: p.plan, added: [], selected: null };
     prepared.set(dir, { ...p, opts: o, scoped: scoped.plan });
-    return { ...planView(scoped.plan), tree: planTree(p.plan, p.local), added: scoped.added, selected: scoped.selected, full: o.full, total: p.plan.items.length };
+    // the settings of the book changed here (colours, name, texts…): shown as their own card, as the logo of a course in uuCourseKit Studio
+    const bookFields = p.plan.items.flatMap((i) => (i.op === "book" ? Object.keys(i.fields ?? {}) : i.op === "bookText" ? [i.field] : []));
+    return { ...planView(scoped.plan), tree: planTree(p.plan, p.local), added: scoped.added, selected: scoped.selected, full: o.full, total: p.plan.items.length, bookFields };
   }
   /** The plan as the window shows it: no content of the remote model, conflicts with both texts. */
-  const planView = (plan) => ({ items: plan.items, conflicts: plan.conflicts, incoming: plan.incoming, blocked: plan.blocked, summary: plan.summary });
+  const planView = (plan) => ({ items: plan.items, conflicts: plan.conflicts, decided: plan.decided ?? [], incoming: plan.incoming, blocked: plan.blocked, summary: plan.summary });
   // picture generation (OpenAI, as in uuCourseKit Studio): the key in the user's data, encrypted by the system
   const settingsFile = userDataDir ? path.join(userDataDir, "settings.json") : null;
   const readSettings = async () => { try { return JSON.parse(await readText(settingsFile, "utf8")); } catch { return {}; } };
@@ -601,6 +602,9 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       prepared.delete(dir);
       return exclusive(dir, "publish", async () => {
         const project = await readProject(dir);
+        // conflicts decided "Z uuBookKit": their version comes into the working copy first (it is not written to uuBookKit)
+        const theirs = (plan.decided ?? []).filter((c) => c.choice === "theirs");
+        for (const c of theirs) await takeRemote({ dir, remote: p.remote, key: c.key });
         const r = await runPublish({
           dir, client: client(project.book.baseUri), plan, by: await whoAmI(),
           onProgress: (x) => emit("publish:progress", { dir, phase: "run", ...x }),
@@ -612,6 +616,24 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
         try { const ok = !r.failed.length || r.done > 0; if (ok) r.share = await uploadShared(dir, client(project.book.baseUri), { bookName: lsiName((await readModel(dir)).book?.name), by: await whoAmI() }); } catch (e) { r.share = { error: e.message }; }
         // the changes a colleague handed over and this author took and published: the colleague sees they are published
         try { if (!r.failed.length) await markPackPublished(dir, client(project.book.baseUri), { by: await whoAmI() }); } catch { /* only a mark */ }
+        emit("book:changed", { dir, keys: [] });
+        emit("journal:changed", { dir });
+        return { ...r, taken: theirs.length };
+      });
+    },
+    /** Unpublish pages (with their published subpages): to the trash of uuBookKit, here they stay as new pages. */
+    "publish:unpublish": async (dir, codes) => {
+      dir = await inRoot(dir);
+      if (!Array.isArray(codes) || !codes.length) throw new Error("Vyberte stránky.");
+      prepared.delete(dir);
+      return exclusive(dir, "publish", async () => {
+        const project = await readProject(dir);
+        const r = await unpublishPages({
+          dir, client: client(project.book.baseUri), codes: codes.map(String), by: await whoAmI(),
+          onRemap: async (map) => { await annotations.remap(dir, map); await remapTranslations(dir, map); },
+        });
+        changes.history.clear(dir); // undo would bring back codes uuBookKit no longer has
+        await reanchorAll(dir);
         emit("book:changed", { dir, keys: [] });
         emit("journal:changed", { dir });
         return r;
@@ -910,10 +932,19 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     "annotations:remove": async (dir, id) => annotations.remove(await inRoot(dir), id),
     "annotations:reviewed": async (dir, page, on) => {
       dir = await inRoot(dir);
-      const model = await readModel(dir);
-      const lang = model.book?.primaryLanguage ?? null;
-      const text = (model.page[page]?.sectionOrderList ?? []).map((c) => sectionText(model.section[`${page}/${c}`]?.content ?? "", lang)).join("\n");
-      return annotations.setReviewed(dir, page, on, fingerprintOf(text));
+      return annotations.setReviewed(dir, page, on, pageFingerprint(await readModel(dir), page));
+    },
+    /** The review state of every page: by an author and by the agent, each "checked" or "changed" (since the check) or null. */
+    "annotations:pageStates": async (dir) => {
+      dir = await inRoot(dir);
+      const [model, d] = await Promise.all([readModel(dir), annotations.list(dir, {})]);
+      const out = {};
+      for (const code of Object.keys(model.page)) {
+        const fp = pageFingerprint(model, code), rv = d.reviewed?.[code], ag = d.agentChecked?.[code];
+        const state = (m) => (!m ? null : !m.fingerprint || m.fingerprint === fp ? "checked" : "changed");
+        out[code] = { author: state(rv), agent: state(ag), agentAt: ag?.at ?? null, checks: ag?.checks ?? {} };
+      }
+      return out;
     },
     "annotations:setLabel": async (dir, color, label) => annotations.setLabel(await inRoot(dir), color, label),
     /** Accepts a suggestion: its text goes into the section (one step of undo), the suggestion is closed as accepted. */

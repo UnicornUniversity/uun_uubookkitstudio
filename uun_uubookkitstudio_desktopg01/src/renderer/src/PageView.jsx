@@ -66,7 +66,7 @@ const FactIco = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true
 /** Persona check: a reader. */
 const PersonaIco = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5" fill="none" stroke="currentColor" strokeWidth="2" /><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" /></svg>;
 
-export default function PageView({ dir, code, lang, book, mutate, review = null, readOnly = false }) {
+export default function PageView({ dir, code, lang, book, mutate, review = null, readOnly = false, onUnpublish = null }) {
   const [data, setData] = useState(null);
   const [err, setErr] = useState("");
   const [modes, setModes] = useState({}); // section code → mode
@@ -129,6 +129,7 @@ export default function PageView({ dir, code, lang, book, mutate, review = null,
           )}
           <span className="bk-pt-icons">
             {bookKitUrl && <button type="button" className="icon bk-pt-icon" title={t("Otevřít stránku v uuBookKit", "Open the page in uuBookKit")} aria-label={t("Otevřít v uuBookKit", "Open in uuBookKit")} onClick={() => call("help:openUrl", bookKitUrl).catch(() => {})}><Ico name="open" /></button>}
+            {bookKitUrl && onUnpublish && !String(code).startsWith("local:") && <button type="button" className="icon bk-pt-icon" title={t("Zrušit publikaci: stránka (i s podstránkami) půjde v uuBookKit do koše a tady zůstane jako nepublikovaná", "Unpublish: the page (with its subpages) goes to the trash of uuBookKit and stays here unpublished")} aria-label={t("Zrušit publikaci", "Unpublish")} onClick={() => onUnpublish(code)}><Ico name="trash" /></button>}
             {review.onWide && <button type="button" className={`icon bk-pt-icon${review.wide ? " on" : ""}`} aria-pressed={review.wide} title={review.wide ? t("Zúžit: vrátit agenta a strukturu knihy vedle stránky (← → listují stránkami)", "Narrow: bring back the agent and the book structure next to the page (← → turn the pages)") : t("Na celou šířku: agent a struktura knihy ustoupí stranou (struktura zůstane jako lišta u okraje); šipkami ← → pak listujete stránkami", "Full width: the agent and the book structure step aside (the structure stays as a rail at the edge); then ← → turn the pages")} aria-label={review.wide ? t("Zúžit", "Narrow") : t("Na celou šířku", "Full width")} onClick={() => review.onWide(!review.wide)}><WideIco on={review.wide} /></button>}
           </span>
         </div>

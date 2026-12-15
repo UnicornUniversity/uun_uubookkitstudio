@@ -286,9 +286,12 @@ test("publish only the picked: one page goes, the rest (a new page too) stays un
   } finally { await t.done(); }
 });
 
-test("publish only the picked: a new page brings the new pages before it, moves go together, outside conflicts wait", async () => {
+test("publish only the picked: a new page brings only its new chapter (not the new pages before it), moves go together, outside conflicts wait", async () => {
   const { scopePlan } = await import("../src/main/sync/publish.mjs");
-  const local = { structure: [{ code: "a" }, { code: "local:n1" }, { code: "local:n2" }, { code: "b" }, { code: "c" }], page: { a: { name: { cs: "A" } }, b: {}, c: {}, "local:n1": {}, "local:n2": {} } };
+  const local = { structure: [{ code: "a" }, { code: "local:n1" }, { code: "local:n2", indent: 1 }, { code: "b" }, { code: "c" }], page: { a: { name: { cs: "A" } }, b: {}, c: {}, "local:n1": {}, "local:n2": {} } };
+  // a new chapter (n1) picked alone does not bring anything; a new subpage (n2) brings its new chapter (n1)
+  const ch = scopePlan({ items: [{ op: "addPage", key: "page/local:n0", page: "local:n0" }, { op: "addPage", key: "page/local:n1", page: "local:n1" }], conflicts: [], blocked: [], incoming: [] }, ["page/local:n1"], { ...local, structure: [{ code: "a" }, { code: "local:n0" }, ...local.structure.slice(1)] });
+  assert.deepEqual([ch.added, ch.plan.items.map((i) => i.key)], [[], ["page/local:n1"]]);
   const plan = {
     items: [
       { op: "addPage", key: "page/local:n1", page: "local:n1" }, { op: "addPage", key: "page/local:n2", page: "local:n2" },
@@ -307,4 +310,92 @@ test("publish only the picked: a new page brings the new pages before it, moves 
   const s = scopePlan(plan, ["page/a"], local);
   assert.deepEqual(s.plan.items.map((i) => i.key), ["section/a/s1"]);
   assert.deepEqual(s.plan.conflicts, []);
+});
+
+test("publish only the picked: a new page goes after the nearest page uuBookKit has; the new page before it stays unpublished in its place", async () => {
+  const { scopePlan } = await import("../src/main/sync/publish.mjs");
+  const t = await setup();
+  try {
+    const { dir, changes, server } = t;
+    const n1 = (await changes.mutate(dir, "addPage", { name: "One", after: "56486211" })).result;
+    const n2 = (await changes.mutate(dir, "addPage", { name: "Two", after: n1 })).result;
+    const { plan, local } = await preparePublish({ dir, client: server });
+    const before = local.structure.map((x) => x.code), expectPrev = before[before.indexOf(n1) - 1];
+    assert.ok(!expectPrev.startsWith("local:"));
+    const one = scopePlan(plan, [`page/${n2}`], local);
+    assert.deepEqual(one.added, []);
+    const r = await publish({ dir, client: server, plan: one.plan });
+    assert.deepEqual(r.failed, []);
+    const adds = server.calls.filter((c) => c.cmd === "addPage");
+    assert.equal(adds.length, 1);
+    assert.equal(adds[0].dto?.previous ?? adds[0].previous, expectPrev);
+    // locally the unpublished page keeps its place right before the published one
+    const order = (await readModel(dir)).structure.map((x) => x.code);
+    assert.equal(order[order.indexOf(n1) + 1].startsWith("local:"), false);
+  } finally { await t.done(); }
+});
+
+test("publish: a new page whose sections break off keeps its perex and sections here; the empty section of uuBookKit is removed", async () => {
+  const t = await setup();
+  try {
+    const { dir, changes, server } = t;
+    const np = (await changes.mutate(dir, "addPage", { name: "New chapter", after: "56486211" })).result;
+    await changes.mutate(dir, "updatePage", np, { desc: lsi("The perex.") });
+    await changes.mutate(dir, "addSection", np, { content: lsi("First.") });
+    await changes.mutate(dir, "addSection", np, { content: lsi("Second.") });
+    const realLock = server.lockPageSection;
+    server.lockPageSection = async () => { throw Object.assign(new Error("lockPageSection: spojení s uuBookKit se přerušilo (ECONNRESET)"), { network: true }); };
+    const { plan } = await preparePublish({ dir, client: server });
+    const r = await publish({ dir, client: server, plan });
+    assert.equal(r.failed.length, 1);
+    server.lockPageSection = realLock;
+    const m = await readModel(dir);
+    const code = Object.keys(m.page).find((c) => m.page[c].name?.en === "New chapter" || m.page[c].name?.cs === "New chapter");
+    assert.ok(code && !code.startsWith("local:"));
+    assert.equal(m.page[code].desc, lsi("The perex."));
+    assert.equal(m.page[code].sectionOrderList.map((c) => m.section[`${code}/${c}`].content).join("|"), [lsi("First."), lsi("Second.")].join("|"));
+    assert.equal(server.pages[code].body.length, 0); // the empty section uuBookKit made is gone
+    // the next publish sends the perex and both sections
+    const next = (await preparePublish({ dir, client: server })).plan;
+    assert.deepEqual(next.items.filter((i) => i.page === code).map((i) => i.op).sort(), ["addSection", "addSection", "orderSections", "pageDesc"]);
+    assert.deepEqual(next.conflicts, []);
+  } finally { await t.done(); }
+});
+
+test("unpublish: the page and its published subpages go to the trash of uuBookKit, here they stay as new pages with sections, perex and place", async () => {
+  const { unpublishPages, isLocal } = await import("../src/main/sync/publish.mjs");
+  const t = await setup();
+  try {
+    const { dir, changes, server } = t;
+    const ch = (await changes.mutate(dir, "addPage", { name: "Chapter", after: "56486211" })).result;
+    await changes.mutate(dir, "updatePage", ch, { desc: lsi("Perex.") });
+    await changes.mutate(dir, "addSection", ch, { content: lsi("Text.") });
+    const sub = (await changes.mutate(dir, "addPage", { name: "Sub", after: ch, child: true })).result;
+    await changes.mutate(dir, "addSection", sub, { content: lsi("Sub text.") });
+    const { plan } = await preparePublish({ dir, client: server });
+    assert.deepEqual((await publish({ dir, client: server, plan })).failed, []);
+    let m = await readModel(dir);
+    const named = (x) => Object.values(m.page).find((p) => Object.values(p.name ?? {}).includes(x)).code;
+    const C = named("Chapter"), S = named("Sub"), at = m.structure.findIndex((s) => s.code === C) - 1;
+    assert.equal(m.structure[at + 2].code, S);
+    assert.ok(!isLocal(C) && !isLocal(S));
+    const remaps = [];
+    const r = await unpublishPages({ dir, client: server, codes: [C], onRemap: async (map) => remaps.push(map) });
+    assert.deepEqual(r.failed, []);
+    assert.deepEqual(r.done.map((d) => d.code).sort(), [C, S].sort());
+    assert.deepEqual(server.calls.filter((c) => c.cmd === "trashPage").map((c) => c.code ?? c.dto?.code ?? c.dto), [S, C]);
+    m = await readModel(dir);
+    const after = m.structure.map((s) => s.code);
+    assert.ok(isLocal(after[at + 1]) && isLocal(after[at + 2]));
+    const nc = m.page[after[at + 1]];
+    assert.equal(nc.desc, lsi("Perex."));
+    assert.ok(nc.sectionOrderList.every(isLocal));
+    assert.equal(m.section[`${nc.code}/${nc.sectionOrderList.at(-1)}`].content, lsi("Text."));
+    assert.equal(remaps.length, 1);
+    // the next publish creates both again, nothing comes from uuBookKit, no conflicts
+    const next = (await preparePublish({ dir, client: server })).plan;
+    assert.equal(next.items.filter((i) => i.op === "addPage").length, 2);
+    assert.deepEqual(next.conflicts, []);
+    assert.deepEqual(next.incoming, []);
+  } finally { await t.done(); }
 });

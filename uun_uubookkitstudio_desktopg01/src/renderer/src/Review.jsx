@@ -394,81 +394,173 @@ function Card({ a, dir, labels, top, active, setActive, onAsk, orphan = false, m
   );
 }
 
-/** All annotations of the book: filters, counts, a click opens the page at the annotation. */
-export function ReviewPanel({ ann, pages, lang, onOpen, onBookReview = null, onBookCitationCheck = null, onBookFactCheck = null, onBookPersonaCheck = null, personas = null, onPersonas = null }) {
+/** Which check an annotation comes from: by the mark its first message starts with (reviewChecks.js, citationCheck.js). */
+const MARKS = { citation: "©", fact: "⚑", persona: "👤" };
+const checkOf = (a) => {
+  const body = a.thread?.[0]?.body ?? "";
+  for (const [k, m] of Object.entries(MARKS)) if (body.trimStart().startsWith(m)) return k;
+  return a.byAgent && a.kind === "suggestion" ? "language" : "";
+};
+const MODES = () => [["report", t("Report", "Report")], ["language", t("Jazyková kontrola", "Language review")], ["citation", t("Citace", "Citations")], ["fact", t("Věcná revize", "Fact review")], ["persona", t("Test personou", "Persona test")]];
+
+function Meter({ label, value, total, sub, tone = "" }) {
+  const pct = total ? Math.round((value / total) * 100) : 0;
+  return (
+    <div className={`rr-stat ${tone}`}>
+      <div className="rr-sv"><b>{value}</b><span className="mute"> / {total}</span><span className="grow" /><span className="rr-pct">{pct} %</span></div>
+      <div className="au-pbar"><span style={{ width: `${pct}%` }} /></div>
+      <div className="rr-sl">{label}{sub ? <span className="mute"> · {sub}</span> : null}</div>
+    </div>
+  );
+}
+
+/**
+ * The review of the book, as Kontrola in uuCourseKit Studio: Report (the state of the review, the pages by chapters with their
+ * comments) and a tab for each check of the agent (language, citations, facts, persona) with its run and its findings.
+ */
+export function ReviewPanel({ ann, pages, lang, onOpen, states = {}, onAskAll = null, shareCard = null, onBookReview = null, onBookCitationCheck = null, onBookFactCheck = null, onBookPersonaCheck = null, personas = null, onPersonas = null }) {
+  const [mode, setMode] = useState("report");
   const [status, setStatus] = useState("open");
   const [kind, setKind] = useState("");
   const [color, setColor] = useState("");
-  const order = useMemo(() => Object.fromEntries(pages.map((p, i) => [p.code, i])), [pages]);
+  const [opened, setOpened] = useState(() => new Set());
   const nameOf = useMemo(() => Object.fromEntries(pages.map((p) => [p.code, lsiText(p.name, lang) || p.code])), [pages, lang]);
-  const list = ann.items
-    .filter((a) => (status === "all" || (status === "open" ? isOpen(a) : !isOpen(a))) && (!kind || a.kind === kind) && (!color || a.color === color))
-    .sort((x, y) => (order[x.page] ?? 1e9) - (order[y.page] ?? 1e9) || (x.anchor?.start ?? 0) - (y.anchor?.start ?? 0));
-  const byPage = [];
-  for (const a of list) { const last = byPage.at(-1); if (last?.page === a.page) last.items.push(a); else byPage.push({ page: a.page, items: [a] }); }
-  const open = ann.items.filter(isOpen);
+  const order = useMemo(() => Object.fromEntries(pages.map((p, i) => [p.code, i])), [pages]);
+  const inMode = (a) => mode === "report" || checkOf(a) === mode;
+  const shown = (a) => inMode(a) && (status === "all" || (status === "open" ? isOpen(a) : !isOpen(a))) && (!kind || a.kind === kind) && (!color || a.color === color);
+  const byPage = useMemo(() => {
+    const m = new Map();
+    for (const a of ann.items) if (shown(a)) { if (!m.has(a.page)) m.set(a.page, []); m.get(a.page).push(a); }
+    for (const l of m.values()) l.sort((x, y) => (x.anchor?.start ?? 0) - (y.anchor?.start ?? 0));
+    return m;
+  }, [ann.items, mode, status, kind, color]);
+  const open = ann.items.filter(isOpen), modeItems = ann.items.filter(inMode), modeOpen = modeItems.filter(isOpen);
   const reviewed = Object.keys(ann.reviewed ?? {}).filter((c) => order[c] != null).length;
+  // as in uuCourseKit Studio: what the agent checked (by its checks of the review) and what changed since; the same for the authors
+  const withText = pages.filter((p) => p.sections > 0);
+  const agentChecked = withText.filter((p) => states[p.code]?.agent === "checked").length, agentChanged = withText.filter((p) => states[p.code]?.agent === "changed").length;
+  const authorChanged = pages.filter((p) => states[p.code]?.author === "changed").length;
+  const lastAgent = withText.map((p) => states[p.code]?.agentAt).filter(Boolean).sort().at(-1);
+  const CHECK = { language: t("jazyk", "language"), citation: t("citace", "citations"), fact: t("fakta", "facts"), persona: t("persona", "persona") };
+  const closed = modeItems.length - modeOpen.length;
+  // the chapters: a page at the top level with the pages under it
+  const chapters = [];
+  for (const p of pages) { if (!(p.indent > 0) || !chapters.length) chapters.push({ head: p, pages: [p] }); else chapters.at(-1).pages.push(p); }
+  const rowShown = (p) => byPage.has(p.code) || (mode === "report" && status === "all" && !kind && !color);
+  const toggle = (code) => setOpened((s) => { const n = new Set(s); if (n.has(code)) n.delete(code); else n.add(code); return n; });
+  const chip = (on, label, count, onClick) => <button type="button" className={`fchip${on ? " on" : ""}`} aria-pressed={on} onClick={onClick}>{label}{count != null && <span className="fchip-n">{count}</span>}</button>;
+  const item = (a) => (
+    <button key={a.id} type="button" className={`bk-review-item${isOpen(a) ? "" : " bk-closed"}`} onClick={() => onOpen(a.page, a.id)}>
+      {a.color ? <span className={`bk-dot bk-c-${a.color} sm`} /> : <Ico name={a.kind === "suggestion" ? "file" : "comment"} />}
+      <span className="bk-review-text">
+        <span className="bk-review-quote">{onObject(a) ? <span className="bk-objname">{objectName(a.target, uiLang)}{a.target.gone ? <em className="mute"> · {t("už není v sekci", "no longer in the section")}</em> : null}</span> : a.anchor ? `„${a.anchor.exact.slice(0, 120)}“` : <em className="mute">{t("bez místa v textu", "not in the text")}: „{(a.lastAnchor?.exact ?? "").slice(0, 100)}“</em>}</span>
+        {a.kind === "suggestion" && <span className="bk-sugg"><ins>{a.replacement}</ins></span>}
+        {a.thread[0] && <span className="mute">{a.thread.at(-1).agent ? "Agent" : a.thread.at(-1).authorName}: {a.thread.at(-1).body.slice(0, 160)}</span>}
+      </span>
+      {(() => {
+        const meta = [a.kind !== "comment" ? KIND[a.kind] : null, a.thread.length > 1 ? plural(a.thread.length, ["zpráva", "zprávy", "zpráv"], ["message", "messages"]) : null, isOpen(a) ? null : STATUS[a.status]].filter(Boolean);
+        return meta.length ? <span className="mute bk-review-meta">{meta.join(" · ")}</span> : null;
+      })()}
+    </button>
+  );
+  const run = {
+    language: onBookReview && (
+      <div className="bk-bookrev">
+        <Ico name="sparkle" />
+        <span className="grow">{t("Agent projde stránky jednu po druhé (pravopis, gramatika, styl, terminologie podle pravidel knihy) a nálezy zapíše jako návrhy úprav. Mezitím můžete dál pracovat.", "The agent goes through the pages one by one (spelling, grammar, style, terminology by the rules of the book) and writes the findings as suggested edits. You can keep working meanwhile.")}</span>
+        <button type="button" className="secondary" onClick={() => onBookReview("unreviewed")} disabled={reviewed >= pages.length}>{t(`Nezrevidované (${pages.length - reviewed})`, `Not reviewed (${pages.length - reviewed})`)}</button>
+        <button type="button" className="secondary" onClick={() => onBookReview("all")}>{t(`Všechny stránky (${pages.length})`, `All pages (${pages.length})`)}</button>
+      </div>
+    ),
+    citation: onBookCitationCheck && (
+      <div className="bk-bookrev">
+        <Ico name="search" />
+        <span className="grow">{t("Agent vyhledá pasáže stránek na internetu a shody se zdroji, které kniha necituje, a chybějící zdroje obrázků zapíše jako komentáře se znakem ©. Knihu nemění.", "The agent searches the internet for passages of the pages and records matches with sources the book does not cite, and missing sources of pictures, as comments marked ©. It does not change the book.")}</span>
+        <button type="button" className="secondary" onClick={onBookCitationCheck}>{t("Zkontroluj citace", "Check citations")}</button>
+      </div>
+    ),
+    fact: onBookFactCheck && (
+      <div className="bk-bookrev">
+        <Ico name="check" />
+        <span className="grow">{t("Agent ověří tvrzení, čísla, verze norem, data a definice proti materiálům knihy a internetu. Nepravdy, zastaralé, nepřesné a rozporné údaje zapíše jako komentáře a návrhy úprav se znakem ⚑. Knihu nemění.", "The agent verifies statements, numbers, versions of standards, dates and definitions against the materials of the book and the internet. False, outdated, imprecise and contradictory facts become comments and suggested edits marked ⚑. It does not change the book.")}</span>
+        <button type="button" className="secondary" onClick={onBookFactCheck}>{t("Zkontroluj fakta", "Check the facts")}</button>
+      </div>
+    ),
+    persona: onBookPersonaCheck && personas && <PersonaCheck personas={personas} onPersonas={onPersonas} onRun={onBookPersonaCheck} />,
+  };
+  const modeTitle = MODES().find(([k]) => k === mode)?.[1];
   return (
     <div className="bk-review">
-      <div className="bk-review-stats">
-        <div><strong>{open.length}</strong><span className="mute">{t("otevřených", "open")}</span></div>
-        <div><strong>{open.filter((a) => a.kind === "suggestion").length}</strong><span className="mute">{t("návrhů úprav", "suggested edits")}</span></div>
-        <div><strong>{open.filter((a) => a.kind === "task").length}</strong><span className="mute">{t("úkolů", "tasks")}</span></div>
-        <div><strong>{ann.items.filter((a) => (onObject(a) ? a.target.gone : !a.anchor)).length}</strong><span className="mute">{t("bez místa v textu", "not in the text")}</span></div>
-        <div><strong>{reviewed} / {pages.length}</strong><span className="mute">{t("stránek zrevidováno", "pages reviewed")}</span></div>
+      <div className="sw au-tabs" role="tablist" aria-label={t("Kontroly knihy", "Checks of the book")}>
+        {MODES().map(([id, l]) => {
+          const n = id === "report" ? 0 : ann.items.filter((a) => isOpen(a) && checkOf(a) === id).length;
+          return <button key={id} type="button" role="tab" aria-selected={mode === id} className={mode === id ? "on" : ""} onClick={() => setMode(id)}>{l}{n > 0 && <span className="cv-tab-n">{n}</span>}</button>;
+        })}
       </div>
-      {onBookReview && (
-        <div className="bk-bookrev">
-          <Ico name="sparkle" />
-          <span className="grow">{t("Jazyková kontrola celé knihy: agent projde stránky jednu po druhé a nálezy zapíše jako návrhy úprav. Mezitím můžete dál pracovat.", "Language review of the whole book: the agent goes through the pages one by one and writes its findings as suggested edits. You can keep working meanwhile.")}</span>
-          <button type="button" className="secondary" onClick={() => onBookReview("unreviewed")} disabled={reviewed >= pages.length}>{t(`Nezrevidované (${pages.length - reviewed})`, `Not reviewed (${pages.length - reviewed})`)}</button>
-          <button type="button" className="secondary" onClick={() => onBookReview("all")}>{t(`Všechny stránky (${pages.length})`, `All pages (${pages.length})`)}</button>
-        </div>
-      )}
-      {onBookCitationCheck && (
-        <div className="bk-bookrev">
-          <Ico name="search" />
-          <span className="grow">{t("Kontrola citací a autorských práv: agent vyhledá pasáže stránek na internetu a shody se zdroji, které kniha necituje, zapíše jako komentáře se znakem ©. Knihu nemění.", "Citation and copyright check: the agent searches the internet for passages of the pages and writes matches with sources the book does not cite as comments marked ©. It does not change the book.")}</span>
-          <button type="button" className="secondary" onClick={onBookCitationCheck}>{t("Zkontroluj citace", "Check citations")}</button>
-        </div>
-      )}
-      {onBookFactCheck && (
-        <div className="bk-bookrev">
-          <Ico name="check" />
-          <span className="grow">{t("Věcná kontrola: agent ověří tvrzení, čísla, verze norem, data a definice proti materiálům knihy a internetu. Nepravdy, zastaralé, nepřesné a rozporné údaje zapíše jako komentáře a návrhy úprav se znakem ⚑. Knihu nemění.", "Fact review: the agent verifies the statements, numbers, versions of standards, dates and definitions against the materials of the book and the internet. False, outdated, imprecise and contradictory facts become comments and suggested edits marked ⚑. It does not change the book.")}</span>
-          <button type="button" className="secondary" onClick={onBookFactCheck}>{t("Zkontroluj fakta", "Check the facts")}</button>
-        </div>
-      )}
-      {onBookPersonaCheck && personas && <PersonaCheck personas={personas} onPersonas={onPersonas} onRun={onBookPersonaCheck} />}
-      <div className="bk-review-filters">
-        <div className="seg">{[["open", t("Otevřené", "Open")], ["closed", t("Uzavřené", "Closed")], ["all", t("Vše", "All")]].map(([k, l]) => <button key={k} type="button" className={status === k ? "on" : ""} onClick={() => setStatus(k)}>{l}</button>)}</div>
-        <select value={kind} onChange={(e) => setKind(e.target.value)} aria-label={t("Druh", "Kind")}>
-          <option value="">{t("Všechny druhy", "All kinds")}</option>
-          {Object.entries(KIND).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
-        </select>
-        <span className="bk-filter-colors">{COLORS.map((c) => <button key={c} type="button" className={`bk-dot bk-c-${c}${color === c ? " on" : ""}`} title={labelOf(ann.labels, c)} aria-pressed={color === c} onClick={() => setColor(color === c ? "" : c)} />)}</span>
-      </div>
-      {!list.length && <p className="mute">{ann.items.length ? t("Nic neodpovídá filtru.", "Nothing matches the filter.") : t("Kniha zatím nemá žádné komentáře. Označte text na stránce, nebo nechte agenta udělat jazykovou kontrolu.", "The book has no comments yet. Select text on a page, or let the agent do a language review.")}</p>}
-      {byPage.map((g) => (
-        <section key={g.page} className="bk-review-page">
-          <h3><button type="button" className="link" onClick={() => onOpen(g.page, null)}>{nameOf[g.page] ?? g.page}</button> <span className="mute">{g.items.length}</span>{ann.reviewed?.[g.page] && <span className="bk-reviewed-tag" title={t(`Zrevidováno ${formatTs(ann.reviewed[g.page].at)}`, `Reviewed ${formatTs(ann.reviewed[g.page].at)}`)}><Ico name="check" /></span>}</h3>
-          {g.items.map((a) => (
-            <button key={a.id} type="button" className={`bk-review-item${isOpen(a) ? "" : " bk-closed"}`} onClick={() => onOpen(a.page, a.id)}>
-              {a.color ? <span className={`bk-dot bk-c-${a.color} sm`} /> : <Ico name={a.kind === "suggestion" ? "file" : "comment"} />}
-              <span className="bk-review-text">
-                <span className="bk-review-quote">{onObject(a) ? <span className="bk-objname"><Ico name="layers" /> {objectName(a.target, uiLang)}{a.target.gone ? <em className="mute"> · {t("už není v sekci", "no longer in the section")}</em> : null}</span> : a.anchor ? `„${a.anchor.exact.slice(0, 120)}“` : <em className="mute">{t("bez místa v textu", "not in the text")}: „{(a.lastAnchor?.exact ?? "").slice(0, 100)}“</em>}</span>
-                {a.kind === "suggestion" && <span className="bk-sugg"><ins>{a.replacement}</ins></span>}
-                {a.thread[0] && <span className="mute">{a.thread.at(-1).agent ? "Agent" : a.thread.at(-1).authorName}: {a.thread.at(-1).body.slice(0, 140)}</span>}
-              </span>
-              {(() => {
-                // the kind only when it is not a plain comment (the icon says that); replies and a closed state
-                const meta = [a.kind !== "comment" ? KIND[a.kind] : null, a.thread.length > 1 ? plural(a.thread.length, ["zpráva", "zprávy", "zpráv"], ["message", "messages"]) : null, isOpen(a) ? null : STATUS[a.status]].filter(Boolean);
-                return meta.length ? <span className="mute bk-review-meta">{meta.join(" · ")}</span> : null;
-              })()}
-            </button>
-          ))}
+
+      {mode === "report" ? (
+        <section className="cv-card rr-sum">
+          <div className="rr-head">
+            <h3 className="od-h">{t("Stav revize knihy", "Review state of the book")}</h3>
+            <span className="grow" />
+            {onAskAll && <button type="button" className="primary" disabled={!open.length} onClick={() => onAskAll(open)} title={t("Pošle agentovi všechny otevřené komentáře, návrhy a úkoly; vyřeší je a odpoví ve vláknech", "Sends all open comments, suggestions and tasks to the agent; it resolves them and replies in their threads")}><Ico name="sparkle" /> {t(`Předat agentovi všechny otevřené (${open.length})`, `Send all open to the agent (${open.length})`)}</button>}
+          </div>
+          <div className="rr-stats">
+            <Meter label={t("stránek zkontrolováno agentem", "pages checked by the agent")} value={agentChecked} total={withText.length} tone={agentChanged ? "warn" : ""}
+              sub={agentChanged ? t(`${agentChanged} změněno po kontrole`, `${agentChanged} changed since`) : lastAgent ? `${t("naposledy", "last")} ${new Date(lastAgent).toLocaleDateString()}` : null} />
+            <Meter label={t("stránek zrevidováno autorem", "pages reviewed by an author")} value={reviewed - authorChanged} total={pages.length} tone={authorChanged ? "warn" : ""} sub={authorChanged ? t(`${authorChanged} změněno po revizi`, `${authorChanged} changed since`) : null} />
+            <div className="rr-stat">
+              <div className="rr-sv"><b>{open.length}</b><span className="mute"> {t("otevřených", "open")}</span></div>
+              <div className="rr-sl">{t(`návrhů úprav ${open.filter((a) => a.kind === "suggestion").length} · úkolů ${open.filter((a) => a.kind === "task").length}`, `suggested edits ${open.filter((a) => a.kind === "suggestion").length} · tasks ${open.filter((a) => a.kind === "task").length}`)}</div>
+            </div>
+            <div className="rr-stat">
+              <div className="rr-sv"><b>{ann.items.length - open.length}</b><span className="mute"> {t("vyřešených", "resolved")}</span></div>
+              <div className="rr-sl">{(() => { const lost = ann.items.filter((a) => isOpen(a) && (onObject(a) ? a.target.gone : !a.anchor)).length; return lost ? t(`${lost} bez místa v textu`, `${lost} not in the text`) : t("všechny na svém místě v textu", "all in their place in the text"); })()}</div>
+            </div>
+          </div>
+          {shareCard}
         </section>
-      ))}
+      ) : (run[mode] || <p className="mute">{t("Tuto kontrolu teď spustit nejde: potřebuje agenta (Claude Code nebo Codex) a právo upravovat knihu.", "This check cannot run now: it needs the agent (Claude Code or Codex) and the right to edit the book.")}</p>)}
+
+      <section className="cv-card">
+        <div className="au-fhead">
+          <b className="au-ftitle">{mode === "report" ? t("Stránky", "Pages") : t(`Nálezy: ${modeTitle}`, `Findings: ${modeTitle}`)}</b>
+          <div className="fchips" role="group" aria-label={t("Stav", "State")}>
+            {chip(status === "open", t("Otevřené", "Open"), modeOpen.length, () => setStatus("open"))}
+            {chip(status === "closed", t("Vyřešené", "Resolved"), closed, () => setStatus("closed"))}
+            {chip(status === "all", t("Vše", "All"), null, () => setStatus("all"))}
+          </div>
+          <span className="fsep" />
+          <div className="fchips" role="group" aria-label={t("Druh", "Kind")}>
+            {Object.entries(KIND).map(([k, l]) => <React.Fragment key={k}>{chip(kind === k, l, null, () => setKind(kind === k ? "" : k))}</React.Fragment>)}
+          </div>
+          <span className="fsep" />
+          <span className="bk-filter-colors">{COLORS.map((c) => <button key={c} type="button" className={`bk-dot bk-c-${c}${color === c ? " on" : ""}`} title={labelOf(ann.labels, c)} aria-pressed={color === c} onClick={() => setColor(color === c ? "" : c)} />)}</span>
+        </div>
+        {!byPage.size && !(mode === "report" && status === "all" && !kind && !color) && <p className="mute rr-hint">{modeItems.length ? t("Nic neodpovídá filtru.", "Nothing matches the filter.") : mode === "report" ? t("Kniha zatím nemá žádné komentáře. Označte text na stránce, nebo spusťte některou kontrolu agentem.", "The book has no comments yet. Select text on a page, or run one of the checks of the agent.") : t("Tato kontrola zatím nic nenašla – nebo ještě neproběhla.", "This check has found nothing yet – or has not run.")}</p>}
+        {chapters.filter((c) => c.pages.some(rowShown)).map((c) => (
+          <div key={c.head.code} className="rr-block">
+            <div className="rr-bh">{nameOf[c.head.code]}</div>
+            {c.pages.filter(rowShown).map((p) => {
+              const list = byPage.get(p.code) ?? [], isOn = opened.has(p.code), rv = ann.reviewed?.[p.code], openN = list.filter(isOpen).length, st = states[p.code] ?? {};
+              const ag = st.agent ?? "none", checks = Object.keys(st.checks ?? {}).map((k) => CHECK[k] ?? k).join(", ");
+              return (
+                <div key={p.code} className={`rr-l${isOn ? " open" : ""}`}>
+                  <button type="button" className="rr-lh" onClick={() => (list.length ? toggle(p.code) : onOpen(p.code, null))} aria-expanded={list.length ? isOn : undefined}>
+                    <Ico name={list.length ? (isOn ? "chevD" : "chevR") : "check"} />
+                    <span className="rr-ln">{nameOf[p.code]}{p.code !== c.head.code && <small className="mute"> · {nameOf[c.head.code]}</small>}</span>
+                    <span className="grow" />
+                    {p.sections > 0 && <span className={`rr-ag ${ag}`} title={st.agentAt ? `${t("Agent", "Agent")}: ${checks} · ${new Date(st.agentAt).toLocaleString()}` : t("Agent stránku zatím nekontroloval", "The agent has not checked the page yet")}>{ag === "checked" ? `✓ ${t("agent", "agent")}` : ag === "changed" ? `⚠ ${t("změněno po kontrole", "changed since the check")}` : `— ${t("agent", "agent")}`}</span>}
+                    <span className={`rr-man${st.author === "changed" ? " warn" : ""}${rv ? "" : " none"}`} title={rv ? `${rv.by ?? ""} ${rv.at ? new Date(rv.at).toLocaleString() : ""}`.trim() : t("Stránku zatím nikdo neoznačil jako zrevidovanou", "Nobody has marked the page reviewed yet")}>{rv ? (st.author === "changed" ? `⚠ ${t("autor: změněno po revizi", "author: changed since")}` : `✓ ${t("autor", "author")}`) : `— ${t("autor", "author")}`}</span>
+                    <span className={`rr-n${openN ? " has" : ""}`} title={t("Komentáře a návrhy", "Comments and suggestions")}>{list.length}</span>
+                  </button>
+                  {isOn && <div className="rr-fs">{list.map(item)}<button type="button" className="link rr-open" onClick={() => onOpen(p.code, null)}>{t("Otevřít stránku", "Open the page")} →</button></div>}
+                </div>
+              );
+            })}
+          </div>
+        ))}
+      </section>
     </div>
   );
 }

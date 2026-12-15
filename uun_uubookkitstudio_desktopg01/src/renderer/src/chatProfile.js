@@ -31,6 +31,7 @@ export async function bookMentions(dir) {
 }
 
 const toolLabels = () => ({
+  page_checked: t("Označuji stránku jako zkontrolovanou", "Marking the page checked"),
   book_outline: t("Čtu strukturu knihy", "Reading the book structure"), page_get: t("Čtu stránku", "Reading a page"), section_get: t("Čtu sekci", "Reading a section"),
   page_add: t("Přidávám stránku", "Adding a page"), page_update: t("Upravuji stránku", "Updating a page"), page_move: t("Přesouvám stránku", "Moving a page"), page_remove: t("Odebírám stránku", "Removing a page"),
   section_add: t("Přidávám sekci", "Adding a section"), section_update: t("Upravuji sekci", "Updating a section"), section_move: t("Přesouvám sekci", "Moving a section"), section_remove: t("Odebírám sekci", "Removing a section"),

@@ -17,9 +17,12 @@ import { entityMap, hashOf, keyOf, parseKey, readingOrder, baseEntry, BOOK_FIELD
 import { readModel, writeModel, readRemote, writeRemote, readProject, CONTENT_PARTS } from "../bookStore.mjs";
 import { checkEdit } from "../uu5String.mjs";
 import { fetchRemote } from "./pull.mjs";
+import { newLocalId } from "../bookModel/edit.mjs";
 
 export { baseEntry };
 export const isLocal = (code) => String(code ?? "").startsWith("local:");
+/** A section with no content (only the uu5string mark). */
+export const isEmptyUu5 = (content) => !String(content ?? "").replace(/<uu5string\s*\/>/g, "").trim();
 const same = (a, b) => hashOf(a ?? null) === hashOf(b ?? null);
 /** Fields of a page the publish writes (name with updatePage, state with setStateOnPageList); desc has no uuCmd known to the studio. */
 export const PAGE_FIELDS = ["name", "state"];
@@ -103,7 +106,8 @@ const sectionLabel = (model, page, code) => {
 /**
  * The plan of a publish: { items, conflicts, incoming, blocked, summary, structureMine, baseCodes }.
  *   local  the working model;  remote  { model, meta } of fetchRemote;  base  remote.json entities ({ key: { hash, base?, rev… } })
- *   resolutions { key: "mine" }  conflicts the author decided for the local version.
+ *   resolutions { key: "mine" | "theirs" }  conflicts the author decided: mine is published, theirs is taken from uuBookKit when
+ *   publishing; both stay listed in `decided` with the choice.
  *   full  send again also the sections that are the same here and in uuBookKit (e.g. after a change of the format), as uuCourseKit
  *         Studio does with "Unchanged too"; a change made only in uuBookKit is never overwritten.
  * An item: { id, op, key, page?, code?, label, … }. A conflict: { key, what, field?, label, local, remote }. Incoming: { key, label, what }.
@@ -112,14 +116,18 @@ const sectionLabel = (model, page, code) => {
 export function planPublish({ local, remote, base = {}, resolutions = {}, full = false }) {
   const R = remote.model, items = [], conflicts = [], incoming = [], blocked = [];
   const push = (it) => items.push(it);
+  // a conflict the author decided (as in uuCourseKit Studio: Moje | Z uuBookKit, applied when publishing) stays listed with its choice
+  const decided = [];
+  const conflict = (c) => { const choice = resolutions[c.key]; if (choice === "mine" || choice === "theirs") { decided.push({ ...c, choice }); return choice; } conflicts.push(c); return "conflict"; };
   const decide = (key, how, c) => {
-    if (how === "conflict" && resolutions[key] === "mine") return "push";
-    if (how === "conflict") conflicts.push({ key, ...c });
+    if (how === "conflict") { const ch = conflict({ key, ...c }); return ch === "mine" ? "push" : ch; }
     if (how === "incoming") incoming.push({ key, label: c.label, what: "changed" });
     return how;
   };
   /** The base value of a field: the stored base, else (an old pull) the remote value when the entity did not change in uuBookKit. */
-  const baseField = (k, f, remoteValue) => (base[k]?.base ? base[k].base[f] : base[k] && base[k].hash === hashOf(remoteValue.__whole) ? remoteValue.__whole[f] : undefined);
+  // a field the stored base does not have (uuBookKit had none at the download and fills one in later, e.g. its default colours of the
+  // book): the base is what uuBookKit has now, so a change of it here goes out as a change, not as a conflict nobody sees
+  const baseField = (k, f, remoteValue) => (base[k]?.base ? (f in base[k].base ? base[k].base[f] : remoteValue.__whole?.[f]) : base[k] && base[k].hash === hashOf(remoteValue.__whole) ? remoteValue.__whole[f] : undefined);
 
   const baseCodes = new Set(Object.keys(base).filter((k) => k.startsWith("page/")).map((k) => k.slice(5)));
   const skipPages = new Set();
@@ -129,12 +137,11 @@ export function planPublish({ local, remote, base = {}, resolutions = {}, full =
   for (const code of baseCodes) {
     const k = keyOf.page(code), inL = code in local.page, inR = code in R.page;
     if (!inL && inR) {
-      if (base[k].hash === hashOf(R.page[code]) || resolutions[k] === "mine") push({ op: "trashPage", key: k, page: code, label: pageName(R.page[code]) });
-      else conflicts.push({ key: k, what: "removedHereChangedThere", label: pageName(R.page[code]), local: null, remote: R.page[code] });
+      if (base[k].hash === hashOf(R.page[code]) || conflict({ key: k, what: "removedHereChangedThere", label: pageName(R.page[code]), local: null, remote: R.page[code] }) === "mine") push({ op: "trashPage", key: k, page: code, label: pageName(R.page[code]) });
       skipPages.add(code);
     } else if (inL && !inR) {
       const changed = base[k].hash !== hashOf(local.page[code]);
-      if (changed) conflicts.push({ key: k, what: "removedThere", label: pageName(local.page[code]), local: local.page[code], remote: null });
+      if (changed) conflict({ key: k, what: "removedThere", label: pageName(local.page[code]), local: local.page[code], remote: null });
       else incoming.push({ key: k, label: pageName(local.page[code]), what: "removed" });
       skipPages.add(code);
     }
@@ -194,12 +201,15 @@ export function planPublish({ local, remote, base = {}, resolutions = {}, full =
       if (decide(k, how, { what: "section", label, local: l.content, remote: r.content }) === "push" && valid(r.content, l.content)) push({ op: "updateSection", key: k, page, code, label, remoteHash: hashOf(r) });
       else if (full && how === "same") push({ op: "updateSection", key: k, page, code, label, remoteHash: hashOf(r), again: true });
     } else if (!l && r && b) {
-      if (b.hash === hashOf(r) || resolutions[k] === "mine") { push({ op: "trashSection", key: k, page, code, label }); reordered.add(page); }
-      else conflicts.push({ key: k, what: "removedHereChangedThere", label, local: null, remote: r.content });
+      if (b.hash === hashOf(r) || conflict({ key: k, what: "removedHereChangedThere", label, local: null, remote: r.content }) === "mine") { push({ op: "trashSection", key: k, page, code, label }); reordered.add(page); }
     } else if (l && !r && b) {
       if (b.hash === hashOf(l)) incoming.push({ key: k, label, what: "removed" });
-      else conflicts.push({ key: k, what: "removedThere", label, local: l.content, remote: null });
-    } else if (!l && r && !b) incoming.push({ key: k, label, what: "added" });
+      else conflict({ key: k, what: "removedThere", label, local: l.content, remote: null });
+    } else if (!l && r && !b) {
+      // the empty section uuBookKit makes with a new page, left after a publish that broke off: away, not taken into the studio
+      if (isEmptyUu5(r.content) && local.page[page]) { push({ op: "trashSection", key: k, page, code, label }); reordered.add(page); }
+      else incoming.push({ key: k, label, what: "added" });
+    }
   }
   // order of sections: changed here, or sections added / trashed here
   for (const [code, L] of Object.entries(local.page)) {
@@ -228,7 +238,7 @@ export function planPublish({ local, remote, base = {}, resolutions = {}, full =
   items.forEach((it, i) => { it.id = String(i); });
   items.sort((a, b) => OPS.indexOf(a.op) - OPS.indexOf(b.op) || Number(a.id) - Number(b.id));
   const summary = Object.fromEntries(OPS.map((op) => [op, items.filter((i) => i.op === op).length]).filter(([, n]) => n));
-  return { items, conflicts, incoming, blocked, summary, structureMine, baseCodes: [...baseCodes] };
+  return { items, conflicts, decided, incoming, blocked, summary, structureMine, baseCodes: [...baseCodes] };
 }
 
 // ---- publishing a picked part ----------------------------------------------------------------------------------------------------
@@ -252,9 +262,19 @@ export function scopeOf(key) {
 export function scopePlan(plan, only, local) {
   const picked = new Set(only ?? []), added = new Set();
   const order = (local?.structure ?? []).map((s) => s.code);
+  // a new page picked needs only its new chapter (the pages above it with a smaller indent), not every new page before it: it is
+  // placed after the nearest page uuBookKit already has, and the others take their place when they are published
+  const indentOf = new Map((local?.structure ?? []).map((s) => [s.code, s.indent ?? 0]));
   for (const k of [...picked]) {
     if (!k.startsWith("page/") || !isLocal(k.slice(5))) continue;
-    for (let i = order.indexOf(k.slice(5)) - 1; i >= 0 && isLocal(order[i]); i--) { const d = `page/${order[i]}`; if (!picked.has(d)) { picked.add(d); added.add(d); } }
+    let cur = indentOf.get(k.slice(5)) ?? 0;
+    for (let i = order.indexOf(k.slice(5)) - 1; i >= 0 && cur > 0; i--) {
+      const ind = indentOf.get(order[i]) ?? 0;
+      if (ind >= cur) continue;
+      cur = ind;
+      const d = `page/${order[i]}`;
+      if (isLocal(order[i]) && !picked.has(d)) { picked.add(d); added.add(d); }
+    }
   }
   const inScope = (it) => (it.op === "states" ? it.pages.some((c) => picked.has(`page/${c}`)) : picked.has(scopeOf(it.key)));
   if (plan.items.some((it) => it.op === "move" && inScope(it))) for (const it of plan.items) if (it.op === "move" && !picked.has(scopeOf(it.key))) { picked.add(scopeOf(it.key)); added.add(scopeOf(it.key)); }
@@ -262,9 +282,10 @@ export function scopePlan(plan, only, local) {
   // the structure is written by new pages, trashed pages and moves: its conflict blocks only then
   const writesStructure = items.some((it) => ["addPage", "trashPage", "move"].includes(it.op));
   const conflicts = plan.conflicts.filter((c) => (scopeOf(c.key) === "structure" ? writesStructure : picked.has(scopeOf(c.key))));
+  const decided = (plan.decided ?? []).filter((c) => (scopeOf(c.key) === "structure" ? writesStructure : picked.has(scopeOf(c.key))));
   const blocked = plan.blocked.filter((b) => picked.has(scopeOf(b.key)));
   const summary = Object.fromEntries(OPS.map((op) => [op, items.filter((i) => i.op === op).length]).filter(([, n]) => n));
-  return { plan: { ...plan, items, conflicts, blocked, summary }, added: [...added], selected: [...picked] };
+  return { plan: { ...plan, items, conflicts, decided, blocked, summary }, added: [...added], selected: [...picked] };
 }
 
 /**
@@ -290,7 +311,8 @@ export function planTree(plan, local) {
 /** Rewrites local ids (map local → code) in a model: pages, sections, structure, the content of sections (links), the home page. */
 export function remapModel(model, map) {
   if (!map.size) return model;
-  const re = new RegExp([...map.keys()].map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"), "g");
+  // whole codes only (a page code 47823259 is not a part of a longer number or code)
+  const re = new RegExp(`(?<![\\w:-])(?:${[...map.keys()].map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})(?![\\w-])`, "g");
   const sub = (c) => map.get(c) ?? c;
   model.structure = model.structure.map((s) => ({ ...s, code: sub(s.code) }));
   model.page = Object.fromEntries(Object.values(model.page).map((p) => [sub(p.code), { ...p, code: sub(p.code), sectionOrderList: p.sectionOrderList.map(sub) }]));
@@ -313,6 +335,7 @@ const remoteOrder = (structure) => readingOrder(structure).map((c) => ({ code: c
  */
 export async function runPlan({ plan, dir, client, onProgress = () => {}, onRemap = async () => {} }) {
   const done = [], failed = [], skipped = [], written = new Set(), remap = new Map(), failedPages = new Set();
+  const adding = new Set(plan.items.filter((i) => i.op === "addPage").map((i) => i.page)); // new pages of this run (local until created)
   const total = plan.items.length;
   let n = 0, movesDone = null;
   const loadPage = (code) => client.loadPage(code);
@@ -377,6 +400,11 @@ export async function runPlan({ plan, dir, client, onProgress = () => {}, onRema
           if (!order.length && auto) await client.trashPageSection(f.code, auto).catch(() => {});
           const desc = m.page[f.code].desc;
           if (desc && desc.replace(/<uu5string\s*\/>/g, "").trim()) { await writeDesc(f.code, desc); written.add(`${keyOf.page(f.code)}#desc`); }
+          written.add(keyOf.page(f.code)); // the whole page is in uuBookKit now
+        } catch (e) {
+          // the empty section uuBookKit made with the page, not filled: away, or it would come back as a section of the page
+          if (auto && !secMap.has(order[0])) await client.trashPageSection(f.code, auto).catch(() => {});
+          throw e;
         } finally {
           if (secMap.size) await newCodes(secMap);
           for (const c of secMap.values()) written.add(keyOf.section(f.code, c));
@@ -397,15 +425,25 @@ export async function runPlan({ plan, dir, client, onProgress = () => {}, onRema
         const p = m.page[it.page];
         if (!p) { skipped.push(it.id); continue; }
         const at = m.structure.findIndex((s) => s.code === it.page), s = m.structure[at];
-        const prev = at > 0 ? m.structure[at - 1].code : null;
-        if (prev && isLocal(prev)) throw new Error("Stránku před ní se nepodařilo vytvořit.");
+        // after the nearest page uuBookKit has: new pages before it that are not published now are skipped (they take their place
+        // later); one that should have been created now and was not stops this one
+        let prev = null;
+        for (let j = at - 1; j >= 0; j--) {
+          const c = m.structure[j].code;
+          if (!isLocal(c)) { prev = c; break; }
+          if (adding.has(c)) throw new Error("Stránku před ní se nepodařilo vytvořit.");
+        }
+        const next = prev ? null : m.structure.slice(at + 1).find((x) => !isLocal(x.code))?.code ?? null;
         const dto = { name: p.name, state: p.state, indent: s.indent, visible: s.visible !== false };
-        if (prev) dto.previous = prev; else if (m.structure[1]) dto.next = m.structure[1].code;
+        if (prev) dto.previous = prev; else if (next) dto.next = next;
         const r = await client.addPage(dto);
         const code = codeOf(r);
         if (!code) throw new Error("uuBookKit nevrátil kód nové stránky.");
         await newCodes(new Map([[it.page, code]]));
-        written.add(keyOf.page(code)); if (plan.structureMine) written.add("structure");
+        // only what this call wrote: the perex and the sections follow in fillPages, and what does not get there stays here (taking
+        // the whole page from uuBookKit would replace the perex with its empty one)
+        for (const f of ["name", "state"]) written.add(`${keyOf.page(code)}#${f}`);
+        if (plan.structureMine) written.add("structure");
         // the sections come after all new pages exist, so links between new pages already carry their codes
         fills.push({ it, code, auto: r.sectionOrderList?.[0] ?? null });
         continue;
@@ -487,13 +525,14 @@ export function rebase({ local, remote, base = {}, written = new Set() }) {
   const take = (k, r) => { out[k] = r; entities[k] = baseEntry(k, r, meta[k] ?? {}); };
   for (const k of new Set([...Object.keys(L), ...Object.keys(R), ...Object.keys(base)])) {
     const l = L[k], r = R[k], b = base[k], kind = parseKey(k).kind;
-    if (kind === "page" && l && r && b?.base) {
+    // a page new in this publish whose perex or sections did not all get there has no base yet: what uuBookKit has is its base
+    if (kind === "page" && l && r && (b?.base || (!b && !written.has(k)))) {
       // field by field: a field changed here and not written stays local
-      const merged = { ...r }, mergedBase = { ...r };
+      const bb = b?.base ?? r, merged = { ...r }, mergedBase = { ...r };
       let kept = false;
       for (const f of [...PAGE_FIELDS, "desc", "sectionOrderList"]) {
-        if (written.has(k) || written.has(`${k}#${f}`) || same(l[f], r[f]) || same(b.base[f], l[f])) continue;
-        merged[f] = l[f]; mergedBase[f] = b.base[f]; kept = true;
+        if (written.has(k) || written.has(`${k}#${f}`) || same(l[f], r[f]) || (b?.base && same(bb[f], l[f]))) continue;
+        merged[f] = l[f]; mergedBase[f] = bb[f]; kept = true;
       }
       out[k] = merged;
       entities[k] = { ...(meta[k] ?? {}), hash: hashOf(kept ? mergedBase : r), base: kept ? mergedBase : r };
@@ -604,4 +643,50 @@ export async function takeRemote({ dir, remote, key }) {
   await writeModel(dir, local);
   await writeRemote(dir, { ...remoteJson, entities: ents });
   return k;
+}
+
+/**
+ * Unpublish: the pages go to the trash of uuBookKit (they can be restored there) and stay here as new, unpublished pages with their
+ * sections, perex and place, so the next publish creates them again. A chapter takes its published subpages with it. `codes` = the
+ * pages picked. → { done: [{ code, local }], failed: [{ code, error }] }.
+ */
+export async function unpublishPages({ dir, client, codes, onRemap = async () => {}, now = () => new Date(), by = null }) {
+  const model = await readModel(dir);
+  const order = model.structure;
+  const all = new Set();
+  for (const c of codes) {
+    const at = order.findIndex((s) => s.code === c);
+    if (at < 0 || isLocal(c)) continue;
+    all.add(c);
+    for (let i = at + 1; i < order.length && (order[i].indent ?? 0) > (order[at].indent ?? 0); i++) if (!isLocal(order[i].code)) all.add(order[i].code);
+  }
+  if (!all.size) return { done: [], failed: [] };
+  await createSnapshot(dir, { kind: "before-publish", label: "Před zrušením publikace", now: now(), parts: CONTENT_PARTS });
+  // subpages first: a chapter then goes alone
+  const list = order.map((s) => s.code).filter((c) => all.has(c)).reverse();
+  const trashed = [], failed = [];
+  for (const code of list) {
+    try { await client.trashPage(code); trashed.push(code); } catch (e) { failed.push({ code, error: errorOf(e) }); }
+  }
+  if (!trashed.length) return { done: [], failed };
+  // here they become new: local ids for the pages and their sections (links in the texts go along), no base
+  const map = new Map();
+  for (const code of trashed) {
+    map.set(code, newLocalId());
+    for (const sc of model.page[code]?.sectionOrderList ?? []) if (!isLocal(sc)) map.set(sc, newLocalId());
+  }
+  await writeModel(dir, remapModel(model, map));
+  await onRemap(map);
+  const remoteJson = await readRemote(dir), ents = { ...(remoteJson?.entities ?? {}) };
+  for (const code of trashed) {
+    delete ents[keyOf.page(code)];
+    for (const k of Object.keys(ents)) if (k.startsWith(`section/${code}/`)) delete ents[k];
+  }
+  if (Array.isArray(ents.structure?.base)) {
+    const base = ents.structure.base.filter((s) => !trashed.includes(s.code ?? s));
+    ents.structure = { ...ents.structure, base, hash: hashOf(base) };
+  }
+  await writeRemote(dir, { ...remoteJson, entities: ents });
+  try { await recordChange(dir, { source: "publish", label: `Zrušení publikace v uuBookKit: ${trashed.length} stránek`, by, before: {}, after: {} }); } catch { /* the journal is not needed */ }
+  return { done: trashed.map((code) => ({ code, local: map.get(code) })), failed };
 }

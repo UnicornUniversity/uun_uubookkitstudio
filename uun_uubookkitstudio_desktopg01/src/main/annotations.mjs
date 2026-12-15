@@ -49,6 +49,11 @@ const uu5Plain = (s) => projectUu5(String(s ?? "")).text.replace(/\s+/g, " ").tr
 
 /** The text of a section in `lang` as the reader sees it. */
 export const sectionText = (content, lang) => projectUu5(content, lang).text;
+/** The fingerprint of the text of a page (its sections in order, in the primary language): a mark of the review grows stale when it changes. */
+export function pageFingerprint(model, page) {
+  const lang = model.book?.primaryLanguage ?? null;
+  return fingerprint((model.page[page]?.sectionOrderList ?? []).map((c) => sectionText(model.section[`${page}/${c}`]?.content ?? "", lang)).join("\n"));
+}
 
 /**
  * The annotations of a book; every change is written at once and announced by `onChanged({ dir, pages })`.
@@ -74,7 +79,7 @@ export function createAnnotations({ onChanged = () => {}, whoAmI = async () => (
     /** The annotations (of a page), the reviewed pages and the labels of colours. */
     async list(dir, { page = null } = {}) {
       const d = await readAnnotations(dir);
-      return { items: page ? d.items.filter((a) => a.page === page) : d.items, reviewed: d.reviewed, labels: { ...Object.fromEntries(Object.entries(COLORS).map(([k, v]) => [k, v])), ...d.labels } };
+      return { items: page ? d.items.filter((a) => a.page === page) : d.items, reviewed: d.reviewed, agentChecked: d.agentChecked ?? {}, labels: { ...Object.fromEntries(Object.entries(COLORS).map(([k, v]) => [k, v])), ...d.labels } };
     },
     /**
      * A new annotation: { kind, page, section, lang, anchor | quote, color?, label?, replacement?, body?, visibility?, agent? }.
@@ -163,6 +168,17 @@ export function createAnnotations({ onChanged = () => {}, whoAmI = async () => (
         return { result: data.reviewed[page] ?? null, pages: [page] };
       });
     },
+    /**
+     * A page checked by the agent (a check of the review: language, citation, fact, persona), as "lessons checked by the agent" in
+     * uuCourseKit Studio: when and which checks, with the fingerprint of its text, so the mark grows stale when the page changes.
+     */
+    setAgentChecked(dir, page, check, fp = null) {
+      return change(dir, async (data) => {
+        const at = now(), was = data.agentChecked?.[page];
+        data.agentChecked = { ...(data.agentChecked ?? {}), [page]: { at, fingerprint: fp, checks: { ...(was?.checks ?? {}), [check]: at } } };
+        return { result: data.agentChecked[page], pages: [page] };
+      });
+    },
     setLabel(dir, color, label) {
       return change(dir, (data) => { data.labels[color] = String(label ?? "").slice(0, 64); return { result: data.labels, pages: ["*"] }; });
     },
@@ -221,6 +237,7 @@ export function createAnnotations({ onChanged = () => {}, whoAmI = async () => (
           if (p !== a.page || s !== a.section) { a.page = p; a.section = s; n++; pages.add(p); }
         }
         for (const [from, to] of m) if (data.reviewed[from]) { data.reviewed[to] = data.reviewed[from]; delete data.reviewed[from]; }
+        for (const [from, to] of m) if (data.agentChecked?.[from]) { data.agentChecked[to] = data.agentChecked[from]; delete data.agentChecked[from]; }
         return { result: n, pages: [...pages], write: n > 0 };
       });
     },

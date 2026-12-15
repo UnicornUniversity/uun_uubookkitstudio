@@ -5,9 +5,9 @@ import { ebcClient } from "@uun/uustudio-core";
 const BASE_RE = /^https:\/\/[^/]+\/uu-bookkit-maing\d+\/(?:\d+-)?[0-9a-f]{32}$/i;
 
 export class BookKitError extends Error {
-  constructor(message, { cmd, status, code, errorMap } = {}) {
+  constructor(message, { cmd, status, code, errorMap, network = false } = {}) {
     super(message);
-    Object.assign(this, { name: "BookKitError", cmd, status, code, errorMap });
+    Object.assign(this, { name: "BookKitError", cmd, status, code, errorMap, network });
   }
   /** The section or page changed in uuBookKit since it was read (optimistic lock on sys.rev). */
   get isConflict() { return /\/invalidRevision$|\/revisionMismatch$/i.test(this.code ?? ""); }
@@ -28,8 +28,42 @@ export function firstError(errorMap, { ok = false } = {}) {
   return msg ? { code: msg[0], message: msg[1].message } : null;
 }
 
-export function createBookKitClient({ baseUri, token, fetch = globalThis.fetch, timeout = 60000 }) {
+/** What uuBookKit says is wrong in a dtoIn (invalidDtoIn: the keys with a wrong value, missing or not supported), for the message. */
+export function dtoInDetail(errorMap) {
+  const keys = new Set();
+  for (const e of Object.values(errorMap ?? {})) {
+    const pm = e?.paramMap ?? {};
+    for (const m of ["invalidValueKeyMap", "missingKeyMap", "invalidTypeKeyMap"]) for (const k of Object.keys(pm[m] ?? {})) keys.add(k.replace(/^\$\./, ""));
+    for (const k of pm.unsupportedKeyList ?? []) keys.add(`${String(k).replace(/^\$\./, "")} (nepodporovaný)`);
+  }
+  return keys.size ? ` [${[...keys].join(", ")}]` : "";
+}
+
+/** Commands that can run again when the connection broke (they read, or set the same state again); creating ones do not. */
+const REPEATABLE = /^(get|load|list|update|set|lock|unlock|trash|restore|close)/i;
+const NETWORK = /fetch failed|ECONNRESET|ETIMEDOUT|EPIPE|ENOTFOUND|EAI_AGAIN|ECONNREFUSED|UND_ERR|socket|other side closed/i;
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export function createBookKitClient({ baseUri, token, fetch: fetchRaw = globalThis.fetch, timeout = 60000, retryDelay = 800 }) {
   if (!BASE_RE.test(baseUri)) throw new Error(`Not a uuBookKit base URI: ${baseUri}`);
+  /**
+   * fetch with the cause of a broken connection in the message ("fetch failed" alone says nothing), and two more tries for commands
+   * that can repeat; a new timeout for each try.
+   */
+  async function fetch(url, init = {}) {
+    const cmd = String(url).split("?")[0].split("/").pop();
+    const tries = REPEATABLE.test(cmd) || (init.method ?? "GET") === "GET" ? 3 : 1;
+    const { timeoutMs = timeout, ...rest } = init;
+    for (let i = 1; ; i++) {
+      try { return await fetchRaw(url, { ...rest, signal: AbortSignal.timeout(timeoutMs) }); } catch (e) {
+        const cause = e?.cause?.code || e?.cause?.message || "";
+        const net = e?.name !== "TimeoutError" && NETWORK.test(`${e?.message} ${cause}`);
+        if (net && i < tries) { await wait(retryDelay * i); continue; }
+        const what = e?.name === "TimeoutError" ? `uuBookKit neodpověděl do ${Math.round(timeoutMs / 1000)} s` : net ? `spojení s uuBookKit se přerušilo${cause ? ` (${cause})` : ""}${tries > 1 ? `, ani po ${tries} pokusech` : ""}` : e?.message;
+        throw new BookKitError(`${cmd}: ${what}`, { cmd, network: net });
+      }
+    }
+  }
 
   async function call(method, cmd, dtoIn = {}) {
     const access = await token();
@@ -37,13 +71,12 @@ export function createBookKitClient({ baseUri, token, fetch = globalThis.fetch, 
     const res = await fetch(`${baseUri}/${cmd}${qs ? `?${qs}` : ""}`, {
       method,
       headers: { Authorization: `Bearer ${access}`, Accept: "application/json", ...(method === "GET" ? {} : { "Content-Type": "application/json" }) },
-      ...(method === "GET" ? {} : { body: JSON.stringify(dtoIn) }),
-      signal: AbortSignal.timeout(timeout),
+      ...(method === "GET" ? {} : { body: JSON.stringify(dtoIn) })
     });
     let body = {};
     try { body = await res.json(); } catch { /* no JSON */ }
     const err = firstError(body.uuAppErrorMap, { ok: res.ok });
-    if (!res.ok || err) throw new BookKitError(`${cmd}: ${err?.message || `HTTP ${res.status}`}`, { cmd, status: res.status, code: err?.code, errorMap: body.uuAppErrorMap });
+    if (!res.ok || err) throw new BookKitError(`${cmd}: ${err?.message || `HTTP ${res.status}`}${dtoInDetail(body.uuAppErrorMap)}`, { cmd, status: res.status, code: err?.code, errorMap: body.uuAppErrorMap });
     return body;
   }
 
@@ -63,21 +96,21 @@ export function createBookKitClient({ baseUri, token, fetch = globalThis.fetch, 
 
   /** A binary of the book (getBinaryData), with the token. → { type, data: Buffer }. */
   async function getBinaryData(code) {
-    const res = await fetch(`${baseUri}/getBinaryData?${new URLSearchParams({ code })}`, { headers: { Authorization: `Bearer ${await token()}` }, signal: AbortSignal.timeout(timeout) });
+    const res = await fetch(`${baseUri}/getBinaryData?${new URLSearchParams({ code })}`, { headers: { Authorization: `Bearer ${await token()}` } });
     if (!res.ok) throw new BookKitError(`getBinaryData ${code}: HTTP ${res.status}`, { cmd: "getBinaryData", status: res.status });
     return { type: (res.headers.get("content-type") || "").split(";")[0], data: Buffer.from(await res.arrayBuffer()) };
   }
 
   /** The content of an entry of the dictionary of the book (getDictionaryEntryData: no side effect, unlike loadDictionaryEntryData). */
   async function getDictionaryEntryData(code) {
-    const res = await fetch(`${baseUri}/getDictionaryEntryData?${new URLSearchParams({ code })}`, { headers: { Authorization: `Bearer ${await token()}` }, signal: AbortSignal.timeout(timeout) });
+    const res = await fetch(`${baseUri}/getDictionaryEntryData?${new URLSearchParams({ code })}`, { headers: { Authorization: `Bearer ${await token()}` } });
     if (!res.ok) throw new BookKitError(`getDictionaryEntryData ${code}: HTTP ${res.status}`, { cmd: "getDictionaryEntryData", status: res.status });
     return { type: (res.headers.get("content-type") || "").split(";")[0], data: Buffer.from(await res.arrayBuffer()) };
   }
 
   /** The logo of the book (getBookLogo { type: "16x9" | …, language }): not a binary of the book, its code is unknown to getBinaryData. */
   async function getBookLogo(type, language) {
-    const res = await fetch(`${baseUri}/getBookLogo?${new URLSearchParams({ type, language })}`, { headers: { Authorization: `Bearer ${await token()}` }, signal: AbortSignal.timeout(timeout) });
+    const res = await fetch(`${baseUri}/getBookLogo?${new URLSearchParams({ type, language })}`, { headers: { Authorization: `Bearer ${await token()}` } });
     if (!res.ok) throw new BookKitError(`getBookLogo ${type}/${language}: HTTP ${res.status}`, { cmd: "getBookLogo", status: res.status });
     return { type: (res.headers.get("content-type") || "").split(";")[0], data: Buffer.from(await res.arrayBuffer()) };
   }
@@ -85,11 +118,11 @@ export function createBookKitClient({ baseUri, token, fetch = globalThis.fetch, 
   /** A command with a file (multipart): binary = { name, type, data: Buffer, field }. */
   async function postFile(cmd, dtoIn, binary) {
     const { body, contentType } = ebcClient.multipart(dtoIn, binary);
-    const res = await fetch(`${baseUri}/${cmd}`, { method: "POST", headers: { Authorization: `Bearer ${await token()}`, Accept: "application/json", "Content-Type": contentType }, body, signal: AbortSignal.timeout(timeout * 2) });
+    const res = await fetch(`${baseUri}/${cmd}`, { method: "POST", headers: { Authorization: `Bearer ${await token()}`, Accept: "application/json", "Content-Type": contentType }, body, timeoutMs: timeout * 2 });
     let out = {};
     try { out = await res.json(); } catch { /* no JSON */ }
     const err = firstError(out.uuAppErrorMap, { ok: res.ok });
-    if (!res.ok || err) throw new BookKitError(`${cmd}: ${err?.message || `HTTP ${res.status}`}`, { cmd, status: res.status, code: err?.code, errorMap: out.uuAppErrorMap });
+    if (!res.ok || err) throw new BookKitError(`${cmd}: ${err?.message || `HTTP ${res.status}`}${dtoInDetail(out.uuAppErrorMap)}`, { cmd, status: res.status, code: err?.code, errorMap: out.uuAppErrorMap });
     return out;
   }
 
@@ -138,7 +171,8 @@ export function createBookKitClient({ baseUri, token, fetch = globalThis.fetch, 
     updateBookSection: (code, content, rev) => post("updateBookSection", { code, content, sys: { rev } }),
     unlockBookSection: (code) => post("unlockBookSection", { code }),
     /** A new binary (a picture): { name, filename, contentType, data: Buffer, code? } → the binary with its code. */
-    createBinary: ({ data, filename, contentType, ...dto }) => postFile("createBinary", { filename, contentType, ...dto }, { name: filename, type: contentType, data, field: "data" }),
+    // createBinary of uuBookKit takes name, code, filename, description, contentType, createStrategy (not contentDisposition)
+    createBinary: ({ data, filename, contentType, contentDisposition, ...dto }) => postFile("createBinary", { filename, contentType, ...dto }, { name: filename, type: contentType, data, field: "data" }),
     /** The metadata of a binary of the book (name, size, sys.mts, sys.rev…), null when the book has none of that code. */
     getBinary: async (code) => { try { return await get("getBinary", { code }); } catch (e) { if (e.status === 404 || /doesNotExist|notFound|not exist/i.test(`${e.code ?? ""} ${e.message}`)) return null; throw e; } },
     /** Replaces the content of a binary of the book: { code, filename, contentType, data: Buffer }. */

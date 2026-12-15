@@ -1,6 +1,6 @@
 // Sharing the studio data of a book with the other authors, as uuCourseKit Studio shares a course through the attachments of its
 // branch (branchShare.mjs there). The content of the book is in uuBookKit already; what only the studio has travels as one binary of
-// the book (code bkstudio-data): the rules, the materials (sources/), the review comments (annotations.json), the comments for the agent
+// the book (code bkstudiodata): the rules, the materials (sources/), the review comments (annotations.json), the comments for the agent
 // (.studio/notes.json), the personas of the review, the translations and the glossary. A gzipped JSON { version, by, at, files: { rel: base64 } }.
 // The binary changed since the last sync of this project (another author uploaded) is a conflict: reported, replaced only with `force`.
 // A download first keeps the current shared data in .studio/backups/; the comments merge with the local ones (both authors' threads
@@ -12,7 +12,8 @@ import { isDeepStrictEqual } from "node:util";
 import path from "node:path";
 import { STUDIO_DIR, RULES_FILE } from "./bookStore.mjs";
 
-export const SHARE_CODE = "bkstudio-data";
+// letters only: createBinary of uuBookKit refuses a code with "-" (getBinary takes it)
+export const SHARE_CODE = "bkstudiodata";
 export const SHARE_FILE = path.join(STUDIO_DIR, "share.json");
 export const BACKUP_DIR = path.join(STUDIO_DIR, "backups");
 const MAX = 100 * 1024 * 1024;
@@ -44,7 +45,7 @@ export function mergeAnnotations(local, remote) {
     const thread = byId(a.thread, b.thread, (x, y) => later(x, y, (m) => m.edited ?? m.at)).sort((x, y) => time(x.at).localeCompare(time(y.at)));
     return { ...win, thread };
   });
-  return { ...l, ...r, items, reviewed: byKey(l.reviewed, r.reviewed), labels: { ...(l.labels ?? {}), ...(r.labels ?? {}) } };
+  return { ...l, ...r, items, reviewed: byKey(l.reviewed, r.reviewed), agentChecked: byKey(l.agentChecked, r.agentChecked), labels: { ...(l.labels ?? {}), ...(r.labels ?? {}) } };
 }
 
 /** Two versions of .studio/notes.json: per part of the book the later comment or removal wins. */
@@ -179,7 +180,7 @@ export async function uploadShared(dir, client, { bookName = "", by = null, forc
   const data = await packShared(dir, by), filename = `${slug(bookName)}.bkstudio.json.gz`, contentType = "application/gzip";
   const description = `Sdílená data uuBookKit Studio (pravidla, materiály, komentáře) · ${by?.name ?? "autor"} · ${new Date().toISOString().slice(0, 16).replace("T", " ")}`;
   if (meta) await client.updateBinaryData({ code: SHARE_CODE, filename, contentType, data, description });
-  else await client.createBinary({ code: SHARE_CODE, name: "uuBookKit Studio – sdílená data", description, filename, contentType, contentDisposition: "attachment", data });
+  else await client.createBinary({ code: SHARE_CODE, name: "uuBookKit Studio – sdílená data", description, filename, contentType, data });
   const after = await client.getBinary(SHARE_CODE).catch(() => null);
   const { dismissed, ...rest } = kept; void dismissed;
   await writeShare(dir, { ...rest, remote: versionOf(after), local: now.hash, plain: await plainHash(dir), syncedAt: new Date().toISOString() });

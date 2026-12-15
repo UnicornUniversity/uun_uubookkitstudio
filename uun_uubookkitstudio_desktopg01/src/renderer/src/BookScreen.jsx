@@ -5,7 +5,7 @@ import React from "react";
 import { useState, useEffect, useCallback, useMemo, useRef } from "uu5g05";
 import { call, on, lsiText, formatTs, useMenuAction } from "./api.js";
 import UpdateStrips from "@uun/uustudio-ui/UpdateStrips.jsx";
-import { Ico, useToast } from "@uun/uustudio-ui/ui.jsx";
+import { Ico, useToast, Confirm } from "@uun/uustudio-ui/ui.jsx";
 import { StateDot, StateMenu, stateLabel } from "@uun/uustudio-ui/states.jsx";
 import AccountButton from "@uun/uustudio-ui/AccountButton.jsx";
 import { t } from "@uun/uustudio-ui/i18n.js";
@@ -43,6 +43,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
   const [current, setCurrent] = useState(null); // page code
   const [pulling, setPulling] = useState(null); // { step, done, total }
   const [menu, setMenu] = useState(null); // StateMenu at the mouse
+  const [unpub, setUnpub] = useState(null); // the page "Zrušit publikaci" asks about
   const [hist, setHist] = useState({ undo: null, redo: null });
   const [rev, setRev] = useState(0);
   const toast = useToast();
@@ -114,6 +115,17 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
   const docked = treePinned && !narrowPane && !wide;
   const [treeFilter, setTreeFilter] = useState("");
   const findRef = useRef(null);
+  // the head of the view (the tabs and where you are) stays at the top while the page scrolls; the tools of the page stick under it
+  const headRef = useRef(null);
+  useEffect(() => {
+    const el = headRef.current;
+    if (!el) return undefined;
+    const set = () => el.parentElement?.style.setProperty("--bk-head", `${el.offsetHeight}px`);
+    set();
+    const ro = new ResizeObserver(set);
+    ro.observe(el);
+    return () => ro.disconnect();
+  });
   useEffect(() => {
     const k = (e) => {
       if (!(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "f" || e.altKey || e.shiftKey || document.querySelector("[aria-modal=true]")) return;
@@ -213,9 +225,34 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     setSendReq({ n: Date.now(), text: askText(a, pageName, question), display: `@agent · „${quote.slice(0, 80)}${quote.length > 80 ? "…" : ""}“${question ? ` — ${question}` : ""}` });
     call("annotations:update", dir, a.id, { sentAt: new Date().toISOString() }).catch(() => {}); // not offered in the chat chip again
   } : null;
+  // "Předat agentovi všechny otevřené" in the review (as in uuCourseKit Studio): the agent resolves them and replies in their threads
+  // the review state of the pages (by an author, by the agent; "changed" since the check) for the Review: again when they change
+  const [pageStates, setPageStates] = useState({});
+  useEffect(() => {
+    if (view !== "review") return undefined;
+    let live = true;
+    const load = () => call("annotations:pageStates", dir).then((s) => { if (live) setPageStates(s); }, () => {});
+    load();
+    const off1 = on("annotations:changed", (e) => { if (e?.dir === dir) load(); }), off2 = on("book:changed", (e) => { if (e?.dir === dir) load(); });
+    return () => { live = false; off1?.(); off2?.(); };
+  }, [dir, view]);
+  const askAll = hasAgent && rights.agent ? (items) => {
+    if (!items.length) return;
+    openChat();
+    const nameOfPage = Object.fromEntries((book?.pages ?? []).map((p) => [p.code, lsiText(p.name, lang) || p.code]));
+    const lines = items.map((a, i) => {
+      const where = a.target ? `object ${a.target.kind ?? ""}` : `„${(a.anchor?.exact ?? a.lastAnchor?.exact ?? "").slice(0, 160)}“`;
+      const last = a.thread.at(-1);
+      return `${i + 1}. annotation ${a.id} · ${a.kind}${a.kind === "suggestion" ? ` (replace with „${String(a.replacement ?? "").slice(0, 200)}“)` : ""} · page ${a.page} „${nameOfPage[a.page] ?? a.page}“${a.section ? ` · section ${a.section}` : ""} · ${where}${last ? ` — ${last.agent ? "Agent" : last.authorName ?? "author"}: ${last.body.slice(0, 400)}` : ""}`;
+    });
+    setSendReq({ n: Date.now(), display: t(`Vyřeš všechny otevřené komentáře a návrhy revize (${items.length}).`, `Resolve all open review comments and suggestions (${items.length}).`),
+      text: `Resolve these ${items.length} open annotations of the review of the book, page by page (annotations_list gives the details, page_get / section_get the text). For each: do what it asks in the book (a suggestion: apply the replacement when it is right; a comment or a task: make the change it asks for, following the rules of the book), then annotation_reply with one short sentence on what you did and annotation_resolve. When a finding is not right or you cannot do it, reply why and leave it open. At the end a short summary in the chat.\n\n${lines.join("\n")}` });
+    const at = new Date().toISOString();
+    for (const a of items) call("annotations:update", dir, a.id, { sentAt: at }).catch(() => {});
+  } : null;
   const languageReview = (code, pageName) => {
     openChat();
-    setSendReq({ n: Date.now(), text: `Do a language review of the page ${code} „${pageName}“: spelling, grammar, punctuation, style, terminology and consistency with the rules of the book. Read it with page_get (text: true). Do NOT change the sections: add one suggestion per finding with annotation_add (kind suggestion, quote = the exact wrong text, replacement = the corrected text, body = a short reason in the author's language). Skip findings that are already open suggestions (annotations_list). At the end say how many suggestions you added.`, display: t(`Jazyková kontrola stránky „${pageName}“`, `Language review of the page “${pageName}”`) });
+    setSendReq({ n: Date.now(), text: `Do a language review of the page ${code} „${pageName}“: spelling, grammar, punctuation, style, terminology and consistency with the rules of the book. Read it with page_get (text: true). Do NOT change the sections: add one suggestion per finding with annotation_add (kind suggestion, quote = the exact wrong text, replacement = the corrected text, body = a short reason in the author's language). Skip findings that are already open suggestions (annotations_list). When the page is done (also with no findings) call page_checked (page, check language). At the end say how many suggestions you added.`, display: t(`Jazyková kontrola stránky „${pageName}“`, `Language review of the page “${pageName}”`) });
   };
   const translate = ({ lang: to, from, pages }) => {
     openChat();
@@ -227,7 +264,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     const list = (book?.pages ?? []).filter((p) => scope === "all" || !ann.reviewed?.[p.code]).filter((p) => p.sections > 0);
     if (!list.length) return;
     openChat();
-    setSendReq({ n: Date.now(), text: `Do a language review of ${list.length} pages of the book, one page at a time, in this order: ${list.map((p) => `${p.code} „${lsiText(p.name, lang) || p.code}“`).join(", ")}. For each page: page_get (text: true), then one annotation_add (kind suggestion, quote = the exact wrong text, replacement = the corrected text, body = a short reason in the author's language) per finding: spelling, grammar, punctuation, style, terminology (glossary_get) and consistency with the rules of the book. Do NOT change the sections. Skip findings that are already open suggestions (annotations_list). After every page say in one line how many suggestions it got; at the end give the totals and the pages with the most findings.`, display: t(`Jazyková kontrola knihy (${list.length} stránek)`, `Language review of the book (${list.length} pages)`) });
+    setSendReq({ n: Date.now(), text: `Do a language review of ${list.length} pages of the book, one page at a time, in this order: ${list.map((p) => `${p.code} „${lsiText(p.name, lang) || p.code}“`).join(", ")}. For each page: page_get (text: true), then one annotation_add (kind suggestion, quote = the exact wrong text, replacement = the corrected text, body = a short reason in the author's language) per finding: spelling, grammar, punctuation, style, terminology (glossary_get) and consistency with the rules of the book. Do NOT change the sections. Skip findings that are already open suggestions (annotations_list). When a page is done (also with no findings) call page_checked (page, check language). After every page say in one line how many suggestions it got; at the end give the totals and the pages with the most findings.`, display: t(`Jazyková kontrola knihy (${list.length} stránek)`, `Language review of the book (${list.length} pages)`) });
   };
   /** Check of citations and copyright against the internet (citationCheck.js): one page, or the pages of the book; comments only. */
   const citationCheck = (pages) => {
@@ -399,9 +436,9 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
       } : undefined} />;
       case "translation": return <TranslationPanel dir={dir} signedIn={Boolean(account?.signedIn)} mutate={mutate} onTranslate={hasAgent && rights.agent ? translate : null} onOpenPage={openPage} />;
       case "publish": return <PublishPanel key={`pub:${dir}`} dir={dir} lang={lang} onOpenPage={openPage} shareCard={<><HandOverCard dir={dir} revision={`${rev}:${changes}`} /><ShareCard dir={dir} revision={`${rev}:${ann.items.length}`} onChanged={() => ann.reload()} /></>} onDone={(r) => { load(); setRev((x) => x + 1); if (r.remap && current && r.remap[current]) setCurrent(r.remap[current]); }} />;
-      case "review": return <>{account?.signedIn && <ShareCard dir={dir} revision={`${rev}:${ann.items.length}`} onChanged={() => ann.reload()} />}<CommentsToBook dir={dir} signedIn={Boolean(account?.signedIn)} /><ReviewPanel ann={ann} pages={book?.pages ?? []} lang={lang} onBookReview={hasAgent && rights.agent ? bookReview : null} onBookCitationCheck={hasAgent && rights.agent ? bookCitationCheck : null} onBookFactCheck={hasAgent && rights.agent ? () => factCheck(bookPages()) : null} onBookPersonaCheck={hasAgent && rights.agent ? (id) => personaCheck(bookPages(), id) : null} personas={personas} onPersonas={savePersonas} onOpen={(c, id) => { openPage(c); if (id) setFocus({ id, n: Date.now() }); }} /></>;
+      case "review": return <><ReviewPanel ann={ann} states={pageStates} onAskAll={askAll} shareCard={<>{account?.signedIn && <ShareCard dir={dir} revision={`${rev}:${ann.items.length}`} onChanged={() => ann.reload()} />}<CommentsToBook dir={dir} signedIn={Boolean(account?.signedIn)} /></>} pages={book?.pages ?? []} lang={lang} onBookReview={hasAgent && rights.agent ? bookReview : null} onBookCitationCheck={hasAgent && rights.agent ? bookCitationCheck : null} onBookFactCheck={hasAgent && rights.agent ? () => factCheck(bookPages()) : null} onBookPersonaCheck={hasAgent && rights.agent ? (id) => personaCheck(bookPages(), id) : null} personas={personas} onPersonas={savePersonas} onOpen={(c, id) => { openPage(c); if (id) setFocus({ id, n: Date.now() }); }} /></>;
       case "sources": return <SourcesPanel dir={dir} pages={book?.pages ?? []} lang={lang} onOpenPage={openPage} page={current} onAsk={ask} />;
-      default: return current && pageOf[current] ? <PageView key={`${current}:${rev}`} dir={dir} code={current} lang={lang} book={book} mutate={mutate} review={rights.review ? review : null} readOnly={!rights.edit} /> : null;
+      default: return current && pageOf[current] ? <PageView key={`${current}:${rev}`} dir={dir} code={current} lang={lang} book={book} mutate={mutate} review={rights.review ? review : null} readOnly={!rights.edit} onUnpublish={rights.publish ? setUnpub : null} /> : null;
     }
   };
 
@@ -497,9 +534,9 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
               </div>
             )}
             {pulling && <div className="cv-progress"><span className="st run" />{STEP[pulling.step] ?? pulling.step}{pulling.total ? ` ${pulling.done}/${pulling.total}` : ""}…</div>}
-            {book && <div className="cv-tabsbar"><div className="cv-tabs" role="tablist" aria-label={t("Pohledy na knihu", "Views of the book")}>
+            {book && <div className={`bk-head${crumbs ? " bk-head-page" : ""}`} ref={headRef}><div className="cv-tabsbar"><div className="cv-tabs" role="tablist" aria-label={t("Pohledy na knihu", "Views of the book")}>
               {views.map(([id, label, badge]) => <button key={id} type="button" role="tab" aria-selected={view === id} className={view === id ? "on" : ""} onClick={() => setView(id)}>{label}{badge && <span className={`cv-tab-n${badge.warn ? " warn" : ""}`} title={badge.title}>{badge.n}</span>}</button>)}
-            </div></div>}
+            </div></div>
             {crumbs && (
               <nav className="cv-crumbs" aria-label={t("Kde jste", "Where you are")}>
                 {crumbs.length > 1 ? <ol>
@@ -508,16 +545,34 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
                 <span className="bk-pager" role="group" aria-label={t("Stránky knihy", "Pages of the book")}>
                   <button type="button" className="bk-pager-btn" disabled={!pager.prev} onClick={() => pager.prev && openPage(pager.prev.code)} title={pager.prev ? t(`Předchozí stránka: ${lsiText(pager.prev.name, lang) || pager.prev.code} (⌥⌘←)`, `Previous page: ${lsiText(pager.prev.name, lang) || pager.prev.code} (⌥⌘←)`) : t("První stránka knihy", "The first page of the book")} aria-label={t("Předchozí stránka", "Previous page")}><Ico name="back" /></button>
                   <span className="bk-pager-pos mute">{pager.at + 1} / {pager.total}</span>
-                  <button type="button" className="bk-pager-btn bk-pager-next" disabled={!pager.next} onClick={() => pager.next && openPage(pager.next.code)} title={pager.next ? t(`Další stránka: ${lsiText(pager.next.name, lang) || pager.next.code} (⌥⌘→)`, `Next page: ${lsiText(pager.next.name, lang) || pager.next.code} (⌥⌘→)`) : t("Poslední stránka knihy", "The last page of the book")} aria-label={t("Další stránka", "Next page")}><Ico name="back" /></button>
+                  <button type="button" className="bk-pager-btn bk-pager-next" disabled={!pager.next} onClick={() => pager.next && openPage(pager.next.code)} title={pager.next ? t(`Další stránka: ${lsiText(pager.next.name, lang) || pager.next.code} (⌥⌘→)`, `Next page: ${lsiText(pager.next.name, lang) || pager.next.code} (⌥⌘→)`) : t("Poslední stránka knihy", "The last page of the book")} aria-label={t("Další stránka", "Next page")}><Ico name="chevR" /></button>
                 </span>
               </nav>
-            )}
+            )}</div>}
             {pulled && <TakeOffer key={`take:${dir}:${book?.remote?.pulledAt ?? ""}`} dir={dir} signedIn={Boolean(account?.signedIn)} pulled={pulled} onTaken={() => { load(); setRev((x) => x + 1); }} />}
             {pulled && <ShareOffer key={`${dir}:${book?.remote?.pulledAt ?? ""}`} dir={dir} signedIn={Boolean(account?.signedIn)} pulled={pulled} />}
             {content()}
           </div></div>
         </div>
       </section>
+      {unpub && (() => {
+        // the page and its published subpages (the next pages with a bigger indent)
+        const pages = book?.pages ?? [], at = pages.findIndex((p) => p.code === unpub), ind = pages[at]?.indent ?? 0, sub = [];
+        for (let i = at + 1; i < pages.length && (pages[i].indent ?? 0) > ind; i++) if (!String(pages[i].code).startsWith("local:")) sub.push(pages[i]);
+        const name = lsiText(pages[at]?.name, lang) || unpub;
+        const go = async () => {
+          const code = unpub; setUnpub(null);
+          try {
+            const r = await call("publish:unpublish", dir, [code]);
+            const mine = r.done.find((d) => d.code === code);
+            if (mine) setCurrent(mine.local);
+            if (r.failed.length) toast(t(`Publikaci se nepodařilo zrušit u ${r.failed.length} stránek: ${r.failed[0].error?.message ?? ""}`, `${r.failed.length} pages could not be unpublished: ${r.failed[0].error?.message ?? ""}`), { err: true });
+            else toast(t(`Publikace zrušena: ${r.done.length} stránek je v koši uuBookKit, tady zůstávají jako nepublikované.`, `Unpublished: ${r.done.length} pages are in the trash of uuBookKit and stay here unpublished.`));
+          } catch (e) { toast(e.message, { err: true }); }
+        };
+        return <Confirm title={t(`Zrušit publikaci stránky „${name}“?`, `Unpublish the page "${name}"?`)} okText={t("Zrušit publikaci", "Unpublish")} danger onCancel={() => setUnpub(null)} onOk={go}
+          detail={t(`Stránka${sub.length ? ` a ${sub.length} podstránek` : ""} půjde v uuBookKit do koše (obnovit jde tam z koše). Tady zůstane i s textem, perexem a místem v knize jako nepublikovaná; další publikace ji vytvoří znovu.`, `The page${sub.length ? ` and ${sub.length} subpages` : ""} go to the trash of uuBookKit (restorable there). Here it stays with its text, perex and place as unpublished; the next publish creates it again.`)} />;
+      })()}
       {menu && <StateMenu at={menu} onClose={() => setMenu(null)} onPick={(state) => { setMenu(null); mutate("setStates", menu.codes ?? [menu.key], state); }} />}
     </div>
     </BookRefsProvider>

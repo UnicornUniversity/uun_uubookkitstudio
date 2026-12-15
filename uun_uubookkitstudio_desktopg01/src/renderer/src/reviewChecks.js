@@ -31,6 +31,7 @@ export function factCheckRequest(pages, { web = true } = {}) {
     "   - When the fix is a rewrite of the quoted text, use annotation_add with kind suggestion: quote = the exact wrong text, replacement = the corrected text (plain text, the same style), body = the reason as above;",
     "   - otherwise annotation_add with kind comment (quote = the exact text; for a picture, a table or a diagram `object`, e.g. \"table 1\").",
     "   Do not invent sources: give only addresses you actually opened. Skip findings that are already open annotations (annotations_list).",
+    "4b. When a page is done (also with no findings) call page_checked (page, check fact).",
     `5. ${list.length > 1 ? "After every page say in one line how many statements you checked and how many findings it got; at the end" : "At the end"} give a short summary: the findings by kind, the most serious ones and the overall verdict (věcně v pořádku / drobné nepřesnosti / obsahuje chyby). Do not fix anything yourself: the author decides.`,
   ].join("\n");
 }
@@ -58,6 +59,7 @@ export function personaCheckRequest(pages, persona = null) {
     "   - Nejasné (unclear): a passage the reader can read in two ways or follows only with difficulty.",
     "   For each say concretely what would help (e.g. \"define X before Y\", \"add an example of …\", \"a picture of …\"). Do not report language, style or facts (other checks do that). Skip findings that are already open annotations (annotations_list).",
     `3. Then add ONE overall comment for the page: annotation_add, kind comment, quote = the first sentence of the first section; body starting "${who} – Celkově:" with the difficulty for this reader on the scale 1–5 (1 = too easy, 3 = just right, 5 = too hard), the estimated time to read and understand the page, what the reader will understand and take away, what the page is missing for them (topics, examples, prerequisites, exercises), what they do not need, and the three changes that would help most.`,
+    "3b. When a page is done call page_checked (page, check persona).",
     `4. ${list.length > 1 ? "After every page say in one line its difficulty 1–5 and the number of findings; at the end" : "At the end"} give a short summary in the chat: the difficulty${list.length > 1 ? " of each page (a small table) and of the whole" : ""}, the main gaps, and whether the page${list.length > 1 ? "s fit" : " fits"} this reader (fits / too hard / too easy / missing prerequisites). Do not change anything yourself: the author decides.`,
   ].join("\n");
 }

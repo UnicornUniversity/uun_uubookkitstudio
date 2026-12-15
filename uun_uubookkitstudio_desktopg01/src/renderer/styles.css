@@ -2705,5 +2705,59 @@ body[data-glass] .bk-obj-btn { background: var(--glass-thick); -webkit-backdrop-
 .bk-pager-btn:not(:disabled):hover { background: color-mix(in srgb, var(--fg) 7%, transparent); color: var(--fg); }
 .bk-pager-btn:disabled { opacity: .35; cursor: default; }
 .bk-pager-btn .ico { width: 16px; height: 16px; }
-.bk-pager-next .ico { transform: scaleX(-1); }
 .bk-pager-pos { font-size: 12px; min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; }
+/* the tab bar as in uuCourseKit Studio: no frame around it (glass or not), the open view a white pill; no ring after a click (only from the keyboard) */
+body[data-glass] .cv-tabs, .cv-tabs { background: transparent; border: 0; box-shadow: none; }
+.cv-tabs button.on, body[data-glass] .cv-tabs button.on { background: var(--panel); box-shadow: 0 1px 3px rgba(0,0,0,.14), 0 0 0 1px color-mix(in srgb, var(--fg) 6%, transparent); }
+.cv-tabs button:focus { outline: none; }
+.cv-tabs button:focus-visible { outline: 2px solid color-mix(in srgb, var(--acc) 55%, transparent); outline-offset: -2px; }
+/* the review as Kontrola in uuCourseKit Studio: the checks as tabs, the report card, the pages by chapters */
+.bk-review { display: flex; flex-direction: column; gap: 14px; }
+.bk-review > .au-tabs { align-self: flex-start; }
+.bk-review .au-tabs button:focus { outline: none; }
+.bk-review .rr-sum { display: flex; flex-direction: column; gap: 12px; }
+.bk-review .rr-sum .sh-bar, .bk-review .rr-sum > .cv-card { margin: 0; }
+.bk-review .rr-head .primary .ico { width: 15px; height: 15px; }
+.bk-review .rr-fs { display: flex; flex-direction: column; gap: 2px; padding: 4px 0 8px 26px; }
+.bk-review .rr-open { align-self: flex-start; font-size: 12.5px; margin-top: 4px; }
+.bk-review .rr-ag.none { color: var(--mute); }
+.bk-review .rr-hint { margin: 6px 0; }
+.bk-review .bk-bookrev { margin: 0; }
+.bk-review .rr-man.none { color: var(--mute); }
+.bk-review .rr-stat.warn .au-pbar span { background: #e0a030; }
+/* the head of the view stays at the top while the page scrolls: the tabs, where you are (with the pages back and forth), and under it the
+   tools of the review of the page */
+.bk-head { position: sticky; top: 0; z-index: 8; display: flex; flex-direction: column; gap: 12px; margin: -10px 0 -8px; padding: 10px 0 8px; background: var(--canvas); }
+body[data-glass] .bk-head { background: var(--glass-wash), var(--canvas); background-attachment: fixed; }
+.bk-head > .cv-tabsbar { position: static; margin: 0; padding: 0; background: none; }
+.bk-head > .cv-tabsbar::after { display: none; }
+.bk-head::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 18px; pointer-events: none; background: var(--canvas); -webkit-mask-image: linear-gradient(#000, transparent); mask-image: linear-gradient(#000, transparent); }
+body[data-glass] .bk-head::after { background: var(--glass-wash), var(--canvas); background-attachment: fixed; }
+.bk-head > .cv-crumbs { margin-top: 0; }
+/* the tools of the page stick right under the head, with no gap the text could show through; the white reaches the edges of the sheet */
+.bk-paper-box:not(.bk-zoomed) .bk-page-tools.bk-pt { position: sticky; top: calc(var(--bk-head, 56px) - 8px); z-index: 6; background: #fff; padding-top: 12px; margin-top: -12px; box-shadow: -28px 0 0 #fff, 28px 0 0 #fff; }
+.bk-wide .bk-paper-box:not(.bk-zoomed) .bk-page-tools.bk-pt { box-shadow: -48px 0 0 #fff, 48px 0 0 #fff; }
+/* in the page view the head ends without the fade: the sheet of the page starts right under it */
+.bk-head.bk-head-page::after { display: none; }
+.bk-pager-btn:focus, .bk-pager-btn:focus-visible { outline: none !important; box-shadow: none !important; border: 0 !important; }
+/* the chevron exactly in the middle of the button (no margins or baseline of the inline svg) */
+.bk-pager-btn .ico { display: block; margin: 0; width: 16px; height: 16px; flex: none; }
+.bk-pager-btn:focus-visible { background: color-mix(in srgb, var(--fg) 8%, transparent); }
+/* the result of a publish: each failure on one line with its icon, the text wraps next to it */
+.pb-result .pb-fail { display: flex; align-items: flex-start; gap: 8px; margin: 6px 0 0; color: var(--fg); font-size: 13px; line-height: 1.45; }
+.pb-result .pb-fail .ico { flex: none; width: 15px; height: 15px; margin-top: 2px; color: #c27712; }
+.pb-result .pb-fail b { font-weight: 600; }
+.pb-result .pb-foot { margin-top: 10px; font-size: 12.5px; }
+/* conflicts of a publish as in uuCourseKit Studio: the warning card, then the group with a row per conflict and its choice */
+.cv-warn.pub-conf { display: flex; align-items: center; gap: 14px; }
+.cv-warn.pub-conf > .grow { flex: 1; min-width: 0; }
+.cv-warn.pub-conf > button { flex: none; }
+.pub-group.conflict .pub-row .ef-seg { flex: none; }
+.pub-group.conflict .pub-row .li-kind { min-width: 62px; }
+.pub-cmore { flex: none; font-size: 12.5px; }
+.pub-cdetail { padding: 4px 0 10px 72px; }
+.pub-cdetail > p.mute { margin: 0 0 6px; font-size: 12.5px; }
+.pub-cdetail .pb-sides { margin: 0; }
+/* a page with no change: in the tree for its place in the book, greyed and not to be picked */
+.pk-row.pk-same .grow { color: var(--mute); }
+.pk-row.pk-same input { opacity: .35; }
