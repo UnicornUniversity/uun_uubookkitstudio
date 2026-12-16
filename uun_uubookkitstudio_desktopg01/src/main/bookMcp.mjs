@@ -24,6 +24,7 @@ import { coverage, pageStatus, sectionStatus, setTranslation } from "../renderer
 import { readTranslations, recordTranslation, readGlossary, setGlossaryTerm } from "./translations.mjs";
 import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
 import { analyzeLook, readLook, listLooks } from "./bookLook.mjs";
+import { readFacts, recordFacts, removeFacts, conflictsOf, factsForText, contradictionsIn, contradictionText, pageText, uu5Text } from "./factRegister.mjs";
 import { checkStyle, deviationText, readStyleProfile, setStyleRule, styleProfileOf, styleUsage, pageGaps, pagePatterns, readPageSettings } from "./styleProfile.mjs";
 import { startDesign, readDesign, patchDesign, setPicture, removePicture, colorsOf, COLOR_MAP, STYLES, MOTIFS } from "./bookLogoDesign.mjs";
 import { themeFromDesign, toHex } from "../renderer/src/bookTheme.js";
@@ -35,7 +36,7 @@ const fail = (t) => ({ content: [{ type: "text", text: t }], isError: true });
 const lsi = (v, lang) => (v && typeof v === "object" ? v[lang] ?? Object.values(v).find(Boolean) ?? "" : v ?? "");
 
 /** Tools that change the book: taken away in Plan mode (reading and the rules stay). */
-export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_set", "page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "image_insert", "source_figure_insert", "coverage_set", "logo_set", "book_theme_set", "book_style_from"];
+export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_set", "page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "image_insert", "source_figure_insert", "coverage_set", "logo_set", "book_theme_set", "book_style_from", "fact_record", "fact_remove"];
 export const writeToolNames = () => WRITE_TOOLS.map((t) => `mcp__${SERVER}__${t}`);
 export const RULE_WRITE_TOOLS = ["rules_add", "rules_update", "style_rule_set"].map((t) => `mcp__${SERVER}__${t}`);
 
@@ -54,7 +55,7 @@ export function replaceOnce(s, search, replace) {
  * The tools for one book folder. `mutate(op, ...args)` changes the model (bookChanges.agentMutate with the journal of the request);
  * `lang()` is the editing language; `onRules()` tells the window the rules changed.
  */
-export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRules = () => {}, onSources = () => {}, annotations = null, images = null, appDir = null, onLogo = () => {}, templates = null, logoModels = null, styleFromBook = null, lookFromBook = null, pageView = null, pictures = null, onStyle = () => {} }) {
+export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRules = () => {}, onSources = () => {}, annotations = null, images = null, appDir = null, onLogo = () => {}, templates = null, logoModels = null, styleFromBook = null, lookFromBook = null, pageView = null, pictures = null, onStyle = () => {}, onStyleException = () => {}, onFacts = () => {} }) {
   const guard = (fn) => async (args) => { try { return await fn(args); } catch (e) { return fail(String(e?.message ?? e)); } };
   const page = z.string().describe("code of the page (from book_outline), or a local id like local:ab12cd34ef56 for a new one");
   const section = z.string().describe("code of the section (from page_get)");
@@ -116,12 +117,23 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
     if (!found.length) return {};
     return { style: { deviations: found.map((d) => `${d.where ? `${d.where}: ` : ""}${deviationText(d)}`), ...(exception ? { exception } : { todo: "Unify these with the rest of the book (style_usage shows how the book writes it) in this request, or say in your answer why this place differs; never defend a difference the author did not ask for." }) } };
   }
+  const nameIn = (n, lang) => (typeof n === "string" ? n : n?.[lang] ?? Object.values(n ?? {})[0] ?? "");
+  // the facts of the book (factRegister.mjs): a sentence just written that gives a fact of another page another number
+  async function factsOf(pg, texts) {
+    const facts = await readFacts(dir);
+    if (!facts.length) return {};
+    const model = await readModel(dir), lang = langOf();
+    const found = texts.flatMap((t) => contradictionsIn(uu5Text(t, lang), facts, pg));
+    if (!found.length) return {};
+    const names = new Map(Object.entries(model.page).map(([c, p]) => [c, nameIn(p.name, lang) || c]));
+    return { facts: { contradictions: found.map((c) => contradictionText(c, names)), todo: "These sentences give a fact of the book another value than the page that states it. Write the book's value here; or, when the new value is the right one, record it with fact_record supersede: true and fix the other page in this request. Never leave two values of one fact in the book." } };
+  }
   // the make-up of the pages: what a page lacks against the other pages of its level (the uu5strings of the model page the first time)
-  const makeUpShown = new Set();
+  const makeUpShown = new Set(), madeHere = new Set(); // madeHere: the pages page_add made in this run, held to the make-up whatever they have
   async function makeUpOf(pg) {
     const model = await readModel(dir), settings = await readPageSettings(dir);
     const first = !makeUpShown.has(pg);
-    const g = pageGaps(model, langOf(), pg, { ...settings, withModel: first });
+    const g = pageGaps(model, langOf(), pg, { ...settings, withModel: first, isNew: madeHere.has(pg) });
     if (!g) return {};
     makeUpShown.add(pg);
     const parts = g.missing.filter((k) => k !== "perex");
@@ -150,7 +162,8 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
         // the objects of a section (pictures, diagrams, tables, code…): what annotation_add can point at with `object`
         const objectsIn = (content) => { const list = sectionObjects(content, langOf(), model.book?.primaryLanguage ?? null).map((o) => ({ object: `${o.type} ${o.n}`, component: o.name, ...(o.label ? { label: o.label } : {}), ...(o.caption ? { caption: o.caption } : {}), source: o.source ?? null })); return list.length ? { objects: list } : {}; };
         const sections = p.sectionOrderList.map((c) => { const content = model.section[`${code}/${c}`]?.content ?? ""; return { code: c, languages: languagesOf(content), ...(plain ? { text: readerText(lsiGet(content, langOf()) ?? content) } : { content }), ...objectsIn(content) }; });
-        return text({ code, name: p.name, desc: p.desc ?? "", state: p.state, sections, ...(await makeUpOf(code)) });
+        const facts = await readFacts(dir), mine = facts.length ? factsForText(facts, pageText(await readModel(dir), code, langOf()), code) : [];
+        return text({ code, name: p.name, desc: p.desc ?? "", state: p.state, sections, ...(mine.length ? { bookFacts: mine.map(({ id, subject, value, statement, page: on }) => ({ id, subject, value, statement, page: on })) } : {}), ...(await makeUpOf(code)) });
       })),
     tool("section_get", "One section: its uu5string content, its blocks (a section may be several Lsi blocks) and its editable texts in the editing language (rich-text blocks and headers, with the components around them). Use it before section_update with search/replace.", { page, code: section },
       guard(async ({ page: pg, code }) => {
@@ -168,11 +181,13 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       if (after) await pageOf(after);
       const r = await mutate("addPage", { name, lang: langOf(), after: after ?? null, child: Boolean(child), state });
       const code = r.result;
+      madeHere.add(code);
+      if (styleException) onStyleException(code);
       if (desc) await mutate("updatePage", code, { desc: desc.startsWith("<uu5string") ? desc : `<uu5string/>${desc}` });
       // addPage makes one empty section, as uuBookKit does: the first given content goes into it
       const model = await readModel(dir), first = model.page[code].sectionOrderList[0];
       for (const [i, t] of texts.entries()) await (i === 0 && first ? mutate("updateSection", code, first, t) : mutate("addSection", code, { content: t }));
-      return done(r, { code, ...style, ...(await makeUpOf(code)) });
+      return done(r, { code, ...style, ...(await factsOf(code, texts)), ...(await makeUpOf(code)) });
     })),
     tool("page_update", "Change a page: name (in the editing language), desc (perex, uu5string).", { code: page, name: z.string().optional(), desc: z.string().optional() },
       guard(async ({ code, name, desc }) => done(await mutate("updatePage", code, { name, lang: langOf(), desc: desc == null ? undefined : desc.startsWith("<uu5string") ? desc : `<uu5string/>${desc}` }), { code, ...(desc != null ? await makeUpOf(code) : {}) }))),
@@ -197,7 +212,8 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
         await pageOf(pg);
         const t = sectionText(content), style = await styleOf([{ next: t }], styleException);
         const r = await mutate("addSection", pg, { content: t, index });
-        return done(r, { page: pg, code: r.result, ...style, ...(await makeUpOf(pg)) });
+        if (styleException) onStyleException(pg);
+        return done(r, { page: pg, code: r.result, ...style, ...(await factsOf(pg, [t])), ...(await makeUpOf(pg)) });
       })),
     tool("section_update", "Change a section. Either `search` + `replace` (an exact piece of the section's uu5string, found once — the cheapest for small edits), or `content` = the new content of the editing language only (the other languages stay; for a section of several blocks give `block`, from 0), or `whole` = the whole uu5string of the section. The result is checked: only errors the change added stop it.", {
       page, code: section, search: z.string().optional(), replace: z.string().optional(), content: z.string().optional(), block: z.number().int().min(0).optional(), whole: z.string().optional(), styleException: STYLE_EXCEPTION,
@@ -218,7 +234,8 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       if (!r.ok) throw new Error(`Not saved, the change breaks the uu5string: ${r.errors.map((e) => String(e.message).split("\n")[0]).join("; ")}`);
       const style = await styleOf([{ next, before, key: `${pg}/${code}` }], styleException);
       const saved = await mutate("updateSection", pg, code, next);
-      return done(saved, { page: pg, code, ...style, ...(await makeUpOf(pg)) });
+      if (styleException) onStyleException(pg);
+      return done(saved, { page: pg, code, ...style, ...(await factsOf(pg, [next])), ...(await makeUpOf(pg)) });
     })),
     // ---- translation (phase 7): languages inside the sections (Lsi items), one block at a time
     tool("translation_status", "Which pages (or, with `page`, which sections of one page) have the language `lang`: done, missing, stale (the source text changed after the translation), neutral (not in Lsi, the same for all languages), and whether the page name is translated. Source = the primary language of the book unless `from` is given.", { lang: z.string(), page: page.optional(), from: z.string().optional() },
@@ -391,6 +408,25 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       }))] : []),
     tool("style_profile", "THE LOOK OF THIS BOOK as the book itself writes it: rules derived from its sections where it is consistent (a component and the value of a prop in at least 80 % of at least 4 uses, e.g. Uu5Bricks.Section headerSeparator, InfoBlock colorScheme; the outer component of a section), each with how many uses keep to it and its status: confirmed by the author (a change that breaks it is refused), auto (derived; a change that breaks it comes back as a deviation to unify) or off. Read it before you write or restyle sections, together with the rules of the section \"Vzhled\".", {},
       guard(async () => { const model = await readModel(dir); return text(await styleProfileOf(dir, model, langOf())); })),
+    // ---- the facts of the book (factRegister.mjs): one value of every key fact in the whole book
+    tool("facts_list", "THE FACTS OF THE BOOK: the key statements recorded for its pages (numbers, defaults, versions of standards, limits, names, definitions), each with its page, and the subjects that have two values (contradictions). With `page`: the facts that matter for that page (its own and those of other pages it speaks of). Read it before you write content that states such facts, and keep to them.", { page: page.optional() },
+      guard(async ({ page: pg }) => {
+        const facts = await readFacts(dir);
+        const model = await readModel(dir), lang = langOf();
+        const list = pg ? factsForText(facts, pageText(model, pg, lang), pg, { max: 80 }) : facts;
+        const conflicts = conflictsOf(facts);
+        return text({ count: facts.length, facts: list.map(({ id, subject, value, statement, page: on, source }) => ({ id, subject, value, statement, page: on, pageName: nameIn(model.page[on]?.name, lang) || null, ...(source ? { source } : {}) })), ...(conflicts.length ? { conflicts } : {}), ...(facts.length ? {} : { hint: "No facts are recorded yet: record the key facts of the pages you write (fact_record)." }) });
+      })),
+    tool("fact_record", "Record the KEY FACTS a page states, after you write or change it: numbers with units, default values, limits, versions of standards and specifications, dates, names of devices and products, definitions the rest of the book relies on. subject = what it is about, short and the same every time (e.g. \"výchozí interval odesílání zpráv\", \"verze specifikace LoRaWAN\"), value = the value as the page gives it (\"30 min\", \"1.0.4\"), statement = the sentence of the page. 3–10 per page, not every sentence. A subject another page gives another value is refused as a contradiction: write the book's value, or with supersede: true the new value replaces it and you must fix the pages returned in toFix in this request.", {
+      page, facts: z.array(z.object({ subject: z.string(), value: z.string(), statement: z.string().optional(), source: z.string().optional() })).min(1).max(30), supersede: z.boolean().optional(),
+    }, guard(async ({ page: pg, facts, supersede }) => {
+      await pageOf(pg);
+      const r = await recordFacts(dir, pg, facts, { supersede: Boolean(supersede) });
+      if (r.saved.length) onFacts();
+      return text({ saved: r.saved.length, ...(r.contradictions.length ? { contradictions: r.contradictions, todo: "Not saved: the book states these subjects with another value. Use the book's value on this page (fix the text), or call again with supersede: true when the new value is the right one and then fix the other pages." } : {}), ...(r.toFix.length ? { toFix: r.toFix, todo: "Fix these pages to the new value in this request (search the old value with page_get)." } : {}) });
+    })),
+    tool("fact_remove", "Remove facts from the register (ids from facts_list): a fact the page no longer states, or one recorded wrongly.", { ids: z.array(z.string()).min(1) },
+      guard(async ({ ids }) => { const n = await removeFacts(dir, ids); if (n) onFacts(); return text({ removed: n }); })),
     tool("page_makeup", "THE MAKE-UP OF THE PAGES of this book: what its chapters (top-level pages), subpages and deeper pages are made of (the parts most of them have: e.g. a row of cards with the difficulty, time and lessons at the start, the contents of the chapter at the end, a section with a panel of questions at the end of a subpage; and the perex), the model page of each level and the pages that lack parts. With `page`: what that page lacks and the uu5strings of the same parts on the model page, to build them the same way. Read it before you write new chapters or subpages, so they come out like the rest of the book without the author asking.", { page: page.optional() },
       guard(async ({ page: pg }) => {
         const model = await readModel(dir), settings = await readPageSettings(dir);

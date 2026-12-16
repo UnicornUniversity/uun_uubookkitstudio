@@ -11,6 +11,7 @@ import { t, plural } from "@uun/uustudio-ui/i18n.js";
 import { domText, domOffset, domRange, locate, makeAnchor, quoteOf } from "./anchors.js";
 import { objectName, objectOfElement } from "./sectionObjects.js";
 import { uiLang } from "@uun/uustudio-ui/i18n.js";
+import ConsistencyPanel from "./Consistency.jsx";
 
 export const COLORS = ["yellow", "green", "red", "blue", "purple"];
 const KIND = { comment: t("Komentář", "Comment"), highlight: t("Zvýraznění", "Highlight"), suggestion: t("Návrh úpravy", "Suggested edit"), task: t("Úkol", "Task") };
@@ -53,9 +54,20 @@ export function askText(a, pageName, question) {
 const HL_BASE = ["bk-hl-yellow", "bk-hl-green", "bk-hl-red", "bk-hl-blue", "bk-hl-purple", "bk-hl-comment", "bk-hl-suggestion", "bk-hl-resolved"];
 // the active annotation is drawn in a stronger shade of its own colour (as a highlighter pen), never in another colour over it
 const HL = [...HL_BASE, ...HL_BASE.map((k) => `${k}-active`), "bk-hl-draft"];
-const isActiveKey = (k) => k.endsWith("-active");
 const hlKey = (a) => (!isOpen(a) ? "bk-hl-resolved" : a.kind === "suggestion" ? "bk-hl-suggestion" : a.color && COLORS.includes(a.color) ? `bk-hl-${a.color}` : "bk-hl-comment");
 const canHighlight = typeof CSS !== "undefined" && CSS.highlights && typeof Highlight !== "undefined";
+// CSS.highlights is one registry for the whole window, and two layers can be shown at once (the reader over the page of the book, both
+// in review): each layer keeps its own ranges here and the registry holds their union, so one layer never wipes out what the other drew
+const layerRanges = new Map(); // layer → { base: { key → Range[] }, active: { key → Range[] } }
+function paintHighlights(layer, part, byKey) {
+  if (!canHighlight) return;
+  if (part) layerRanges.set(layer, { ...(layerRanges.get(layer) ?? { base: {}, active: {} }), [part]: byKey });
+  else layerRanges.delete(layer);
+  for (const k of HL) {
+    const all = [...layerRanges.values()].flatMap((l) => [...(l.base[k] ?? []), ...(l.active[k] ?? [])]);
+    if (all.length) CSS.highlights.set(k, new Highlight(...all)); else CSS.highlights.delete(k);
+  }
+}
 
 /**
  * The review layer of a page: highlights over the sections in Náhled (elements with data-annot-section), the bubble over a selection
@@ -82,6 +94,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
   const [hover, setHover] = useState(null); // { el, section, x, y } — the object under the mouse
   const hoverTimer = useRef(null);
   const marginRef = useRef(null);
+  const layer = useRef({}).current; // this layer's share of CSS.highlights
 
   const shown = useMemo(() => items.filter((a) => (showResolved || isOpen(a)) && (!only || a.color === only)), [items, showResolved, only]);
 
@@ -124,9 +137,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
       }
       ranges.current = rs;
       objEls.current = objs;
-      if (canHighlight) {
-        for (const k of HL) if (!isActiveKey(k)) { if (byKey[k]?.length) CSS.highlights.set(k, new Highlight(...byKey[k])); else CSS.highlights.delete(k); }
-      }
+      paintHighlights(layer, "base", byKey);
       setPlaces((old) => (JSON.stringify(old) === JSON.stringify(tops) ? old : tops));
     };
     const later = () => { clearTimeout(timer); timer = setTimeout(compute, 120); };
@@ -137,7 +148,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
     ro.observe(root);
     return () => { clearTimeout(timer); mo.disconnect(); ro.disconnect(); };
   }, [rootRef, shown, draft, tick]);
-  useEffect(() => () => { if (canHighlight) for (const k of HL) CSS.highlights.delete(k); }, []);
+  useEffect(() => () => paintHighlights(layer, null), [layer]);
 
   // the active annotation: a stronger highlight
   useEffect(() => {
@@ -145,8 +156,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
     for (const [id, w] of Object.entries(objEls.current)) { if (id === active) w.setAttribute("data-annot-active", ""); else w.removeAttribute("data-annot-active"); }
     const r = active && ranges.current[active];
     const a = r && shown.find((x) => x.id === active);
-    for (const k of HL) if (isActiveKey(k)) CSS.highlights.delete(k);
-    if (a) CSS.highlights.set(`${hlKey(a)}-active`, new Highlight(r));
+    paintHighlights(layer, "active", a ? { [`${hlKey(a)}-active`]: [r] } : {});
   }, [active, places, shown]);
 
   // an annotation opened from the list of the book
@@ -273,7 +283,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
       {bubble && (
         <div className="bk-bubble" role="toolbar" aria-label={t("Revize výběru", "Review the selection")} style={{ left: bubble.x, top: bubble.y }} onMouseDown={(e) => e.preventDefault()}>
           <button type="button" onClick={() => fromBubble("comment")}><Ico name="comment" /><span>{t("Komentovat", "Comment")}</span></button>
-          <span className="bk-bubble-colors">{COLORS.map((c) => <button key={c} type="button" className={`bk-dot bk-c-${c}`} title={t(`Zvýraznit: ${labelOf(labels, c)}`, `Highlight: ${labelOf(labels, c)}`)} aria-label={labelOf(labels, c)} onClick={() => fromBubble("highlight", c)} />)}</span>
+          <span className="bk-bubble-colors">{COLORS.map((c) => <button key={c} type="button" className={`bk-dot bk-c-${c}`} title={t(`Zvýraznit (${labelOf(labels, c)})`, `Highlight (${labelOf(labels, c)})`)} aria-label={t(`Zvýraznit (${labelOf(labels, c)})`, `Highlight (${labelOf(labels, c)})`)} onClick={() => fromBubble("highlight", c)} />)}</span>
           {!bubble.object && <button type="button" onClick={() => fromBubble("suggestion")}><Ico name="file" /><span>{t("Navrhnout úpravu", "Suggest an edit")}</span></button>}
           {onAsk && <button type="button" onClick={() => fromBubble("agent")}><Ico name="sparkle" /><span>{t("Zeptat se agenta", "Ask the agent")}</span></button>}
         </div>
@@ -293,11 +303,12 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
       ) : (
       <aside className="bk-margin" ref={marginRef} aria-label={t("Revize stránky", "Page review")}>
         <div className="bk-margin-head">
-          <span className="ct-head" style={{ padding: 0 }} title={t("Otevřené komentáře, návrhy a zvýraznění stránky; vyřešené ukáže ✓", "Open comments, suggestions and highlights of the page; ✓ shows the resolved ones")}>{t("Revize", "Review")} <span className="mute">{counts.open ? plural(counts.open, ["otevřený", "otevřené", "otevřených"], ["open", "open"]) : t("nic otevřeného", "nothing open")}{counts.all > counts.open ? ` · ${plural(counts.all - counts.open, ["vyřešený", "vyřešené", "vyřešených"], ["resolved", "resolved"])}` : ""}</span></span>
+          <span className="ct-head" style={{ padding: 0 }} title={t("Otevřené komentáře, návrhy a zvýraznění stránky; vyřešené ukáže ✓", "Open comments, suggestions and highlights of the page; ✓ shows the resolved ones")}>{t("Revize", "Review")}</span>
           <span className="grow" />
-          <span className="bk-filter-colors">{COLORS.map((c) => <button key={c} type="button" className={`bk-dot bk-c-${c}${only === c ? " on" : ""}`} title={t(`Jen ${labelOf(labels, c)}`, `Only ${labelOf(labels, c)}`)} aria-pressed={only === c} onClick={() => setOnly(only === c ? null : c)} />)}</span>
+          <span className="bk-filter-colors">{COLORS.map((c) => <button key={c} type="button" className={`bk-dot bk-c-${c}${only === c ? " on" : ""}`} title={t(`Jen ${labelOf(labels, c)} zvýraznění`, `Only ${labelOf(labels, c)} highlights`)} aria-pressed={only === c} onClick={() => setOnly(only === c ? null : c)} />)}</span>
           <button type="button" className={`icon${showResolved ? " on" : ""}`} title={showResolved ? t("Skrýt vyřešené", "Hide resolved") : t("Ukázat i vyřešené", "Show resolved too")} aria-pressed={showResolved} onClick={() => setShowResolved(!showResolved)}><Ico name="check" /></button>
           <button type="button" className="icon" title={t("Sbalit panel revize", "Collapse the review panel")} onClick={() => fold(true)}><Ico name="chevR" /></button>
+          <span className="mute bk-margin-count">{counts.open ? plural(counts.open, ["otevřený", "otevřené", "otevřených"], ["open", "open"]) : t("nic otevřeného", "nothing open")}{counts.all > counts.open ? ` · ${plural(counts.all - counts.open, ["vyřešený", "vyřešené", "vyřešených"], ["resolved", "resolved"])}` : ""}</span>
         </div>
         {!items.length && !draft && <p className="mute bk-margin-empty">{t("Označte text v náhledu sekce a přidejte komentář, barvu nebo návrh úpravy.", "Select text in a section preview to add a comment, a colour or a suggested edit.")}</p>}
         {orphans.length > 0 && (
@@ -362,7 +373,7 @@ function Card({ a, dir, labels, top, active, setActive, onAsk, orphan = false, m
       onMouseEnter={() => setActive(a.id)} onClick={() => setActive(a.id)}>
       <div className="bk-card-head">
         {a.color ? <span className={`bk-dot bk-c-${a.color} sm`} title={labelOf(labels, a.color)} /> : <Ico name={a.kind === "suggestion" ? "file" : "comment"} />}
-        <span className="bk-kind">{a.kind === "highlight" && a.color ? labelOf(labels, a.color) : KIND[a.kind]}{a.origin?.bookThreadId ? " · uuBookKit" : ""}{a.byAgent ? " · Agent" : ""}</span>
+        <span className="bk-kind">{KIND[a.kind]}{a.origin?.bookThreadId ? " · uuBookKit" : ""}{a.byAgent ? " · Agent" : ""}</span>
         {!isOpen(a) && <span className="mute"> · {STATUS[a.status]}</span>}
         <span className="grow" />
         <button type="button" className="icon sm bk-del" title={t("Smazat", "Delete")} onClick={(e) => { e.stopPropagation(); if (a.thread.length < 2 || window.confirm(t("Smazat i s odpověďmi?", "Delete with its replies?"))) run(call("annotations:remove", dir, a.id)); }}><Ico name="trash" /></button>
@@ -418,7 +429,7 @@ const checkOf = (a) => {
   for (const [k, m] of Object.entries(MARKS)) if (body.trimStart().startsWith(m)) return k;
   return a.byAgent && a.kind === "suggestion" ? "language" : "";
 };
-const MODES = () => [["report", t("Report", "Report")], ["language", t("Jazyková kontrola", "Language review")], ["citation", t("Citace", "Citations")], ["fact", t("Věcná revize", "Fact review")], ["persona", t("Test personou", "Persona test")]];
+const MODES = () => [["report", t("Report", "Report")], ["consistency", t("Konzistence", "Consistency")], ["language", t("Jazyková kontrola", "Language review")], ["citation", t("Citace", "Citations")], ["fact", t("Věcná revize", "Fact review")], ["persona", t("Test personou", "Persona test")]];
 
 function Meter({ label, value, total, sub, tone = "" }) {
   const pct = total ? Math.round((value / total) * 100) : 0;
@@ -435,7 +446,71 @@ function Meter({ label, value, total, sub, tone = "" }) {
  * The review of the book, as Kontrola in uuCourseKit Studio: Report (the state of the review, the pages by chapters with their
  * comments) and a tab for each check of the agent (language, citations, facts, persona) with its run and its findings.
  */
-export function ReviewPanel({ ann, pages, lang, onOpen, states = {}, onAskAll = null, shareCard = null, onBookReview = null, onBookCitationCheck = null, onBookFactCheck = null, onBookPersonaCheck = null, personas = null, onPersonas = null }) {
+/**
+ * The facts of the book (factRegister.mjs): what the agent recorded for every page, the subjects with two values, the facts a page no
+ * longer states. One value of every fact in the whole book: the agent keeps to them when it writes and the app checks it after it.
+ */
+export function FactsCard({ dir, lang, nameOf, onOpen, onRecord = null, onFix = null }) {
+  const [data, setData] = useState(null);
+  const [all, setAll] = useState(false);
+  const toast = useToast();
+  const load = useCallback(() => call("facts:list", dir, lang).then(setData, () => setData({ facts: [], conflicts: [] })), [dir, lang]);
+  useEffect(() => { load(); const a = on("facts:changed", (e) => { if (e.dir === dir) load(); }), b = on("book:changed", (e) => { if (e.dir === dir) load(); }); return () => { a(); b(); }; }, [load]);
+  if (!data) return null;
+  const { facts, conflicts } = data;
+  const stale = facts.filter((f) => f.stale || f.gone);
+  const remove = (ids) => call("facts:remove", dir, ids).catch((e) => toast(e.message, { err: true }));
+  const byPage = new Map();
+  for (const f of facts) { if (!byPage.has(f.page)) byPage.set(f.page, []); byPage.get(f.page).push(f); }
+  const groups = [...byPage.entries()];
+  const shown = all ? groups : groups.slice(0, 6);
+  const pageLink = (code) => <button type="button" className="link" onClick={() => onOpen(code)}>{nameOf[code] ?? code}</button>;
+  return (
+    <section className="cv-card fc-card">
+      <div className="rr-head">
+        <h3 className="od-h">{t("Fakta knihy", "Facts of the book")}</h3>
+        <span className="mute fc-n">{facts.length ? plural(facts.length, ["fakt", "fakta", "faktů"], ["fact", "facts"]) : ""}</span>
+        <span className="grow" />
+        {onRecord && <button type="button" className="secondary" onClick={onRecord} title={t("Agent projde stránky a zapíše jejich klíčová fakta; knihu nemění", "The agent goes through the pages and records their key facts; it does not change the book")}><Ico name="sparkle" /> {facts.length ? t("Doplnit fakta z knihy", "Add facts from the book") : t("Zapsat fakta z knihy", "Record facts from the book")}</button>}
+      </div>
+      <p className="mute fc-intro">{t("Klíčová čísla, výchozí hodnoty, verze norem, limity a názvy, které kniha uvádí, každé se stránkou, kde stojí. Každý fakt má v celé knize jednu hodnotu: agent se jich drží při psaní, a když napíše jinou hodnotu, aplikace to po jeho tahu najde a pošle mu to k opravě.", "The key numbers, defaults, versions of standards, limits and names the book states, each with the page it stands on. Every fact has one value in the whole book: the agent keeps to them when it writes, and when it writes another value the app finds it after its request and sends it back to be fixed.")}</p>
+      {conflicts.length > 0 && (
+        <div className="cv-card cv-warn fc-conf">
+          <b>{plural(conflicts.length, ["rozpor", "rozpory", "rozporů"], ["contradiction", "contradictions"])}</b>
+          <ul>
+            {conflicts.map((c) => (
+              <li key={c.subject}>
+                <span className="fc-subj">{c.subject}</span>: {c.values.map((v, i) => <span key={i}>{i > 0 && <span className="mute"> × </span>}<b className="fc-val">{v.value}</b> <span className="mute">({v.pages.map((p, j) => <span key={p}>{j > 0 && ", "}{pageLink(p)}</span>)})</span></span>)}
+              </li>
+            ))}
+          </ul>
+          {onFix && <button type="button" className="secondary" onClick={() => onFix(conflicts)}><Ico name="sparkle" /> {t("Sjednotit s agentem", "Unify with the agent")}</button>}
+        </div>
+      )}
+      {stale.length > 0 && <p className="fc-stale"><Ico name="alert" /> {t(`${plural(stale.length, ["fakt už stránka neuvádí", "fakta už stránky neuvádějí", "faktů už stránky neuvádějí"], ["fact is no longer on its page", "facts are no longer on their pages"])} (označené níže). Upravte je, nebo je odeberte.`, `${plural(stale.length, ["fakt už stránka neuvádí", "fakta už stránky neuvádějí", "faktů už stránky neuvádějí"], ["fact is no longer on its page", "facts are no longer on their pages"])} (marked below). Change or remove them.`)}</p>}
+      {!facts.length ? <p className="mute">{t("Zatím žádná fakta. Agent je zapisuje, když píše stránky; pro hotovou knihu použijte „Zapsat fakta z knihy“.", "No facts yet. The agent records them when it writes pages; for a finished book use “Record facts from the book”.")}</p> : (
+        <div className="fc-pages">
+          {shown.map(([code, list]) => (
+            <div key={code} className="fc-page">
+              <div className="fc-ph">{pageLink(code)}{list.some((f) => f.gone) && <span className="mute"> · {t("stránka už v knize není", "the page is no longer in the book")}</span>}</div>
+              {list.map((f) => (
+                <div key={f.id} className={`fc-row${f.stale || f.gone ? " stale" : ""}`} title={f.statement || ""}>
+                  <span className="fc-subj">{f.subject}</span>
+                  <b className="fc-val">{f.value}</b>
+                  <span className="mute fc-flag">{f.gone ? "" : f.stale ? t("stránka to už neuvádí", "no longer on the page") : ""}</span>
+                  <button type="button" className="fc-del" title={t("Odebrat z rejstříku", "Remove from the register")} onClick={() => remove([f.id])}><Ico name="cross" /></button>
+                </div>
+              ))}
+            </div>
+          ))}
+          {groups.length > 6 && <button type="button" className="link" onClick={() => setAll(!all)}>{all ? t("Méně", "Less") : t(`Všechny stránky (${groups.length})`, `All pages (${groups.length})`)}</button>}
+        </div>
+      )}
+    </section>
+  );
+}
+
+export function ReviewPanel({ ann, pages, lang, onOpen, states = {}, onAskAll = null, shareCard = null, onBookReview = null, onBookCitationCheck = null, onBookFactCheck = null, onBookPersonaCheck = null, personas = null, onPersonas = null, factsCard = null, consistency = null }) {
   const [mode, setMode] = useState("report");
   const [status, setStatus] = useState("open");
   const [kind, setKind] = useState("");
@@ -510,7 +585,7 @@ export function ReviewPanel({ ann, pages, lang, onOpen, states = {}, onAskAll = 
     <div className="bk-review">
       <div className="sw au-tabs" role="tablist" aria-label={t("Kontroly knihy", "Checks of the book")}>
         {MODES().map(([id, l]) => {
-          const n = id === "report" ? 0 : ann.items.filter((a) => isOpen(a) && checkOf(a) === id).length;
+          const n = id === "report" ? 0 : id === "consistency" ? consistency?.rep?.count ?? 0 : ann.items.filter((a) => isOpen(a) && checkOf(a) === id).length;
           return <button key={id} type="button" role="tab" aria-selected={mode === id} className={mode === id ? "on" : ""} onClick={() => setMode(id)}>{l}{n > 0 && <span className="cv-tab-n">{n}</span>}</button>;
         })}
       </div>
@@ -537,9 +612,9 @@ export function ReviewPanel({ ann, pages, lang, onOpen, states = {}, onAskAll = 
           </div>
           {shareCard}
         </section>
-      ) : (run[mode] || <p className="mute">{t("Tuto kontrolu teď spustit nejde: potřebuje agenta (Claude Code nebo Codex) a právo upravovat knihu.", "This check cannot run now: it needs the agent (Claude Code or Codex) and the right to edit the book.")}</p>)}
+      ) : mode === "consistency" ? (consistency ? <ConsistencyPanel {...consistency} onOpen={(c) => onOpen(c)} onFacts={() => setMode("fact")} /> : null) : mode === "fact" && factsCard ? <>{run.fact}{factsCard}</> : (run[mode] || <p className="mute">{t("Tuto kontrolu teď spustit nejde: potřebuje agenta (Claude Code nebo Codex) a právo upravovat knihu.", "This check cannot run now: it needs the agent (Claude Code or Codex) and the right to edit the book.")}</p>)}
 
-      <section className="cv-card">
+      {mode !== "consistency" && <section className="cv-card">
         <div className="au-fhead">
           <b className="au-ftitle">{mode === "report" ? t("Stránky", "Pages") : t(`Nálezy: ${modeTitle}`, `Findings: ${modeTitle}`)}</b>
           <div className="fchips" role="group" aria-label={t("Stav", "State")}>
@@ -577,7 +652,7 @@ export function ReviewPanel({ ann, pages, lang, onOpen, states = {}, onAskAll = 
             })}
           </div>
         ))}
-      </section>
+      </section>}
     </div>
   );
 }

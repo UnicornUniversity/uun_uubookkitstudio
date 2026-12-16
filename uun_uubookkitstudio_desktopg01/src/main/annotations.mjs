@@ -15,13 +15,13 @@ import { projectUu5, reanchor, makeAnchor, sentenceAround, fingerprint, locate }
 import { sectionObjects, findObject, targetOf, objectName } from "../renderer/src/sectionObjects.js";
 
 export const ANNOTATIONS_FILE = "annotations.json";
-/** The colours of highlights and what they mean unless the book says otherwise (`labels` of annotations.json). */
+/** The colours of highlights: highlighters with no meaning of their own (the reviewer picks any; what it is about is in the comment). */
 export const COLORS = {
-  yellow: { cs: "Ověřit", en: "Check" },
-  green: { cs: "V pořádku", en: "OK" },
-  red: { cs: "Přepsat", en: "Rewrite" },
-  blue: { cs: "Přeložit", en: "Translate" },
-  purple: { cs: "Doplnit", en: "Expand" },
+  yellow: { cs: "žlutá", en: "yellow" },
+  green: { cs: "zelená", en: "green" },
+  red: { cs: "červená", en: "red" },
+  blue: { cs: "modrá", en: "blue" },
+  purple: { cs: "fialová", en: "purple" },
 };
 
 const newId = () => randomBytes(4).toString("hex");
@@ -79,7 +79,7 @@ export function createAnnotations({ onChanged = () => {}, whoAmI = async () => (
     /** The annotations (of a page), the reviewed pages and the labels of colours. */
     async list(dir, { page = null } = {}) {
       const d = await readAnnotations(dir);
-      return { items: page ? d.items.filter((a) => a.page === page) : d.items, reviewed: d.reviewed, agentChecked: d.agentChecked ?? {}, labels: { ...Object.fromEntries(Object.entries(COLORS).map(([k, v]) => [k, v])), ...d.labels } };
+      return { items: page ? d.items.filter((a) => a.page === page) : d.items, reviewed: d.reviewed, agentChecked: d.agentChecked ?? {}, labels: { ...COLORS } }; // the names of the colours only: a colour means nothing (old meanings in d.labels are not shown)
     },
     /**
      * A new annotation: { kind, page, section, lang, anchor | quote, color?, label?, replacement?, body?, visibility?, agent? }.

@@ -22,7 +22,7 @@ export function factCheckRequest(pages, { web = true } = {}) {
     "   - Nepravda (not true): a statement that is false, a wrong number, unit, formula or definition, a wrong cause or consequence;",
     "   - Zastaralé (outdated): true once, not now — versions of standards and specifications, laws and regulations, limits, frequencies, products, prices, dates, recommended practice;",
     "   - Nepřesné (imprecise or misleading): an oversimplification that leads the reader to a wrong idea, a generalisation that does not hold, terms mixed up, an ambiguous statement;",
-    "   - Rozpor (contradiction): the page says something else than another page of the book or than the materials of the author (name the other place);",
+    "   - Rozpor (contradiction): the page says something else than another page of the book or than the materials of the author (name the other place); facts_list with the page gives the facts of the book it must agree with;",
     "   - Neověřitelné (unverifiable): a specific number, statistic or strong claim with no source where the reader needs one.",
     web
       ? "3. Verify against the materials of the author first (sources_search, source_read). For numbers, versions of standards, dates, laws and anything you are not sure of, search the web (WebSearch, WebFetch) and open the source; rely on primary sources (standards, specifications, official documentation, laws). Do not search for what you know for certain."
@@ -33,6 +33,27 @@ export function factCheckRequest(pages, { web = true } = {}) {
     "   Do not invent sources: give only addresses you actually opened. Skip findings that are already open annotations (annotations_list).",
     "4b. When a page is done (also with no findings) call page_checked (page, check fact).",
     `5. ${list.length > 1 ? "After every page say in one line how many statements you checked and how many findings it got; at the end" : "At the end"} give a short summary: the findings by kind, the most serious ones and the overall verdict (věcně v pořádku / drobné nepřesnosti / obsahuje chyby). Do not fix anything yourself: the author decides.`,
+  ].join("\n");
+}
+
+/** Record the facts of the pages in the register of the book (factRegister.mjs): `pages` = [{ code, name }]; the book is not changed. */
+export function factsRecordRequest(pages) {
+  const list = valid(pages);
+  if (!list.length) return "";
+  return [
+    `Record the key facts of ${pagesText(list)} in the register of the book with fact_record. Do NOT change the sections or anything else in the book.`,
+    "1. facts_list first: what is recorded already (record only what is missing; the same short subject as other pages use for the same thing).",
+    "2. For each page read it with page_get (text: true) and record its 3–10 key facts: numbers with units, default values, limits, versions of standards and specifications, dates, names of devices and products, definitions the rest of the book relies on. value = as the page gives it, statement = its sentence. Not every sentence.",
+    "3. A contradiction fact_record returns (another page gives another value): do not record it and do not change the text; list it at the end with both pages and values, so the author decides.",
+    `4. ${list.length > 1 ? "After every page say in one line how many facts you recorded; at the end" : "At the end"} give the count and all the contradictions you found.`,
+  ].join("\n");
+}
+
+/** Settle the subjects with two values (`conflicts` from facts:list): the agent picks the right value, fixes the pages and the register. */
+export function factsFixRequest(conflicts, nameOf = {}) {
+  return [
+    "The register of the book has facts with two values. For each: decide which value is right (the materials of the author, the rules of the book, primary sources; ask me when you cannot tell), fix the pages that give the other value (section_update) and record the right value with fact_record supersede: true. Change nothing else.",
+    ...conflicts.map((c) => `- "${c.subject}": ${c.values.map((v) => `${v.value} (${v.pages.map((p) => `${p} „${nameOf[p] ?? p}“`).join(", ")})`).join(" vs ")}`),
   ].join("\n");
 }
 

@@ -44,6 +44,7 @@ const toolLabels = () => ({
   template_from_link: t("Vytvářím šablonu ze vzoru", "Making a template from the model"), template_from_page: t("Ukládám stránku jako šablonu", "Keeping a page as a template"),
   look_list: t("Čtu vzorové knihy", "Reading the sample books"), look_get: t("Procházím vzhled vzorové knihy", "Going through the look of the sample book"), look_page: t("Čtu stránku vzorové knihy", "Reading a page of the sample book"),
   template_create: t("Ukládám novou šablonu vzhledu", "Saving a new look template"), template_update: t("Upravuji šablonu vzhledu", "Updating a look template"),
+  facts_list: t("Čtu fakta knihy", "Reading the facts of the book"), fact_record: t("Zapisuji fakta stránky", "Recording the facts of the page"), fact_remove: t("Odebírám fakta z rejstříku", "Removing facts from the register"),
   style_profile: t("Čtu vzhled knihy", "Reading the look of the book"), style_usage: t("Zjišťuji, jak to kniha píše jinde", "Checking how the book writes it elsewhere"), style_rule_set: t("Měním pravidlo vzhledu", "Changing a rule of the look"), page_makeup: t("Zjišťuji, z čeho se skládají stránky knihy", "Checking what the pages of the book are made of"),
   pictures_find: t("Hledám obrázky na stránce", "Looking for pictures on a page"), picture_download: t("Stahuji obrázek", "Downloading a picture"),
 });

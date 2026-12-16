@@ -14,17 +14,15 @@ import { readModel, readRemote, writeRemote, writeEntity } from "../bookStore.mj
 import { checkEdit } from "../uu5String.mjs";
 import { insertCommentPoint, textToUu5 } from "../../renderer/src/anchors.js";
 import { objectName } from "../../renderer/src/sectionObjects.js";
-import { COLORS } from "../annotations.mjs";
 
 const isLocal = (c) => String(c ?? "").startsWith("local:");
 const SENDABLE = new Set(["comment", "task"]);
 const isSent = (m) => String(m.id).startsWith("bk-");
 const short = (s, n) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
-/** The first comment of a new thread: the quote, the colour and its meaning, the message. */
-export function firstComment(a, labels = {}) {
+/** The first comment of a new thread: the quote and the message (the colour of a highlight means nothing and is not sent). */
+export function firstComment(a) {
   const head = [`„${short(a.anchor?.exact ?? "", 300)}“`];
-  if (a.color) head.push(`[${labels[a.color]?.cs ?? labels[a.color] ?? COLORS[a.color]?.cs ?? a.color}]`);
   const m = a.thread[0];
   return textToUu5(`${head.join(" ")}\n\n${m.agent ? "Agent: " : ""}${m.body}`);
 }
@@ -65,7 +63,7 @@ export function planComments({ items, model, changed = [] }) {
  */
 export async function sendComments({ dir, client, plan, annotations, onProgress = () => {} }) {
   const out = { created: 0, replied: 0, closed: 0, failed: [] };
-  const { items, labels } = await annotations.list(dir);
+  const { items } = await annotations.list(dir);
   const byId = new Map(items.map((a) => [a.id, a]));
   const total = plan.create.length + plan.replies.length + plan.close.length;
   let n = 0;
@@ -90,7 +88,7 @@ export async function sendComments({ dir, client, plan, annotations, onProgress 
       await writeEntity(dir, key, next);
       const remote = await readRemote(dir);
       if (remote) { remote.entities[key] = baseEntry(key, next, { ...(remote.entities[key] ?? {}), rev: (rs.sys?.rev ?? 0) + 1 }); await writeRemote(dir, remote); }
-      const t = await client.createCommentThread({ page: a.page, commentPoint: point, content: firstComment(a, labels), name: short(a.anchor.exact.replace(/\s+/g, " "), 250), type: a.kind === "task" ? "todo" : "comment", personal: false });
+      const t = await client.createCommentThread({ page: a.page, commentPoint: point, content: firstComment(a), name: short(a.anchor.exact.replace(/\s+/g, " "), 250), type: a.kind === "task" ? "todo" : "comment", personal: false });
       const threadId = t.id ?? t.commentThread?.id;
       const messages = {};
       const firstId = t.commentList?.[0]?.id;

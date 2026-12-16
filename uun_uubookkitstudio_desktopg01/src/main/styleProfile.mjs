@@ -23,7 +23,7 @@ const CLOSE_AT = /<\/([A-Z]\w*(?:\.\w+)+)\s*>/y;
 const NAME_AT = /[A-Za-z_][\w.:-]*/y;
 const unescape1 = (v) => v.replace(/\\(["'\\])/g, "$1"); // one level of a nested uu5string
 
-/** The attributes of the tag that starts at `i` (just after its name): → { attrs: [[name, raw]], end, selfClosing }. */
+/** The attributes of the tag that starts at `i` (just after its name): → { attrs: [[name, raw, start, end, quote]], end, selfClosing }. */
 function readAttrs(s, i) {
   const attrs = [];
   for (;;) {
@@ -34,22 +34,23 @@ function readAttrs(s, i) {
     NAME_AT.lastIndex = i;
     const m = NAME_AT.exec(s);
     if (!m) { i++; continue; }
+    const at = i;
     i = NAME_AT.lastIndex;
     let j = i;
     while (j < s.length && /\s/.test(s[j])) j++;
-    if (s[j] !== "=") { attrs.push([m[0], "true"]); continue; }
+    if (s[j] !== "=") { attrs.push([m[0], "true", at, i, null]); continue; }
     j++;
     while (j < s.length && /\s/.test(s[j])) j++;
     const q = s[j];
     if (q === '"' || q === "'") {
       let k = j + 1;
       while (k < s.length && s[k] !== q) k += s[k] === "\\" ? 2 : 1;
-      attrs.push([m[0], s.slice(j + 1, k)]);
+      attrs.push([m[0], s.slice(j + 1, k), at, k + 1, q]);
       i = k + 1;
     } else {
       let k = j;
       while (k < s.length && !/[\s>]/.test(s[k]) && !(s[k] === "/" && s[k + 1] === ">")) k++;
-      attrs.push([m[0], s.slice(j, k)]);
+      attrs.push([m[0], s.slice(j, k), at, k, ""]);
       i = k;
     }
   }
@@ -95,6 +96,61 @@ export function usesOf(text) {
   const out = [];
   walk(String(text ?? ""), out, {});
   return out;
+}
+
+const escape1 = (v) => v.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+/** An attribute as written: a true flag bare (headerSeparator), a value in double quotes. */
+const attrText = (prop, value) => (value === "true" ? prop : `${prop}="${String(value).replace(/"/g, "&quot;")}"`);
+
+/** Rewrite the props of components walked as `walk` does: `edits` = Map(key "tag" | "tag@depth" → [{ prop, value }]), value null removes. */
+function rewrite(s, edits, depth) {
+  let out = "", last = 0, i = 0;
+  while ((i = s.indexOf("<", i)) >= 0) {
+    CLOSE_AT.lastIndex = i;
+    const c = CLOSE_AT.exec(s);
+    if (c) { if (!IGNORE.test(c[1])) depth[c[1]] = Math.max(0, (depth[c[1]] ?? 0) - 1); i = CLOSE_AT.lastIndex; continue; }
+    OPEN_AT.lastIndex = i;
+    const o = OPEN_AT.exec(s);
+    if (!o) { i++; continue; }
+    const tag = o[1], r = readAttrs(s, OPEN_AT.lastIndex);
+    const pieces = []; // [from, to, text] within s
+    if (!IGNORE.test(tag)) {
+      const d = depth[tag] ?? 0;
+      for (const { prop, value } of edits.get(d ? `${tag}@${d}` : tag) ?? []) {
+        const a = r.attrs.find((x) => x[0] === prop);
+        if (value == null) { if (a) { let from = a[2]; while (from > 0 && /\s/.test(s[from - 1])) from--; pieces.push([from, a[3], ""]); } }
+        else if (a) { if (unescape1(a[1]).trim() !== value) pieces.push([a[2], a[3], attrText(prop, value)]); }
+        else { const at = r.selfClosing ? r.end - 2 : r.end - 1; let k = at; while (k > 0 && /\s/.test(s[k - 1])) k--; pieces.push([k, k, ` ${attrText(prop, value)}`]); }
+      }
+      if (!r.selfClosing) depth[tag] = d + 1;
+    }
+    // the rich text of a component: rewritten in place, written back only when it escapes back to the same text
+    for (const [, raw, from, to, q] of r.attrs) {
+      if (q !== '"' || !/<uu5string\s*\/>/i.test(raw) || escape1(unescape1(raw)) !== raw) { if (/<uu5string\s*\/>/i.test(raw)) walk(unescape1(raw), [], depth); continue; }
+      const inner = unescape1(raw), next = rewrite(inner, edits, depth);
+      if (next !== inner) { const name = s.slice(from, s.indexOf("=", from)); pieces.push([from, to, `${name}="${escape1(next)}"`]); }
+    }
+    if (pieces.length) {
+      pieces.sort((a, b) => a[0] - b[0]);
+      out += s.slice(last, i);
+      let k = i;
+      for (const [from, to, txt] of pieces) { out += s.slice(k, from) + txt; k = to; }
+      out += s.slice(k, r.end);
+      last = r.end;
+    }
+    i = r.end;
+  }
+  return last ? out + s.slice(last) : s;
+}
+
+/**
+ * Set or remove props of the components of a uu5string (every language, nested uu5strings included): `edits` = [{ key, prop, value }]
+ * where key is "tag" or "tag@depth" (a nested one) and value null removes the prop. → the new uu5string (the same when nothing changed).
+ */
+export function rewriteProps(text, edits) {
+  const map = new Map();
+  for (const e of edits) { if (!map.has(e.key)) map.set(e.key, []); map.get(e.key).push({ prop: e.prop, value: e.value }); }
+  return rewrite(String(text ?? ""), map, {});
 }
 
 /** The outer component of a section (what the section is), "text" for plain rich text, null for an empty one. */
@@ -234,7 +290,9 @@ export function lintSection(text, stats, rules, { min = MIN_USES } = {}) {
   const o = rules.find((r) => r.kind === "outer" && r.status !== "off");
   const mine = outerOf(text);
   const sameFamily = o && mine && OLD(o.value) && !OLD(mine) && lastOf(o.value) === lastOf(mine);
-  if (o && mine && mine !== o.value && !sameFamily) hit("outer", { rule: o.label, expected: o.value, found: mine, book: o.total ? `${o.count} of ${o.total} sections` : "confirmed", confirmed: o.status === "confirmed" });
+  // a kind of section the book has again and again (the row of cards of every chapter, the contents at its end) is no deviation
+  const recurring = mine && (stats.outer[mine] ?? 0) >= 3 && o?.status !== "confirmed";
+  if (o && mine && mine !== o.value && !sameFamily && !recurring) hit("outer", { rule: o.label, expected: o.value, found: mine, book: o.total ? `${o.count} of ${o.total} sections` : "confirmed", confirmed: o.status === "confirmed" });
   return [...found.values()];
 }
 
@@ -292,6 +350,8 @@ export async function styleProfileOf(dir, model, lang) {
 const PLAIN = /^(Block|P|Text|Div|Span|Strong|Em|B|I|U|Br|Header|Caption|Item|Column|Image|Table|InfoBlock|Diagram|Code|Link|Section|Li|Ul|Ol|Icon|Layout|Lsi|Math|Badge|Tooltip|Paragraph|RichText|Pre|Blockquote|Hr|Sup|Sub|Mark|Abbr)$/;
 export const PART_SHARE = 0.6;
 export const levelOf = (indent) => Math.min(2, Math.max(0, indent ?? 0));
+/** The pages of the book's own kind (sources, index, glossary, contents, appendices): never held to the make-up of the chapters. */
+export const SPECIAL_PAGE = /^\s*(zdroje|zdroje a literatura|použité zdroje|literatura|seznam literatury|bibliografie|sources|references|bibliography|literature|rejstřík|index|glosář|slovník( pojmů)?|glossary|obsah|contents?|table of contents|přílohy?|appendix|appendices)\s*$/i;
 
 /** The part of a section: { kind, outer, markers } (kind = outer + markers by their last name, e.g. "Row+Card+Rating"), null when empty. */
 export function partOf(text) {
@@ -330,7 +390,7 @@ const where = (i, n) => (i === 0 ? "start" : i === n - 1 ? "end" : "middle");
  * the level has fewer than 2 built pages. `pages` = the pages of the level that belong to the make-up (not a page of another kind, as
  * an index or the sources) with what they miss: [{ code, name, missing: [kind | "perex"] }].
  */
-export function levelPattern(pages, level, { model: chosen = null, skip = [], share = PART_SHARE } = {}) {
+export function levelPattern(pages, level, { model: chosen = null, skip = [], share = PART_SHARE, include = [] } = {}) {
   const all = pages.filter((p) => p.level === level);
   const built = all.filter((p) => p.parts.length >= 2);
   if (built.length < 2) return null;
@@ -359,7 +419,8 @@ export function levelPattern(pages, level, { model: chosen = null, skip = [], sh
   // a page of another kind (built, but without any of the parts: an index, the sources) is not held to the make-up
   // a thin page (a new or unfinished one) belongs to it when what it has is of the make-up; the pages the author set apart do not
   const kinds = new Set(slots.map((x) => x.kind));
-  const own = all.filter((p) => !skip.includes(p.code) && (p.parts.length < 2 ? p.parts.every((x) => kinds.has(x.kind)) : !marks.length || marks.some((k) => has(p, k))));
+  // a page the agent has just made (`include`) is held to it when it has anything of it (a new chapter of text sections only)
+  const own = all.filter((p) => !skip.includes(p.code) && !SPECIAL_PAGE.test(p.name ?? "") && ((include.includes(p.code) && p.parts.some((x) => kinds.has(x.kind))) || (p.parts.length < 2 ? p.parts.every((x) => kinds.has(x.kind)) : !marks.length || marks.some((k) => has(p, k)))));
   let modelPage = chosen ? all.find((p) => p.code === chosen) : null;
   if (!modelPage) {
     const full = built.filter((p) => !missingOf(p).length && own.includes(p));
@@ -401,11 +462,11 @@ const LEVEL_NAME = ["chapter (a page at the top level)", "subpage of a chapter",
  * What a page lacks against the make-up of its level: null when nothing (or no make-up), else { level, missing, model, … , parts } with
  * `parts` = the uu5strings of the missing parts on the model page (`withModel`), to build them the same way.
  */
-export function pageGaps(model, lang, code, { pageModels = {}, pageSkip = [], withModel = true } = {}) {
+export function pageGaps(model, lang, code, { pageModels = {}, pageSkip = [], withModel = true, isNew = false } = {}) {
   const pages = pagesOf(model, lang);
   const me = pages.find((p) => p.code === code);
   if (!me) return null;
-  const pat = levelPattern(pages, me.level, { model: pageModels[me.level] ?? null, skip: pageSkip });
+  const pat = levelPattern(pages, me.level, { model: pageModels[me.level] ?? null, skip: pageSkip, include: isNew ? [code] : [] });
   const gap = pat?.pages.find((p) => p.code === code);
   if (!pat || !gap) return null;
   const mp = pages.find((p) => p.code === pat.model);

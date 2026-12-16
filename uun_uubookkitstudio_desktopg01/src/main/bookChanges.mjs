@@ -11,7 +11,7 @@ import { readModel, writeEntity } from "./bookStore.mjs";
 const LABELS = {
   setBookLanguages: "Jazyky knihy",
   addPage: "Nová stránka", updatePage: "Úprava stránky", movePage: "Přesun stránky", indentPage: "Odsazení stránky", setVisible: "Viditelnost stránek",
-  setStates: "Stav stránek", removePage: "Odebrání stránky", addSection: "Nová sekce", updateSection: "Úprava sekce", moveSection: "Přesun sekce", removeSection: "Odebrání sekce",
+  setStates: "Stav stránek", removePage: "Odebrání stránky", addSection: "Nová sekce", updateSection: "Úprava sekce", moveSection: "Přesun sekce", removeSection: "Odebrání sekce", updateSections: "Sjednocení vzhledu",
 };
 
 /** `whoAmI()` → { name, uuIdentity } of the signed-in author; `onChanged({ dir, keys })` tells the window. */

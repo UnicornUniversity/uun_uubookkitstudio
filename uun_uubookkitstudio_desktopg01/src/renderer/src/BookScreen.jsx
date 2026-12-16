@@ -20,13 +20,14 @@ import PublishPanel, { CommentsToBook } from "./PublishPanel.jsx";
 import TranslationPanel from "./TranslationPanel.jsx";
 import BookReader from "./BookReader.jsx";
 import { BookRefsProvider } from "./BookRefsUi.jsx";
-import { useAnnotations, ReviewPanel, askText, isOpen } from "./Review.jsx";
+import { useAnnotations, ReviewPanel, FactsCard, askText, isOpen } from "./Review.jsx";
 import { citationCheckRequest } from "./citationCheck.js";
-import { factCheckRequest, personaCheckRequest } from "./reviewChecks.js";
+import { factCheckRequest, personaCheckRequest, factsRecordRequest, factsFixRequest } from "./reviewChecks.js";
 import BookOverview from "./BookOverview.jsx";
 import { ShareCard, ShareOffer } from "./ShareData.jsx";
 import { HandOverCard, TakeOffer } from "./ChangePack.jsx";
 import BookStructureView from "./BookStructureView.jsx";
+import { useConsistency, pageIssueText } from "./Consistency.jsx";
 import BookGraphics from "./BookGraphics.jsx";
 import BookStates from "./BookStates.jsx";
 import BookHistory from "./BookHistory.jsx";
@@ -164,6 +165,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
   const languages = book?.book?.languages ?? [];
   // the editing language: the editors, the preview and the agent work in it (the primary language unless the author picks another)
   const lang = editLang && languages.includes(editLang) ? editLang : book?.book?.primaryLanguage ?? languages[0] ?? "en";
+  const cons = useConsistency(dir, lang); // the consistency of the book (Revize → Konzistence, the marks in the tree)
   const pickLang = (l) => { setEditLang(l); try { localStorage.setItem(`bkstudio.lang:${dir}`, l); } catch { /* per viewer */ } };
   const name = lsiText(book?.book?.name, lang) || project.name;
   const pulled = Boolean(book?.remote);
@@ -291,6 +293,9 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     openChat();
     setSendReq({ n: Date.now(), text: personaCheckRequest(list, persona), display: list.length === 1 ? t(`Kontrola personou (${who}): „${list[0].name}“`, `Persona check (${who}): “${list[0].name}”`) : t(`Kontrola personou (${who}): ${list.length} stránek`, `Persona check (${who}): ${list.length} pages`) });
   };
+  /** The register of the facts (factRegister.mjs): the agent records the facts of the pages, or settles a fact with two values. */
+  const recordFacts = () => { const list = bookPages(); if (!list.length) return; openChat(); setSendReq({ n: Date.now(), text: factsRecordRequest(list), display: t(`Zapsat fakta knihy (${list.length} stránek)`, `Record the facts of the book (${list.length} pages)`) }); };
+  const fixFacts = (conflicts) => { openChat(); setSendReq({ n: Date.now(), text: factsFixRequest(conflicts, Object.fromEntries((book?.pages ?? []).map((p) => [p.code, lsiText(p.name, lang) || p.code]))), display: t(`Sjednotit rozporná fakta (${conflicts.length})`, `Settle contradicting facts (${conflicts.length})`) }); };
   const bookPages = () => (book?.pages ?? []).filter((p) => p.sections > 0).map((p) => ({ code: p.code, name: lsiText(p.name, lang) || p.code }));
   const review = { items: ann.items, labels: ann.labels, reviewed: ann.reviewed, focus, onAsk: askAgent, onLanguageReview: languageReview, onCitationCheck: pageCitationCheck, onFactCheck: (code, name) => factCheck([{ code, name }]), onPersonaCheck: (code, name) => personaCheck([{ code, name }]), persona: personas.list.find((p) => p.id === personas.active)?.name ?? null, wide, onWide: setWide };
 
@@ -384,6 +389,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
             <span className="ct-label">{lsiText(p.name, lang) || p.code}</span>
             {!p.visible && <Ico name="hidden" />}
             {Object.keys(notes).some((k) => k === `page/${p.code}` || k.startsWith(`section/${p.code}/`)) && <span className="ct-note" title={t("Má komentář pro agenta (pošle se s příští zprávou)", "Has a comment for the agent (sent with the next message)")}><Ico name="comment" /></span>}
+            {cons?.pages?.[p.code] && <span className="ct-cons" title={t(`Nejednotné s knihou: ${pageIssueText(cons.pages[p.code])} (Revize → Konzistence)`, `Inconsistent with the book: ${pageIssueText(cons.pages[p.code])} (Review → Consistency)`)}><Ico name="layers" /></span>}
             {ann.reviewed?.[p.code] && <span className="ct-reviewed" title={t("Zrevidováno", "Reviewed")}><Ico name="check" /></span>}
             {openByPage[p.code] ? <span className="ct-ann" title={t(`Otevřené komentáře: ${openByPage[p.code]}`, `Open comments: ${openByPage[p.code]}`)}>{openByPage[p.code]}</span> : <span className="ct-n">{p.sections}</span>}
           </button>
@@ -424,7 +430,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     if (!pulled && view !== "sources") return <div className="cv-card">{t("Kniha zatím není stažená. Přihlaste se do Plus4U a stáhněte ji tlačítkem „Stáhnout knihu“. Uloží se do počítače a můžete s ní pracovat offline.", "The book isn’t downloaded yet. Sign in to Plus4U and download it with the “Download book” button. It’s saved to your computer and you can work with it offline.")}</div>;
     switch (view) {
       case "overview": return <BookOverview dir={dir} book={book} lang={lang} ann={ann} onOpenPage={openPage} onOpenView={setView} />;
-      case "structure": return <BookStructureView book={book} lang={lang} mutate={rights.edit ? mutate : null} onOpenPage={openPage} />;
+      case "structure": return <BookStructureView book={book} lang={lang} mutate={rights.edit ? mutate : null} onOpenPage={openPage} issues={cons?.pages ?? null} />;
       case "graphics": return <BookGraphics dir={dir} book={book} lang={lang} page={current} onOpenPage={openPage} onAsk={ask} onLookFromBooks={hasAgent && rights.agent ? () => { setReading(null); setRulesScope({ scope: null, look: true, n: Date.now() }); setView("rules"); } : null} canPublish={rights.publish} mutate={rights.edit ? mutate : null} />;
       case "states": return <BookStates book={book} lang={lang} onSetState={async (codes, state) => Boolean(await mutate("setStates", codes, state))} onOpenPage={openPage} />;
       case "history": return <BookHistory dir={dir} lang={lang} onOpenPage={openPage} onChanged={() => { load(); setRev((x) => x + 1); }} />;
@@ -436,7 +442,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
       } : undefined} />;
       case "translation": return <TranslationPanel dir={dir} signedIn={Boolean(account?.signedIn)} mutate={mutate} onTranslate={hasAgent && rights.agent ? translate : null} onOpenPage={openPage} />;
       case "publish": return <PublishPanel key={`pub:${dir}`} dir={dir} lang={lang} onOpenPage={openPage} shareCard={<><HandOverCard dir={dir} revision={`${rev}:${changes}`} /><ShareCard dir={dir} revision={`${rev}:${ann.items.length}`} onChanged={() => ann.reload()} /></>} onDone={(r) => { load(); setRev((x) => x + 1); if (r.remap && current && r.remap[current]) setCurrent(r.remap[current]); }} />;
-      case "review": return <><ReviewPanel ann={ann} states={pageStates} onAskAll={askAll} shareCard={<>{account?.signedIn && <ShareCard dir={dir} revision={`${rev}:${ann.items.length}`} onChanged={() => ann.reload()} />}<CommentsToBook dir={dir} signedIn={Boolean(account?.signedIn)} /></>} pages={book?.pages ?? []} lang={lang} onBookReview={hasAgent && rights.agent ? bookReview : null} onBookCitationCheck={hasAgent && rights.agent ? bookCitationCheck : null} onBookFactCheck={hasAgent && rights.agent ? () => factCheck(bookPages()) : null} onBookPersonaCheck={hasAgent && rights.agent ? (id) => personaCheck(bookPages(), id) : null} personas={personas} onPersonas={savePersonas} onOpen={(c, id) => { openPage(c); if (id) setFocus({ id, n: Date.now() }); }} /></>;
+      case "review": return <><ReviewPanel consistency={{ dir, lang, rep: cons, nameOf: Object.fromEntries((book?.pages ?? []).map((p) => [p.code, lsiText(p.name, lang) || p.code])), onAsk: hasAgent && rights.agent ? ask : null, canEdit: Boolean(rights.edit) }} factsCard={<FactsCard dir={dir} lang={lang} nameOf={Object.fromEntries((book?.pages ?? []).map((p) => [p.code, lsiText(p.name, lang) || p.code]))} onOpen={(c) => openPage(c)} onRecord={hasAgent && rights.agent ? recordFacts : null} onFix={hasAgent && rights.agent ? fixFacts : null} />} ann={ann} states={pageStates} onAskAll={askAll} shareCard={<>{account?.signedIn && <ShareCard dir={dir} revision={`${rev}:${ann.items.length}`} onChanged={() => ann.reload()} />}<CommentsToBook dir={dir} signedIn={Boolean(account?.signedIn)} /></>} pages={book?.pages ?? []} lang={lang} onBookReview={hasAgent && rights.agent ? bookReview : null} onBookCitationCheck={hasAgent && rights.agent ? bookCitationCheck : null} onBookFactCheck={hasAgent && rights.agent ? () => factCheck(bookPages()) : null} onBookPersonaCheck={hasAgent && rights.agent ? (id) => personaCheck(bookPages(), id) : null} personas={personas} onPersonas={savePersonas} onOpen={(c, id) => { openPage(c); if (id) setFocus({ id, n: Date.now() }); }} /></>;
       case "sources": return <SourcesPanel dir={dir} pages={book?.pages ?? []} lang={lang} onOpenPage={openPage} page={current} onAsk={ask} />;
       default: return current && pageOf[current] ? <PageView key={`${current}:${rev}`} dir={dir} code={current} lang={lang} book={book} mutate={mutate} review={rights.review ? review : null} readOnly={!rights.edit} onUnpublish={rights.publish ? setUnpub : null} /> : null;
     }

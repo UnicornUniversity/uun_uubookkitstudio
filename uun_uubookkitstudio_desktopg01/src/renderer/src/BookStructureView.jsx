@@ -10,6 +10,7 @@ import { Ico, Confirm } from "@uun/uustudio-ui/ui.jsx";
 import { usePlanDnd } from "@uun/uustudio-ui/PlanCanvas.jsx";
 import { StateDot, stateLabel } from "@uun/uustudio-ui/states.jsx";
 import { t as tr, plural } from "@uun/uustudio-ui/i18n.js";
+import { pageIssueText } from "./Consistency.jsx";
 
 const SECTIONS = [["sekce", "sekce", "sekcí"], ["section", "sections"]];
 const SUBPAGES = [["podstránka", "podstránky", "podstránek"], ["subpage", "subpages"]];
@@ -69,14 +70,19 @@ function Tools({ rows, r, mutate, lang, onRemove }) {
   );
 }
 
-/** The name of a page as a link with its state and hidden mark. */
+/** What each page has inconsistent with the book (consistency.mjs pages): its mark next to the name. */
+const Issues = React.createContext(null);
+
+/** The name of a page as a link with its state, hidden mark and the mark of what is inconsistent with the book. */
 function PageLink({ r, lang, onOpenPage }) {
   const name = lsiText(r.name, lang) || r.code;
+  const issue = React.useContext(Issues)?.[r.code];
   return (
     <>
       <StateDot state={r.state} />
       <button type="button" className={`link bsv-name${r.visible ? "" : " mute"}`} title={`${tr("Otevřít stránku", "Open the page")} · ${stateLabel(r.state ?? "initial")}${r.visible ? "" : tr(" · skrytá", " · hidden")}`} onClick={() => onOpenPage(r.code)}>{name}</button>
       {!r.visible && <span className="bsv-hidden" title={tr("Skrytá stránka", "Hidden page")}><Ico name="hidden" /></span>}
+      {issue && <span className="ct-cons" title={tr(`Nejednotné s knihou: ${pageIssueText(issue)} (Revize → Konzistence)`, `Inconsistent with the book: ${pageIssueText(issue)} (Review → Consistency)`)}><Ico name="layers" /></span>}
     </>
   );
 }
@@ -116,7 +122,7 @@ function PageCard({ rows, r, path, lang, mutate, onOpenPage, onRemove, dnd }) {
 }
 
 /** `book` = book:open; `mutate(op, ...args)` = book:mutate (null on failure); `onOpenPage(code)` opens a page. */
-export default function BookStructureView({ book, lang, mutate, onOpenPage }) {
+export default function BookStructureView({ book, lang, mutate, onOpenPage, issues = null }) {
   const rows = useMemo(() => outline(book?.pages ?? []), [book]);
   const chapters = rows.filter((r) => (r.indent ?? 0) === 0);
   const hidden = rows.filter((r) => !r.visible).length;
@@ -131,6 +137,7 @@ export default function BookStructureView({ book, lang, mutate, onOpenPage }) {
     return [under.length ? tr(`Smaže se i ${plural(under.length, ...SUBPAGES)}`, `Its ${plural(under.length, ...SUBPAGES)} go too`) : null, tr(`celkem ${plural(secs, ...SECTIONS)}`, `${plural(secs, ...SECTIONS)} in all`)].filter(Boolean).join(", ") + ". " + tr("Jde to vrátit přes Zpět (⌘Z); z uuBookKit se stránky odstraní až při publikaci.", "Undo (⌘Z) brings it back; the pages leave uuBookKit only when you publish.");
   };
   return (
+    <Issues.Provider value={issues}>
     <div className="sv bsv">
       <div className="sv-bar">
         <span className="mute">
@@ -163,5 +170,6 @@ export default function BookStructureView({ book, lang, mutate, onOpenPage }) {
         {!rows.length && <div className="pv-empty mute">{tr("Kniha zatím nemá strukturu. Přidejte první kapitolu, nebo požádejte agenta v režimu Plán o návrh.", "The book has no structure yet. Add the first chapter, or ask the agent in Plan mode to propose one.")}</div>}
       </div>
     </div>
+    </Issues.Provider>
   );
 }

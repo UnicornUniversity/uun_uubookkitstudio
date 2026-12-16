@@ -130,6 +130,12 @@ export function updateSection(model, page, code, content) {
   return code;
 }
 
+/** Several sections at once (one step of undo): [{ page, code, content }] — e.g. the look of the book unified (consistency.mjs). */
+export function updateSections(model, list) {
+  for (const x of list ?? []) updateSection(model, x.page, x.code, x.content);
+  return (list ?? []).length;
+}
+
 export function moveSection(model, page, code, index) {
   const list = pageOf(model, page).sectionOrderList, i = list.indexOf(code);
   if (i < 0) throw new Error(`The section ${code} is not on the page ${page}.`);
@@ -164,4 +170,4 @@ export function setBookTheme(model, theme) {
 }
 
 /** The changes the app (and later the agent through book-studio) may call by name. */
-export const MUTATIONS = { setBookLanguages, setBookTheme, addPage, updatePage, movePage, indentPage, setVisible, setStates, removePage, addSection, updateSection, moveSection, removeSection };
+export const MUTATIONS = { setBookLanguages, setBookTheme, addPage, updatePage, movePage, indentPage, setVisible, setStates, removePage, addSection, updateSection, moveSection, removeSection, updateSections };

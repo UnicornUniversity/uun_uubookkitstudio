@@ -18,7 +18,9 @@ import { createAgentSessions } from "./agentSession.mjs";
 import { createBookKitClient } from "./bookKitClient.mjs";
 import { parseBookUri } from "./bookUri.mjs";
 import { createPictureFetcher } from "./webPictures.mjs";
-import { styleProfileOf, setStyleRule, setPageModel, setPageApart } from "./styleProfile.mjs";
+import { styleProfileOf, setStyleRule, setPageModel, setPageApart, readStyleProfile, readPageSettings } from "./styleProfile.mjs";
+import { readFacts, removeFacts, conflictsOf, orphanFacts, pageText, pageStates } from "./factRegister.mjs";
+import { consistencyReport, unifyLook } from "./consistency.mjs";
 import { readModel, readProject, readRemote, writeEntity } from "./bookStore.mjs";
 import { createTemplates, pageCodeOf } from "./pageTemplates.mjs";
 import { sampleFromBook, sampleFromModel, saveLook, listLooks } from "./bookLook.mjs";
@@ -820,6 +822,27 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     // the look of the book derived from its sections (styleProfile.mjs): the rules, confirmed / auto / off by the author
     "style:profile": async (dir, lang) => { const d = await inRoot(dir), model = await readModel(d); return styleProfileOf(d, model, lang || model.book?.primaryLanguage || "cs"); },
     "style:setPageModel": async (dir, level, code) => { const d = await inRoot(dir); await setPageModel(d, Number(level), code ? String(code) : null); emit("style:changed", { dir: d }); return true; },
+    // the facts of the book (factRegister.mjs): the register with its contradictions, the facts of pages that are gone or no longer say them
+    "facts:list": async (dir, lang) => {
+      const d = await inRoot(dir), model = await readModel(d), facts = await readFacts(d), l = lang || model.book?.primaryLanguage || "cs";
+      const gone = new Set(orphanFacts(facts, model).map((f) => f.id)), texts = new Map();
+      const textOf = (c) => { if (!texts.has(c)) texts.set(c, pageText(model, c, l)); return texts.get(c); };
+      return { facts: facts.map((f) => ({ ...f, gone: gone.has(f.id), stale: !gone.has(f.id) && !pageStates(textOf(f.page), f) })), conflicts: conflictsOf(facts) };
+    },
+    // the consistency of the whole book (consistency.mjs): the look, the make-up, the facts, the terms
+    "consistency:report": async (dir, lang) => {
+      const d = await inRoot(dir), model = await readModel(d), l = lang || model.book?.primaryLanguage || "cs";
+      const [profile, settings, facts, glossary] = await Promise.all([readStyleProfile(d), readPageSettings(d), readFacts(d), readGlossary(d)]);
+      return consistencyReport(model, l, { profile, settings, facts, glossary });
+    },
+    // the props of the look the author picked, set as the rest of the book has them in every section (one step of undo)
+    "consistency:unifyLook": async (dir, lang, ids) => {
+      const d = await inRoot(dir), model = await readModel(d), l = lang || model.book?.primaryLanguage || "cs";
+      const list = unifyLook(model, l, await readStyleProfile(d), Array.isArray(ids) ? ids : null);
+      if (list.length) await changes.mutate(d, "updateSections", list);
+      return list.length;
+    },
+    "facts:remove": async (dir, ids) => { const d = await inRoot(dir); const n = await removeFacts(d, Array.isArray(ids) ? ids : [ids]); emit("facts:changed", { dir: d }); return n; },
     "style:setPageApart": async (dir, code, apart) => { const d = await inRoot(dir); await setPageApart(d, String(code), apart !== false); emit("style:changed", { dir: d }); return true; },
     "style:setRule": async (dir, rule, status, value) => {
       const d = await inRoot(dir);

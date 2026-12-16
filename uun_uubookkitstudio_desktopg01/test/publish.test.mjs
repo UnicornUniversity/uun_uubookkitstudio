@@ -214,7 +214,7 @@ test("comments to uuBookKit: CommentPoint after the quote, thread with the quote
     const point = server.threads[0].commentPoint;
     assert.match(content, new RegExp(`architecture<UuBookKit\\.Review\\.CommentPoint code='${point}'/>`));
     assert.equal(server.threads[0].commentList.length, 2);
-    assert.match(server.threads[0].commentList[0].content, /„architecture“ \[Ověřit\]<br\/><br\/>Link the right page\?/);
+    assert.match(server.threads[0].commentList[0].content, /„architecture“<br\/><br\/>Link the right page\?/);
     // the section stays in sync, the annotation knows its thread
     const m = await readModel(dir);
     assert.equal(m.section[`56486211/${S2}`].content, content);

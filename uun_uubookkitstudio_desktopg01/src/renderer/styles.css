@@ -2458,9 +2458,11 @@ body[data-glass] #bookreader .fsbtn.on{background:var(--acc);color:#fff}
 
 /* the book switcher and the rules of the book */
 /* the logo of the book as a small square: the picture of a 16:9 logo of uuBookKit (on its colour, left under the title) cut out, not
-   the whole logo squeezed into it (its title would be a smudge) */
-.bk-proj-logo,.pm-av.pm-logo{background-repeat:no-repeat;background-size:400% auto;background-position:5% 66%;background-color:#e6e9ee}
-.pm-av.pm-logo{padding:0}
+   the whole logo squeezed into it (its title would be a smudge);
+   the window of the crop is centred on the picture (about 70×162 of a 512×288 logo, 120 px wide); the id selector so that
+   #projmenu .pm-av{background:…} does not reset its size and position (it showed only the top left corner, the bare colour) */
+#dash-top .bk-proj-logo,#dash-top #projmenu .pm-av.pm-logo{background-repeat:no-repeat;background-size:420% auto;background-position:4% 63%;background-color:#e6e9ee;color:transparent}
+#dash-top #projmenu .pm-av.pm-logo{padding:0}
 .bk-rules h2{margin:0 0 6px;font-size:18px}
 .bk-rules textarea{width:100%;box-sizing:border-box}
 /* removing a book: the warning is one paragraph (not the flex row of an icon and text), the confirm button red, not the primary blue */
@@ -2695,7 +2697,10 @@ body[data-glass] .bk-obj-btn { background: var(--glass-thick); -webkit-backdrop-
    quiet line; the actions as text (Agent on the left, Resolve on the right), the reply field without a resize grip */
 .bk-card-head { min-height: 22px; }
 .bk-card-head .icon.sm { width: 22px; height: 22px; border: 0 !important; background: none !important; box-shadow: none !important; color: var(--mute); opacity: 0; transition: opacity .12s; }
-.bk-card-head .icon.sm .ico { width: 14px; height: 14px; }
+.bk-card-head .icon.sm .ico { width: 14px; height: 14px; flex: none; }
+/* no padding of its own: the generic button.icon{padding:5px 8px} (mockstudio-app.css) is cancelled only inside .cv-main / #dash-main, not
+   in the reader (Náhled), where it left the 14 px icon about 6 px of the 22 px button */
+.bk-card-head .icon.sm { padding: 0; flex: none; display: inline-grid; place-items: center; }
 .bk-card.bk-active .bk-card-head .icon.sm, .bk-card:hover .bk-card-head .icon.sm { opacity: .6; }
 .bk-card-head .icon.sm:hover { opacity: 1 !important; color: var(--fg); background: color-mix(in srgb, var(--fg) 7%, transparent) !important; }
 .bk-card-head .bk-del:hover { color: #d04040; }
@@ -2824,3 +2829,43 @@ body[data-glass] #chat #form #mentions button.on .mn-k,body[data-glass] #chat #f
 .st-mk-lack li .link.mute{margin-left:8px;font-size:11.5px}
 .st-mk-name{font-weight:600}
 .st-mk-apart{font-size:12px;display:flex;flex-wrap:wrap;gap:4px 10px}
+
+/* Facts of the book (Revize → Fakta) */
+.fc-card .fc-n{font-size:12px}
+.fc-intro{font-size:12.5px;margin:0 0 8px}
+.fc-conf{display:flex;flex-direction:column;gap:6px;margin:0 0 10px;padding:10px 12px}
+.fc-conf ul{margin:0;padding-left:18px;display:flex;flex-direction:column;gap:3px;font-size:13px}
+.fc-conf button{align-self:flex-start}
+.fc-stale{display:flex;align-items:center;gap:6px;font-size:12.5px;color:#b07810;margin:0 0 8px}
+.fc-pages{display:flex;flex-direction:column;gap:10px}
+.fc-page{display:flex;flex-direction:column}
+.fc-ph{font-size:13px;font-weight:600;margin-bottom:2px}
+.fc-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;gap:10px;padding:4px 0;border-top:1px solid var(--line);font-size:12.5px}
+.fc-row.stale .fc-val{color:#b07810}
+.fc-subj{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.fc-val{font-variant-numeric:tabular-nums}
+.fc-flag{font-size:11.5px}
+.fc-del{width:22px;height:22px;min-width:22px;padding:0;border:0;background:none;color:inherit;cursor:pointer;display:inline-grid;place-items:center;opacity:.6}
+.fc-del:hover{opacity:1;color:#d33}
+
+/* the head of the review column: the title, the colours and the buttons on one line, the counts under them */
+.bk-margin-head { flex-wrap: wrap; row-gap: 0; }
+.bk-margin-head .ct-head { white-space: nowrap; }
+.bk-margin-head .bk-filter-colors { padding: 0 2px; }
+.bk-margin-count { flex-basis: 100%; font-size: 11.5px; line-height: 1.3; }
+
+/* Revize → Konzistence (Consistency.jsx): the cards as the upkeep of uuCourseKit Studio; the mark of a page in the trees */
+.cs-intro{font-size:12.5px;margin:4px 0 0}
+.cs-acts{display:flex;flex-direction:column;align-items:stretch;gap:6px;flex:none}
+.cs-acts button{white-space:nowrap}
+.au-upkeep-list .cs-sub{flex:0 1 60%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+.cs-pick{list-style:none;margin:8px 0 12px;padding:0;display:flex;flex-direction:column;gap:2px;max-height:50vh;overflow:auto}
+.cs-pick label{display:flex;align-items:flex-start;gap:10px;padding:6px 4px;border-top:1px solid var(--line);cursor:pointer}
+.cs-pick li:first-child label{border-top:0}
+.cs-pick input{margin-top:3px;flex:none}
+.cs-pick .grow{display:flex;flex-direction:column;gap:2px;min-width:0}
+.cs-pt{font-size:13px}
+.cs-pv{font-size:11.5px}
+.ct-cons{flex:none;display:inline-grid;place-items:center;color:var(--mute);opacity:.8}
+.ct-cons .ico{width:12px;height:12px}
+.bsv .ct-cons{margin-left:4px}
