@@ -16,7 +16,10 @@ import ConsistencyPanel from "./Consistency.jsx";
 export const COLORS = ["yellow", "green", "red", "blue", "purple"];
 const KIND = { comment: t("Komentář", "Comment"), highlight: t("Zvýraznění", "Highlight"), suggestion: t("Návrh úpravy", "Suggested edit"), task: t("Úkol", "Task") };
 const STATUS = { open: t("otevřené", "open"), resolved: t("vyřešené", "resolved"), accepted: t("přijatý", "accepted"), rejected: t("zamítnutý", "rejected") };
-export const isOpen = (a) => a.status === "open";
+/** A highlight with no words: a mark of a highlighter in the text, nothing to answer or resolve (not a card, not counted). */
+export const isMark = (a) => a.kind === "highlight" && !a.thread?.length;
+/** An open comment, suggestion or task (a highlight with no words is never "open": it is only a colour in the text). */
+export const isOpen = (a) => a.status === "open" && !isMark(a);
 /** A comment on a picture, diagram, table… (not on a piece of text). */
 const onObject = (a) => Boolean(a?.target);
 /** What an annotation points at, for a card or the list: the quoted text or the name of the object. */
@@ -54,7 +57,7 @@ export function askText(a, pageName, question) {
 const HL_BASE = ["bk-hl-yellow", "bk-hl-green", "bk-hl-red", "bk-hl-blue", "bk-hl-purple", "bk-hl-comment", "bk-hl-suggestion", "bk-hl-resolved"];
 // the active annotation is drawn in a stronger shade of its own colour (as a highlighter pen), never in another colour over it
 const HL = [...HL_BASE, ...HL_BASE.map((k) => `${k}-active`), "bk-hl-draft"];
-const hlKey = (a) => (!isOpen(a) ? "bk-hl-resolved" : a.kind === "suggestion" ? "bk-hl-suggestion" : a.color && COLORS.includes(a.color) ? `bk-hl-${a.color}` : "bk-hl-comment");
+const hlKey = (a) => (isMark(a) ? `bk-hl-${COLORS.includes(a.color) ? a.color : "yellow"}` : !isOpen(a) ? "bk-hl-resolved" : a.kind === "suggestion" ? "bk-hl-suggestion" : "bk-hl-comment");
 const canHighlight = typeof CSS !== "undefined" && CSS.highlights && typeof Highlight !== "undefined";
 // CSS.highlights is one registry for the whole window, and two layers can be shown at once (the reader over the page of the book, both
 // in review): each layer keeps its own ranges here and the registry holds their union, so one layer never wipes out what the other drew
@@ -84,7 +87,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
   const fold = (v) => setManual(v);
   const [active, setActiveRaw] = useState(null);
   const setActive = useCallback((id) => { setActiveRaw(id); if (id) setManual(false); }, []);
-  const [only, setOnly] = useState(null); // a colour
+  const [markPop, setMarkPop] = useState(null); // { id, x, y } — the little bar of a highlight clicked in the text
   const [bubble, setBubble] = useState(null); // { x, y, section, anchor, range }
   const [draft, setDraft] = useState(null); // { section, anchor, kind, color, body, replacement, top }
   const [places, setPlaces] = useState({}); // id → top (px in the page) | null (not found in the shown text)
@@ -95,8 +98,12 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
   const hoverTimer = useRef(null);
   const marginRef = useRef(null);
   const layer = useRef({}).current; // this layer's share of CSS.highlights
+  const marksRef = useRef(new Set()); // the ids of the highlights (for the click in the text)
+  marksRef.current = new Set(items.filter(isMark).map((a) => a.id));
 
-  const shown = useMemo(() => items.filter((a) => (showResolved || isOpen(a)) && (!only || a.color === only)), [items, showResolved, only]);
+  // the cards: comments, suggestions and tasks; the highlights are only painted (always, as a highlighter in a printed book)
+  const notes = useMemo(() => items.filter((a) => !isMark(a) && (showResolved || isOpen(a))), [items, showResolved]);
+  const shown = useMemo(() => [...items.filter(isMark), ...notes], [items, notes]);
 
   // the highlights: computed over the rendered text, again whenever it changes (uu5 components render late, pictures load)
   useEffect(() => {
@@ -114,7 +121,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
           const w = a.target.gone ? null : objectElement(el, a.target);
           if (!w) { tops[a.id] = null; continue; }
           objs[a.id] = w;
-          w.setAttribute("data-annot", !isOpen(a) ? "resolved" : a.color && COLORS.includes(a.color) ? a.color : "comment");
+          w.setAttribute("data-annot", isMark(a) ? (COLORS.includes(a.color) ? a.color : "yellow") : !isOpen(a) ? "resolved" : "comment");
           tops[a.id] = boxOf(w).top - base;
         }
         if (draft?.target && draft.section === code) { const w = objectElement(el, draft.target); if (w) { w.setAttribute("data-annot", "draft"); tops.__draft = boxOf(w).top - base; } }
@@ -194,8 +201,10 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
       const p = document.caretPositionFromPoint?.(ev.clientX, ev.clientY);
       const node = p?.offsetNode, off = p?.offset;
       if (!node) return;
-      const hit = Object.entries(ranges.current).find(([, r]) => { try { return r.isPointInRange(node, off); } catch { return false; } });
-      if (hit) setActive(hit[0]);
+      const hits = Object.entries(ranges.current).filter(([, r]) => { try { return r.isPointInRange(node, off); } catch { return false; } });
+      const note = hits.find(([id]) => !marksRef.current.has(id)), mark = hits.find(([id]) => marksRef.current.has(id));
+      if (note) setActive(note[0]);
+      else if (mark) setMarkPop({ id: mark[0], x: ev.clientX, y: ev.clientY });
     };
     // the object under the mouse: a button to comment on it
     const move = (ev) => {
@@ -219,13 +228,13 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
     root.addEventListener("mouseup", up);
     root.addEventListener("keyup", up);
     root.addEventListener("click", click);
-    const away = (ev) => { if (!ev.target.closest?.(".bk-bubble")) setBubble(null); };
+    const away = (ev) => { if (!ev.target.closest?.(".bk-bubble")) { setBubble(null); setMarkPop(null); } };
     document.addEventListener("mousedown", away);
     return () => { root.removeEventListener("mouseup", up); root.removeEventListener("keyup", up); root.removeEventListener("click", click); document.removeEventListener("mousedown", away); root.removeEventListener("mouseover", move); root.removeEventListener("mouseleave", leave); window.removeEventListener("scroll", scrolled, true); root.removeAttribute("data-reviewing"); clearTimeout(hoverTimer.current); };
   }, [rootRef]);
 
   const add = async (input) => {
-    try { const a = await call("annotations:add", dir, { page, lang, ...input }); setActive(a.id); return a; } catch (e) { toast(e.message, { err: true }); return null; }
+    try { const a = await call("annotations:add", dir, { page, lang, ...input }); if (!isMark(a)) setActive(a.id); return a; } catch (e) { toast(e.message, { err: true }); return null; }
   };
   const fromBubble = async (what, color, b = bubble) => {
     setBubble(null);
@@ -246,9 +255,11 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
     if (a && agent) onAsk?.(a, body);
   };
 
+  const mark = markPop && items.find((a) => a.id === markPop.id);
+  const setMark = async (patch) => { const id = markPop.id; setMarkPop(null); try { await call(patch ? "annotations:update" : "annotations:remove", dir, id, ...(patch ? [patch] : [])); } catch (e) { toast(e.message, { err: true }); } };
   const placedAt = (a) => (onObject(a) ? !a.target.gone : Boolean(a.anchor)) && places[a.id] != null;
-  const orphans = shown.filter((a) => !placedAt(a));
-  const placed = shown.filter(placedAt).sort((x, y) => places[x.id] - places[y.id]);
+  const orphans = notes.filter((a) => !placedAt(a));
+  const placed = notes.filter(placedAt).sort((x, y) => places[x.id] - places[y.id]);
   const commentObject = () => {
     const h = hover;
     setHover(null);
@@ -277,15 +288,22 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
     m.style.minHeight = `${bottom + 20}px`;
   });
 
-  const counts = { open: items.filter(isOpen).length, all: items.length };
+  const counts = { open: items.filter(isOpen).length, all: items.filter((a) => !isMark(a)).length };
   return (
     <>
       {bubble && (
         <div className="bk-bubble" role="toolbar" aria-label={t("Revize výběru", "Review the selection")} style={{ left: bubble.x, top: bubble.y }} onMouseDown={(e) => e.preventDefault()}>
           <button type="button" onClick={() => fromBubble("comment")}><Ico name="comment" /><span>{t("Komentovat", "Comment")}</span></button>
-          <span className="bk-bubble-colors">{COLORS.map((c) => <button key={c} type="button" className={`bk-dot bk-c-${c}`} title={t(`Zvýraznit (${labelOf(labels, c)})`, `Highlight (${labelOf(labels, c)})`)} aria-label={t(`Zvýraznit (${labelOf(labels, c)})`, `Highlight (${labelOf(labels, c)})`)} onClick={() => fromBubble("highlight", c)} />)}</span>
+          <span className="bk-bubble-colors" title={t("Zvýraznit (jako zvýrazňovačem; barva nic neznamená)", "Highlight (as with a highlighter; the colour means nothing)")}>{COLORS.map((c) => <button key={c} type="button" className={`bk-dot bk-c-${c}`} title={t("Zvýraznit", "Highlight")} aria-label={t(`Zvýraznit (${labelOf(labels, c)})`, `Highlight (${labelOf(labels, c)})`)} onClick={() => fromBubble("highlight", c)} />)}</span>
           {!bubble.object && <button type="button" onClick={() => fromBubble("suggestion")}><Ico name="file" /><span>{t("Navrhnout úpravu", "Suggest an edit")}</span></button>}
           {onAsk && <button type="button" onClick={() => fromBubble("agent")}><Ico name="sparkle" /><span>{t("Zeptat se agenta", "Ask the agent")}</span></button>}
+        </div>
+      )}
+      {mark && (
+        <div className="bk-bubble bk-markbar" role="toolbar" aria-label={t("Zvýraznění", "Highlight")} style={{ left: markPop.x, top: markPop.y - 8 }} onMouseDown={(e) => e.preventDefault()}>
+          <span className="bk-bubble-colors">{COLORS.map((c) => <button key={c} type="button" className={`bk-dot bk-c-${c}${mark.color === c ? " on" : ""}`} title={t("Změnit barvu", "Change the colour")} aria-label={labelOf(labels, c)} aria-pressed={mark.color === c} onClick={() => setMark({ color: c })} />)}</span>
+          {mark.anchor && <button type="button" onClick={() => { setMarkPop(null); fromBubble("comment", null, { section: mark.section, anchor: mark.anchor }); }}><Ico name="comment" /><span>{t("Komentovat", "Comment")}</span></button>}
+          <button type="button" title={t("Odebrat zvýraznění", "Remove the highlight")} onClick={() => setMark(null)}><Ico name="trash" /><span>{t("Odebrat", "Remove")}</span></button>
         </div>
       )}
       {hover && !bubble && (
@@ -303,14 +321,13 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
       ) : (
       <aside className="bk-margin" ref={marginRef} aria-label={t("Revize stránky", "Page review")}>
         <div className="bk-margin-head">
-          <span className="ct-head" style={{ padding: 0 }} title={t("Otevřené komentáře, návrhy a zvýraznění stránky; vyřešené ukáže ✓", "Open comments, suggestions and highlights of the page; ✓ shows the resolved ones")}>{t("Revize", "Review")}</span>
+          <span className="ct-head" style={{ padding: 0 }} title={t("Otevřené komentáře a návrhy úprav stránky; vyřešené ukáže ✓. Zvýraznění jsou jen barva v textu.", "Open comments and suggested edits of the page; ✓ shows the resolved ones. Highlights are only a colour in the text.")}>{t("Revize", "Review")}</span>
           <span className="grow" />
-          <span className="bk-filter-colors">{COLORS.map((c) => <button key={c} type="button" className={`bk-dot bk-c-${c}${only === c ? " on" : ""}`} title={t(`Jen ${labelOf(labels, c)} zvýraznění`, `Only ${labelOf(labels, c)} highlights`)} aria-pressed={only === c} onClick={() => setOnly(only === c ? null : c)} />)}</span>
           <button type="button" className={`icon${showResolved ? " on" : ""}`} title={showResolved ? t("Skrýt vyřešené", "Hide resolved") : t("Ukázat i vyřešené", "Show resolved too")} aria-pressed={showResolved} onClick={() => setShowResolved(!showResolved)}><Ico name="check" /></button>
           <button type="button" className="icon" title={t("Sbalit panel revize", "Collapse the review panel")} onClick={() => fold(true)}><Ico name="chevR" /></button>
           <span className="mute bk-margin-count">{counts.open ? plural(counts.open, ["otevřený", "otevřené", "otevřených"], ["open", "open"]) : t("nic otevřeného", "nothing open")}{counts.all > counts.open ? ` · ${plural(counts.all - counts.open, ["vyřešený", "vyřešené", "vyřešených"], ["resolved", "resolved"])}` : ""}</span>
         </div>
-        {!items.length && !draft && <p className="mute bk-margin-empty">{t("Označte text v náhledu sekce a přidejte komentář, barvu nebo návrh úpravy.", "Select text in a section preview to add a comment, a colour or a suggested edit.")}</p>}
+        {!counts.all && !draft && <p className="mute bk-margin-empty">{t("Označte text v náhledu sekce a přidejte komentář nebo návrh úpravy, nebo ho zvýrazněte barvou.", "Select text in a section preview to add a comment or a suggested edit, or highlight it.")}</p>}
         {orphans.length > 0 && (
           <div className="bk-orphans">
             <div className="mute bk-orphans-head">{t("Bez místa v textu", "Not in the text")} ({orphans.length})</div>
@@ -372,7 +389,7 @@ function Card({ a, dir, labels, top, active, setActive, onAsk, orphan = false, m
     <div className={`bk-card bk-k-${a.kind}${active ? " bk-active" : ""}${isOpen(a) ? "" : " bk-closed"}`} data-top={orphan ? undefined : top}
       onMouseEnter={() => setActive(a.id)} onClick={() => setActive(a.id)}>
       <div className="bk-card-head">
-        {a.color ? <span className={`bk-dot bk-c-${a.color} sm`} title={labelOf(labels, a.color)} /> : <Ico name={a.kind === "suggestion" ? "file" : "comment"} />}
+        <Ico name={a.kind === "suggestion" ? "file" : "comment"} />
         <span className="bk-kind">{KIND[a.kind]}{a.origin?.bookThreadId ? " · uuBookKit" : ""}{a.byAgent ? " · Agent" : ""}</span>
         {!isOpen(a) && <span className="mute"> · {STATUS[a.status]}</span>}
         <span className="grow" />
@@ -381,7 +398,6 @@ function Card({ a, dir, labels, top, active, setActive, onAsk, orphan = false, m
       </div>
       {menu && (
         <div className="bk-card-menu" onMouseLeave={() => setMenu(false)}>
-          {a.kind !== "suggestion" && <div className="bk-card-colors">{COLORS.map((c) => <button key={c} type="button" className={`bk-dot bk-c-${c}${a.color === c ? " on" : ""}`} title={labelOf(labels, c)} onClick={() => { setMenu(false); set({ color: a.color === c && a.kind !== "highlight" ? null : c }); }} />)}</div>}
           {a.kind === "comment" && <button type="button" className="link" onClick={() => { setMenu(false); set({ kind: "task" }); }}>{t("Udělat z toho úkol", "Make it a task")}</button>}
           {a.kind === "task" && <button type="button" className="link" onClick={() => { setMenu(false); set({ kind: "comment" }); }}>{t("Jen komentář", "Just a comment")}</button>}
           {onAsk && <button type="button" className="link" title={t("Poslat vlákno agentovi", "Send the thread to the agent")} onClick={() => { setMenu(false); onAsk(a, reply.trim() || null); }}><Ico name="sparkle" /> {t("Poslat agentovi", "Send to the agent")}</button>}
@@ -514,19 +530,18 @@ export function ReviewPanel({ ann, pages, lang, onOpen, states = {}, onAskAll = 
   const [mode, setMode] = useState("report");
   const [status, setStatus] = useState("open");
   const [kind, setKind] = useState("");
-  const [color, setColor] = useState("");
   const [opened, setOpened] = useState(() => new Set());
   const nameOf = useMemo(() => Object.fromEntries(pages.map((p) => [p.code, lsiText(p.name, lang) || p.code])), [pages, lang]);
   const order = useMemo(() => Object.fromEntries(pages.map((p, i) => [p.code, i])), [pages]);
   const inMode = (a) => mode === "report" || checkOf(a) === mode;
-  const shown = (a) => inMode(a) && (status === "all" || (status === "open" ? isOpen(a) : !isOpen(a))) && (!kind || a.kind === kind) && (!color || a.color === color);
+  const shown = (a) => inMode(a) && (status === "all" || (status === "open" ? isOpen(a) : !isOpen(a))) && (!kind || a.kind === kind) && !isMark(a);
   const byPage = useMemo(() => {
     const m = new Map();
     for (const a of ann.items) if (shown(a)) { if (!m.has(a.page)) m.set(a.page, []); m.get(a.page).push(a); }
     for (const l of m.values()) l.sort((x, y) => (x.anchor?.start ?? 0) - (y.anchor?.start ?? 0));
     return m;
-  }, [ann.items, mode, status, kind, color]);
-  const open = ann.items.filter(isOpen), modeItems = ann.items.filter(inMode), modeOpen = modeItems.filter(isOpen);
+  }, [ann.items, mode, status, kind]);
+  const open = ann.items.filter(isOpen), modeItems = ann.items.filter((a) => inMode(a) && !isMark(a)), modeOpen = modeItems.filter(isOpen);
   const reviewed = Object.keys(ann.reviewed ?? {}).filter((c) => order[c] != null).length;
   // as in uuCourseKit Studio: what the agent checked (by its checks of the review) and what changed since; the same for the authors
   const withText = pages.filter((p) => p.sections > 0);
@@ -538,12 +553,12 @@ export function ReviewPanel({ ann, pages, lang, onOpen, states = {}, onAskAll = 
   // the chapters: a page at the top level with the pages under it
   const chapters = [];
   for (const p of pages) { if (!(p.indent > 0) || !chapters.length) chapters.push({ head: p, pages: [p] }); else chapters.at(-1).pages.push(p); }
-  const rowShown = (p) => byPage.has(p.code) || (mode === "report" && status === "all" && !kind && !color);
+  const rowShown = (p) => byPage.has(p.code) || (mode === "report" && status === "all" && !kind);
   const toggle = (code) => setOpened((s) => { const n = new Set(s); if (n.has(code)) n.delete(code); else n.add(code); return n; });
   const chip = (on, label, count, onClick) => <button type="button" className={`fchip${on ? " on" : ""}`} aria-pressed={on} onClick={onClick}>{label}{count != null && <span className="fchip-n">{count}</span>}</button>;
   const item = (a) => (
     <button key={a.id} type="button" className={`bk-review-item${isOpen(a) ? "" : " bk-closed"}`} onClick={() => onOpen(a.page, a.id)}>
-      {a.color ? <span className={`bk-dot bk-c-${a.color} sm`} /> : <Ico name={a.kind === "suggestion" ? "file" : "comment"} />}
+      <Ico name={a.kind === "suggestion" ? "file" : "comment"} />
       <span className="bk-review-text">
         <span className="bk-review-quote">{onObject(a) ? <span className="bk-objname">{objectName(a.target, uiLang)}{a.target.gone ? <em className="mute"> · {t("už není v sekci", "no longer in the section")}</em> : null}</span> : a.anchor ? `„${a.anchor.exact.slice(0, 120)}“` : <em className="mute">{t("bez místa v textu", "not in the text")}: „{(a.lastAnchor?.exact ?? "").slice(0, 100)}“</em>}</span>
         {a.kind === "suggestion" && <span className="bk-sugg"><ins>{a.replacement}</ins></span>}
@@ -624,12 +639,10 @@ export function ReviewPanel({ ann, pages, lang, onOpen, states = {}, onAskAll = 
           </div>
           <span className="fsep" />
           <div className="fchips" role="group" aria-label={t("Druh", "Kind")}>
-            {Object.entries(KIND).map(([k, l]) => <React.Fragment key={k}>{chip(kind === k, l, null, () => setKind(kind === k ? "" : k))}</React.Fragment>)}
+            {Object.entries(KIND).filter(([k]) => k !== "highlight").map(([k, l]) => <React.Fragment key={k}>{chip(kind === k, l, null, () => setKind(kind === k ? "" : k))}</React.Fragment>)}
           </div>
-          <span className="fsep" />
-          <span className="bk-filter-colors">{COLORS.map((c) => <button key={c} type="button" className={`bk-dot bk-c-${c}${color === c ? " on" : ""}`} title={labelOf(ann.labels, c)} aria-pressed={color === c} onClick={() => setColor(color === c ? "" : c)} />)}</span>
         </div>
-        {!byPage.size && !(mode === "report" && status === "all" && !kind && !color) && <p className="mute rr-hint">{modeItems.length ? t("Nic neodpovídá filtru.", "Nothing matches the filter.") : mode === "report" ? t("Kniha zatím nemá žádné komentáře. Označte text na stránce, nebo spusťte některou kontrolu agentem.", "The book has no comments yet. Select text on a page, or run one of the checks of the agent.") : t("Tato kontrola zatím nic nenašla – nebo ještě neproběhla.", "This check has found nothing yet – or has not run.")}</p>}
+        {!byPage.size && !(mode === "report" && status === "all" && !kind) && <p className="mute rr-hint">{modeItems.length ? t("Nic neodpovídá filtru.", "Nothing matches the filter.") : mode === "report" ? t("Kniha zatím nemá žádné komentáře. Označte text na stránce, nebo spusťte některou kontrolu agentem.", "The book has no comments yet. Select text on a page, or run one of the checks of the agent.") : t("Tato kontrola zatím nic nenašla – nebo ještě neproběhla.", "This check has found nothing yet – or has not run.")}</p>}
         {chapters.filter((c) => c.pages.some(rowShown)).map((c) => (
           <div key={c.head.code} className="rr-block">
             <div className="rr-bh">{nameOf[c.head.code]}</div>
