@@ -17,6 +17,8 @@ import { parseRules, editItem } from "@uun/uustudio-core/rulesDoc";
 import { createAgentSessions } from "./agentSession.mjs";
 import { createBookKitClient } from "./bookKitClient.mjs";
 import { parseBookUri } from "./bookUri.mjs";
+import { createPictureFetcher } from "./webPictures.mjs";
+import { styleProfileOf, setStyleRule, setPageModel, setPageApart } from "./styleProfile.mjs";
 import { readModel, readProject, readRemote, writeEntity } from "./bookStore.mjs";
 import { createTemplates, pageCodeOf } from "./pageTemplates.mjs";
 import { sampleFromBook, sampleFromModel, saveLook, listLooks } from "./bookLook.mjs";
@@ -54,7 +56,7 @@ import { listProjects, createProject, linkedBook, projectsRoot, setProjectOrder,
  * auth: { status(), login(), logout(), tokenFor(uri, { interactive }), peekToken?(uri), cancel?(), reopen?(), photo?() } (plus4uAuth of the core).
  * emit(channel, payload) sends an event to the window.
  */
-export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = () => ({}), root = projectsRoot(), clientFor = null, pickFiles = async () => [], pickImage = async () => null, pickRulesFile = async () => null, saveFile = async () => null, userDataDir = null, safeStorage = null, openPath = async () => "", openUrl = () => false, pageShot = async () => null, imagePalette = async () => [], coursesRoot = null, trash = null, onAgents = () => {}, agentList = listAgents, limits = readLimits, agents = null }) {
+export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = () => ({}), root = projectsRoot(), clientFor = null, pickFiles = async () => [], pickImage = async () => null, pickRulesFile = async () => null, saveFile = async () => null, userDataDir = null, safeStorage = null, openPath = async () => "", openUrl = () => false, pageShot = async () => null, pageView = null, imagePalette = async () => [], coursesRoot = null, trash = null, onAgents = () => {}, agentList = listAgents, limits = readLimits, agents = null }) {
   const tokenOf = async (baseUri) => {
     // no token for this book yet: the sign-in may open the browser; the window shows a strip meanwhile
     const signing = !(await auth.peekToken?.(baseUri).catch(() => null));
@@ -231,7 +233,28 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     if (!out.theme && !out.logo) throw new Error(L(`Kniha „${src.name}“ nemá nastavené barvy ani logo, ze kterého by šly převzít.`, `The book “${src.name}” has no colours or logo to take them from.`));
     return out;
   };
-  const sessions = agents ?? createAgentSessions({ emit, changes, root, annotations, images, appDir: userDataDir, modelLabel, templates, logoModels, styleFromBook, lookFromBook });
+  // pictures the agent takes from the web, from a page of a uuBookKit book or from a uuManagementKit document (with the sign-in)
+  const absPictures = (list, base) => (list ?? []).filter((f) => f.kind === "image").map((f) => {
+    let src = f.src;
+    try { src = new URL(/^[\w.-]+$/.test(src) ? `getBinaryData?code=${src}` : src, `${base}/`).toString(); } catch { /* keep it */ }
+    return { src, alt: f.alt ?? "", ...(f.page ? { page: f.page } : {}) };
+  });
+  const pictures = createPictureFetcher({
+    tokenOf,
+    bookPictures: async (url) => {
+      const base = bookBase(url), code = pageCodeOf(url);
+      if (!base || !code) throw new Error("Give a link to a page of the book (…/book/page?code=…).");
+      const r = await downloadBook(uuAppGet(base), { only: [code] });
+      return { title: r.title, pictures: absPictures(r.figures, base) };
+    },
+    mkPictures: async (url) => {
+      const t = mkTarget(url);
+      if (!t?.oid) throw new Error("Not an address of a uuManagementKit document (…?oid=…).");
+      const r = await downloadMkDocument(uuAppGet(t.base), { oid: t.oid, only: t.pageOid ? [t.pageOid] : null });
+      return { title: r.title, pictures: absPictures(r.figures, t.base) };
+    },
+  });
+  const sessions = agents ?? createAgentSessions({ emit, changes, root, annotations, images, appDir: userDataDir, modelLabel, templates, logoModels, styleFromBook, lookFromBook, pageView, pictures });
 
   /** GET of a uuCmd of any Plus4U application with the author's token (materials from uuBookKit / uuManagementKit). */
   const uuAppGet = (base) => async (cmd, params = {}) => {
@@ -794,6 +817,17 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     "templates:setNote": async (id, note) => templates.setNote(String(id), note),
     "templates:remove": async (id) => templates.remove(String(id)),
     // ---- the look of a sample book (rules of formatting): its pages kept as uu5strings in .studio/looks of the project
+    // the look of the book derived from its sections (styleProfile.mjs): the rules, confirmed / auto / off by the author
+    "style:profile": async (dir, lang) => { const d = await inRoot(dir), model = await readModel(d); return styleProfileOf(d, model, lang || model.book?.primaryLanguage || "cs"); },
+    "style:setPageModel": async (dir, level, code) => { const d = await inRoot(dir); await setPageModel(d, Number(level), code ? String(code) : null); emit("style:changed", { dir: d }); return true; },
+    "style:setPageApart": async (dir, code, apart) => { const d = await inRoot(dir); await setPageApart(d, String(code), apart !== false); emit("style:changed", { dir: d }); return true; },
+    "style:setRule": async (dir, rule, status, value) => {
+      const d = await inRoot(dir);
+      if (!rule?.id) throw new Error("No rule.");
+      await setStyleRule(d, rule, String(status), value == null ? undefined : String(value));
+      emit("style:changed", { dir: d });
+      return true;
+    },
     "look:list": async (dir) => listLooks(await inRoot(dir)),
     "look:fromLink": async (dir, url, pages) => lookFromBook(await inRoot(dir), { url, pages }),
     /** `other` = a book here (a folder of a project), or none for this book. */

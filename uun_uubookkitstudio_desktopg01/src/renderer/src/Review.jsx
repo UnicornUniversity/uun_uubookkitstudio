@@ -50,7 +50,10 @@ export function askText(a, pageName, question) {
   ].filter(Boolean).join("\n\n");
 }
 
-const HL = ["bk-hl-yellow", "bk-hl-green", "bk-hl-red", "bk-hl-blue", "bk-hl-purple", "bk-hl-comment", "bk-hl-suggestion", "bk-hl-resolved", "bk-hl-active", "bk-hl-draft"];
+const HL_BASE = ["bk-hl-yellow", "bk-hl-green", "bk-hl-red", "bk-hl-blue", "bk-hl-purple", "bk-hl-comment", "bk-hl-suggestion", "bk-hl-resolved"];
+// the active annotation is drawn in a stronger shade of its own colour (as a highlighter pen), never in another colour over it
+const HL = [...HL_BASE, ...HL_BASE.map((k) => `${k}-active`), "bk-hl-draft"];
+const isActiveKey = (k) => k.endsWith("-active");
 const hlKey = (a) => (!isOpen(a) ? "bk-hl-resolved" : a.kind === "suggestion" ? "bk-hl-suggestion" : a.color && COLORS.includes(a.color) ? `bk-hl-${a.color}` : "bk-hl-comment");
 const canHighlight = typeof CSS !== "undefined" && CSS.highlights && typeof Highlight !== "undefined";
 
@@ -61,10 +64,15 @@ const canHighlight = typeof CSS !== "undefined" && CSS.highlights && typeof High
 export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels, focus, onAsk, mutateDone }) {
   const toast = useToast();
   const [showResolved, setShowResolved] = useState(false);
-  const [folded, setFolded] = useState(() => { try { return localStorage.getItem("bkstudio.reviewFolded") === "1"; } catch { return false; } });
-  const fold = (v) => { setFolded(v); try { localStorage.setItem("bkstudio.reviewFolded", v ? "1" : "0"); } catch { /* per viewer */ } };
+  // the panel is open only on a page with an open comment, else folded; the author's click (or a comment opened, a new one) decides
+  // for the page until another page is shown
+  const [manual, setManual] = useState(null); // null: by the comments | true: folded | false: open
+  useEffect(() => { setManual(null); }, [page]);
+  const folded = manual ?? !items.some(isOpen);
+  const fold = (v) => setManual(v);
+  const [active, setActiveRaw] = useState(null);
+  const setActive = useCallback((id) => { setActiveRaw(id); if (id) setManual(false); }, []);
   const [only, setOnly] = useState(null); // a colour
-  const [active, setActive] = useState(null);
   const [bubble, setBubble] = useState(null); // { x, y, section, anchor, range }
   const [draft, setDraft] = useState(null); // { section, anchor, kind, color, body, replacement, top }
   const [places, setPlaces] = useState({}); // id → top (px in the page) | null (not found in the shown text)
@@ -117,7 +125,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
       ranges.current = rs;
       objEls.current = objs;
       if (canHighlight) {
-        for (const k of HL) if (k !== "bk-hl-active") { if (byKey[k]?.length) CSS.highlights.set(k, new Highlight(...byKey[k])); else CSS.highlights.delete(k); }
+        for (const k of HL) if (!isActiveKey(k)) { if (byKey[k]?.length) CSS.highlights.set(k, new Highlight(...byKey[k])); else CSS.highlights.delete(k); }
       }
       setPlaces((old) => (JSON.stringify(old) === JSON.stringify(tops) ? old : tops));
     };
@@ -136,8 +144,10 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
     if (!canHighlight) return;
     for (const [id, w] of Object.entries(objEls.current)) { if (id === active) w.setAttribute("data-annot-active", ""); else w.removeAttribute("data-annot-active"); }
     const r = active && ranges.current[active];
-    if (r) CSS.highlights.set("bk-hl-active", new Highlight(r)); else CSS.highlights.delete("bk-hl-active");
-  }, [active, places]);
+    const a = r && shown.find((x) => x.id === active);
+    for (const k of HL) if (isActiveKey(k)) CSS.highlights.delete(k);
+    if (a) CSS.highlights.set(`${hlKey(a)}-active`, new Highlight(r));
+  }, [active, places, shown]);
 
   // an annotation opened from the list of the book
   useEffect(() => {
@@ -186,7 +196,11 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
       const b = boxOf(w);
       setHover((h) => (h?.el === w ? h : { el: w, section: sec.dataset.annotSection, x: b.left, y: b.top }));
     };
-    const leave = () => { clearTimeout(hoverTimer.current); hoverTimer.current = setTimeout(() => setHover(null), 350); };
+    // the mouse going onto the button itself (it lies outside the page) keeps it: its own onMouseEnter runs before this mouseleave
+    const leave = (ev) => {
+      if (ev?.relatedTarget?.closest?.(".bk-obj-btn")) { clearTimeout(hoverTimer.current); return; }
+      clearTimeout(hoverTimer.current); hoverTimer.current = setTimeout(() => setHover(null), 350);
+    };
     const scrolled = () => setHover(null);
     root.addEventListener("mouseover", move);
     root.addEventListener("mouseleave", leave);
@@ -203,8 +217,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
   const add = async (input) => {
     try { const a = await call("annotations:add", dir, { page, lang, ...input }); setActive(a.id); return a; } catch (e) { toast(e.message, { err: true }); return null; }
   };
-  const fromBubble = async (what, color) => {
-    const b = bubble;
+  const fromBubble = async (what, color, b = bubble) => {
     setBubble(null);
     window.getSelection()?.removeAllRanges();
     const where = b.target ? { target: b.target } : { anchor: b.anchor };
@@ -231,18 +244,22 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
     setHover(null);
     const o = objectOfElement(h.el);
     if (!o) return;
-    const b = boxOf(h.el);
-    setBubble({ x: b.left + b.width / 2, y: b.top, section: h.section, target: o, object: true });
+    // "Komentovat obrázek" opens the comment at once (no second bar with Komentovat again)
+    fromBubble("comment", null, { section: h.section, target: o, object: true });
   };
 
   // the cards follow their lines, pushed down so they do not overlap; the active one keeps its place
+  // `data-top` is measured from the top of the page (rootRef); the cards start lower in the margin (its head, orphans, and in the
+  // Review mode of the reader the panel of the page above it), so that difference is taken off
   React.useLayoutEffect(() => {
     const m = marginRef.current;
     if (!m) return;
+    const box = m.querySelector(".bk-cards"), root = rootRef.current;
+    const shift = box && root ? box.getBoundingClientRect().top - root.getBoundingClientRect().top : 0;
     const cards = [...m.querySelectorAll(".bk-card[data-top]")];
     let bottom = 0;
     for (const c of cards) {
-      const want = Number(c.dataset.top);
+      const want = Number(c.dataset.top) - shift;
       const top = Math.max(want, bottom + 8);
       c.style.top = `${top}px`;
       bottom = top + c.offsetHeight;
@@ -276,7 +293,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
       ) : (
       <aside className="bk-margin" ref={marginRef} aria-label={t("Revize stránky", "Page review")}>
         <div className="bk-margin-head">
-          <span className="ct-head" style={{ padding: 0 }}>{t("Revize", "Review")} <span className="mute">{counts.open}{counts.all > counts.open ? ` / ${counts.all}` : ""}</span></span>
+          <span className="ct-head" style={{ padding: 0 }} title={t("Otevřené komentáře, návrhy a zvýraznění stránky; vyřešené ukáže ✓", "Open comments, suggestions and highlights of the page; ✓ shows the resolved ones")}>{t("Revize", "Review")} <span className="mute">{counts.open ? plural(counts.open, ["otevřený", "otevřené", "otevřených"], ["open", "open"]) : t("nic otevřeného", "nothing open")}{counts.all > counts.open ? ` · ${plural(counts.all - counts.open, ["vyřešený", "vyřešené", "vyřešených"], ["resolved", "resolved"])}` : ""}</span></span>
           <span className="grow" />
           <span className="bk-filter-colors">{COLORS.map((c) => <button key={c} type="button" className={`bk-dot bk-c-${c}${only === c ? " on" : ""}`} title={t(`Jen ${labelOf(labels, c)}`, `Only ${labelOf(labels, c)}`)} aria-pressed={only === c} onClick={() => setOnly(only === c ? null : c)} />)}</span>
           <button type="button" className={`icon${showResolved ? " on" : ""}`} title={showResolved ? t("Skrýt vyřešené", "Hide resolved") : t("Ukázat i vyřešené", "Show resolved too")} aria-pressed={showResolved} onClick={() => setShowResolved(!showResolved)}><Ico name="check" /></button>

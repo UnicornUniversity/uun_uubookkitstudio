@@ -22,10 +22,12 @@ import { pageFingerprint } from "./annotations.mjs";
 import { sectionObjects, parseObjectRef } from "../renderer/src/sectionObjects.js";
 import { coverage, pageStatus, sectionStatus, setTranslation } from "../renderer/src/translation.js";
 import { readTranslations, recordTranslation, readGlossary, setGlossaryTerm } from "./translations.mjs";
-import { readFile, readdir } from "node:fs/promises";
+import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
 import { analyzeLook, readLook, listLooks } from "./bookLook.mjs";
+import { checkStyle, deviationText, readStyleProfile, setStyleRule, styleProfileOf, styleUsage, pageGaps, pagePatterns, readPageSettings } from "./styleProfile.mjs";
 import { startDesign, readDesign, patchDesign, setPicture, removePicture, colorsOf, COLOR_MAP, STYLES, MOTIFS } from "./bookLogoDesign.mjs";
 import { themeFromDesign, toHex } from "../renderer/src/bookTheme.js";
+import { sniff } from "@uun/uustudio-core/imageGen";
 
 export const SERVER = "book-studio";
 const text = (t) => ({ content: [{ type: "text", text: typeof t === "string" ? t : JSON.stringify(t, null, 2) }] });
@@ -35,7 +37,7 @@ const lsi = (v, lang) => (v && typeof v === "object" ? v[lang] ?? Object.values(
 /** Tools that change the book: taken away in Plan mode (reading and the rules stay). */
 export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_set", "page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "image_insert", "source_figure_insert", "coverage_set", "logo_set", "book_theme_set", "book_style_from"];
 export const writeToolNames = () => WRITE_TOOLS.map((t) => `mcp__${SERVER}__${t}`);
-export const RULE_WRITE_TOOLS = ["rules_add", "rules_update"].map((t) => `mcp__${SERVER}__${t}`);
+export const RULE_WRITE_TOOLS = ["rules_add", "rules_update", "style_rule_set"].map((t) => `mcp__${SERVER}__${t}`);
 
 /** The plain text of a uu5string for reading: tags give no stray spaces before punctuation ("overload :" → "overload:"). */
 export const readerText = (uu5) => plainText(uu5).replace(/\s+([,.;:!?)\]%])/g, "$1").replace(/([(\[„])\s+/g, "$1");
@@ -52,12 +54,32 @@ export function replaceOnce(s, search, replace) {
  * The tools for one book folder. `mutate(op, ...args)` changes the model (bookChanges.agentMutate with the journal of the request);
  * `lang()` is the editing language; `onRules()` tells the window the rules changed.
  */
-export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRules = () => {}, onSources = () => {}, annotations = null, images = null, appDir = null, onLogo = () => {}, templates = null, logoModels = null, styleFromBook = null, lookFromBook = null }) {
+export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRules = () => {}, onSources = () => {}, annotations = null, images = null, appDir = null, onLogo = () => {}, templates = null, logoModels = null, styleFromBook = null, lookFromBook = null, pageView = null, pictures = null, onStyle = () => {} }) {
   const guard = (fn) => async (args) => { try { return await fn(args); } catch (e) { return fail(String(e?.message ?? e)); } };
   const page = z.string().describe("code of the page (from book_outline), or a local id like local:ab12cd34ef56 for a new one");
   const section = z.string().describe("code of the section (from page_get)");
   const root = path.dirname(dir);
 
+  /** A picture to generate from (image_insert `from`): a file, a picture of the project or of the book by its src. → { buf, mime, name } */
+  async function modelPicture(ref) {
+    let f = String(ref ?? "").trim();
+    const asset = /app:\/\/studio\/project-asset\/[^/"'\s]+\/([\w.-]+)/.exec(f);
+    const bin = /getBinaryData\?(?:[^"'\s]*&)?code=([\w.-]+)/.exec(f);
+    // a picture of this book is in its cache; another address (the web, another book, a document) is downloaded first
+    const cached = bin && (await readFile(path.join(dir, ".studio", "images", bin[1])).then(() => true, () => false));
+    if (asset) f = path.join(dir, "assets", asset[1]);
+    else if (cached) f = path.join(dir, ".studio", "images", bin[1]);
+    else if (/^https?:\/\//i.test(f)) {
+      if (!pictures) throw new Error("Downloading pictures is not available in this app.");
+      f = (await pictures.download(dir, f)).file;
+    } else if (bin) f = path.join(dir, ".studio", "images", bin[1]);
+    else if (!path.isAbsolute(f)) f = path.join(dir, f);
+    let buf;
+    try { buf = await readFile(f); } catch { throw new Error(`No picture ${ref} (give an absolute path, a path in the project like assets/…, or the src of a picture of the book).`); }
+    const mime = sniff(buf);
+    if (!mime) throw new Error(`${ref} is not a PNG, JPEG or WebP picture.`);
+    return { buf, mime, name: path.basename(f).replace(/\.[^.]*$/, "") + "." + mime.split("/")[1] };
+  }
   async function pageOf(code) {
     const model = await readModel(dir);
     const p = model.page[code];
@@ -77,6 +99,41 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
   function templateSections(list) {
     list.forEach((c, i) => { const r = checkUu5(wrapLsi(c, langOf())); if (!r.ok) throw new Error(`Not saved, section ${i + 1} has uu5string errors: ${r.errors.map((e) => String(e.message).split("\n")[0]).join("; ")}`); });
   }
+  /**
+   * The look of the book (styleProfile.mjs): a section checked against how the book writes the same content. Deviations from rules
+   * the author confirmed stop the change unless `exception` says why; the others come back with the result for the agent to unify.
+   */
+  const STYLE_EXCEPTION = z.string().optional().describe("only when this place must look other than the rest of the book (the author asked, or a rule of the book allows it): the reason; a change that breaks a confirmed rule of the look is refused without it");
+  async function styleOf(list, exception = null) {
+    const model = await readModel(dir), profile = await readStyleProfile(dir), lang = langOf();
+    const found = [];
+    for (const x of list) {
+      const r = checkStyle({ model, lang, next: x.next, before: x.before ?? null, skip: x.key ?? null, profile });
+      found.push(...r.refused.map((d) => ({ ...d, where: x.where })), ...r.warnings.map((d) => ({ ...d, where: x.where })));
+    }
+    const refused = found.filter((d) => d.confirmed);
+    if (refused.length && !exception) throw new Error(`Not saved: it breaks the look of the book the author confirmed — ${refused.map(deviationText).join("; ")}. Write it as the rest of the book (style_usage shows where and how it is written), or call again with styleException = the reason when the author or a rule of the book wants this place different.`);
+    if (!found.length) return {};
+    return { style: { deviations: found.map((d) => `${d.where ? `${d.where}: ` : ""}${deviationText(d)}`), ...(exception ? { exception } : { todo: "Unify these with the rest of the book (style_usage shows how the book writes it) in this request, or say in your answer why this place differs; never defend a difference the author did not ask for." }) } };
+  }
+  // the make-up of the pages: what a page lacks against the other pages of its level (the uu5strings of the model page the first time)
+  const makeUpShown = new Set();
+  async function makeUpOf(pg) {
+    const model = await readModel(dir), settings = await readPageSettings(dir);
+    const first = !makeUpShown.has(pg);
+    const g = pageGaps(model, langOf(), pg, { ...settings, withModel: first });
+    if (!g) return {};
+    makeUpShown.add(pg);
+    const parts = g.missing.filter((k) => k !== "perex");
+    const todo = [
+      `Every ${g.level} of this book is made of: ${g.makeUp.join(", ")}${g.perexExpected ? ", with a perex" : ""}. This page lacks: ${g.missing.join(", ")}. Add it in this request without waiting to be asked, as the other pages have it (the author must not have to ask for it page by page).`,
+      parts.length ? (first ? `Take each missing part from \`parts\` (the same part on the model page "${g.model.name}"): keep its components, props, icons, colours and columns exactly, change only the texts and values that belong to this page (its numbers such as the count of its subpages, the time, the difficulty; its links) and put it where the book has it (at start = section_add index 0, at end = the last section).` : `The uu5strings of the missing parts: page_makeup with this page (from the model page "${g.model.name}").`) : "",
+      g.missing.includes("perex") ? `Write the perex with page_update desc, in the form of the model page's perex${first && g.modelPerex ? " (modelPerex)" : ""}.` : "",
+      "Only a page the author wants different stays without them: then say so in your answer.",
+    ].filter(Boolean).join(" ");
+    return { pageMakeUp: { ...g, todo } };
+  }
+
   const done = (r, what = {}) => text({ ok: true, ...what, changed: r.changed, removed: r.removed, ...(Object.keys(r.issues ?? {}).length ? { problems: r.issues } : {}) });
 
   const tools = [
@@ -93,7 +150,7 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
         // the objects of a section (pictures, diagrams, tables, code…): what annotation_add can point at with `object`
         const objectsIn = (content) => { const list = sectionObjects(content, langOf(), model.book?.primaryLanguage ?? null).map((o) => ({ object: `${o.type} ${o.n}`, component: o.name, ...(o.label ? { label: o.label } : {}), ...(o.caption ? { caption: o.caption } : {}), source: o.source ?? null })); return list.length ? { objects: list } : {}; };
         const sections = p.sectionOrderList.map((c) => { const content = model.section[`${code}/${c}`]?.content ?? ""; return { code: c, languages: languagesOf(content), ...(plain ? { text: readerText(lsiGet(content, langOf()) ?? content) } : { content }), ...objectsIn(content) }; });
-        return text({ code, name: p.name, desc: p.desc ?? "", state: p.state, sections });
+        return text({ code, name: p.name, desc: p.desc ?? "", state: p.state, sections, ...(await makeUpOf(code)) });
       })),
     tool("section_get", "One section: its uu5string content, its blocks (a section may be several Lsi blocks) and its editable texts in the editing language (rich-text blocks and headers, with the components around them). Use it before section_update with search/replace.", { page, code: section },
       guard(async ({ page: pg, code }) => {
@@ -104,9 +161,10 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
         return text({ page: pg, code, content: s.content, blocks: splitBlocks(s.content).length, languages: languagesOf(s.content), texts: textParts(s.content).filter((x) => !x.lang || x.lang === lang).map((x) => ({ kind: x.kind, path: x.path.join(" > "), text: x.kind === "text" ? plainText(x.value) : x.value })) });
       })),
     tool("page_add", "Add a page. after = the code of the page it goes after (with that page's subpages it goes after them; default the end of the book); child: true makes it the first subpage of `after`. name in the editing language. sections = uu5string contents of its sections in order (each is wrapped into the Lsi of the editing language as uuBookKit keeps it; give only the content). state default underConstruction. Returns the code of the new page.", {
-      name: z.string(), after: page.optional(), child: z.boolean().optional(), desc: z.string().optional().describe("perex: uu5string"), state: z.enum(PAGE_STATES).optional(), sections: z.array(z.string()).optional(),
-    }, guard(async ({ name, after, child, desc, state, sections = [] }) => {
+      name: z.string(), after: page.optional(), child: z.boolean().optional(), desc: z.string().optional().describe("perex: uu5string"), state: z.enum(PAGE_STATES).optional(), sections: z.array(z.string()).optional(), styleException: STYLE_EXCEPTION,
+    }, guard(async ({ name, after, child, desc, state, sections = [], styleException }) => {
       const texts = sections.map((c) => sectionText(c));
+      const style = await styleOf(texts.map((t, i) => ({ next: t, where: `section ${i + 1}` })), styleException);
       if (after) await pageOf(after);
       const r = await mutate("addPage", { name, lang: langOf(), after: after ?? null, child: Boolean(child), state });
       const code = r.result;
@@ -114,10 +172,10 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       // addPage makes one empty section, as uuBookKit does: the first given content goes into it
       const model = await readModel(dir), first = model.page[code].sectionOrderList[0];
       for (const [i, t] of texts.entries()) await (i === 0 && first ? mutate("updateSection", code, first, t) : mutate("addSection", code, { content: t }));
-      return done(r, { code });
+      return done(r, { code, ...style, ...(await makeUpOf(code)) });
     })),
     tool("page_update", "Change a page: name (in the editing language), desc (perex, uu5string).", { code: page, name: z.string().optional(), desc: z.string().optional() },
-      guard(async ({ code, name, desc }) => done(await mutate("updatePage", code, { name, lang: langOf(), desc: desc == null ? undefined : desc.startsWith("<uu5string") ? desc : `<uu5string/>${desc}` }), { code }))),
+      guard(async ({ code, name, desc }) => done(await mutate("updatePage", code, { name, lang: langOf(), desc: desc == null ? undefined : desc.startsWith("<uu5string") ? desc : `<uu5string/>${desc}` }), { code, ...(desc != null ? await makeUpOf(code) : {}) }))),
     tool("page_move", "Move a page with its subpages: after = the page it goes after (after that page's subpages), or `index` = a position in the reading order; indent = the depth (0 top level; at most one level under the page before it).", { code: page, after: page.optional(), index: z.number().int().min(0).optional(), indent: z.number().int().min(0).max(5).optional() },
       guard(async ({ code, after, index, indent }) => {
         let to = index;
@@ -132,13 +190,18 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
         }
         return done(await mutate("movePage", code, { index: to, indent }), { code });
       })),
-    tool("page_remove", "Remove a page (its subpages move one level up). Ask the author before removing what they did not ask to remove.", { code: page },
-      guard(async ({ code }) => done(await mutate("removePage", code), { code }))),
-    tool("section_add", "Add a section to a page: content = uu5string (wrapped into the Lsi of the editing language); index = its position (default the end).", { page, content: z.string(), index: z.number().int().min(0).optional() },
-      guard(async ({ page: pg, content, index }) => { await pageOf(pg); const r = await mutate("addSection", pg, { content: sectionText(content), index }); return done(r, { page: pg, code: r.result }); })),
+    tool("page_remove", "Remove a page: its subpages move one level up, or with withSubpages they go too (a whole chapter). Ask the author before removing what they did not ask to remove.", { code: page, withSubpages: z.boolean().optional() },
+      guard(async ({ code, withSubpages }) => done(await mutate("removePage", code, { withSubpages: Boolean(withSubpages) }), { code }))),
+    tool("section_add", "Add a section to a page: content = uu5string (wrapped into the Lsi of the editing language); index = its position (default the end).", { page, content: z.string(), index: z.number().int().min(0).optional(), styleException: STYLE_EXCEPTION },
+      guard(async ({ page: pg, content, index, styleException }) => {
+        await pageOf(pg);
+        const t = sectionText(content), style = await styleOf([{ next: t }], styleException);
+        const r = await mutate("addSection", pg, { content: t, index });
+        return done(r, { page: pg, code: r.result, ...style, ...(await makeUpOf(pg)) });
+      })),
     tool("section_update", "Change a section. Either `search` + `replace` (an exact piece of the section's uu5string, found once — the cheapest for small edits), or `content` = the new content of the editing language only (the other languages stay; for a section of several blocks give `block`, from 0), or `whole` = the whole uu5string of the section. The result is checked: only errors the change added stop it.", {
-      page, code: section, search: z.string().optional(), replace: z.string().optional(), content: z.string().optional(), block: z.number().int().min(0).optional(), whole: z.string().optional(),
-    }, guard(async ({ page: pg, code, search, replace, content, block = 0, whole }) => {
+      page, code: section, search: z.string().optional(), replace: z.string().optional(), content: z.string().optional(), block: z.number().int().min(0).optional(), whole: z.string().optional(), styleException: STYLE_EXCEPTION,
+    }, guard(async ({ page: pg, code, search, replace, content, block = 0, whole, styleException }) => {
       const { model } = await pageOf(pg);
       const before = model.section[`${pg}/${code}`]?.content;
       if (before == null) throw new Error(`No section ${code} on page ${pg}.`);
@@ -153,7 +216,9 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       else throw new Error("Give search + replace, content, or whole.");
       const r = checkEdit(before, next);
       if (!r.ok) throw new Error(`Not saved, the change breaks the uu5string: ${r.errors.map((e) => String(e.message).split("\n")[0]).join("; ")}`);
-      return done(await mutate("updateSection", pg, code, next), { page: pg, code });
+      const style = await styleOf([{ next, before, key: `${pg}/${code}` }], styleException);
+      const saved = await mutate("updateSection", pg, code, next);
+      return done(saved, { page: pg, code, ...style, ...(await makeUpOf(pg)) });
     })),
     // ---- translation (phase 7): languages inside the sections (Lsi items), one block at a time
     tool("translation_status", "Which pages (or, with `page`, which sections of one page) have the language `lang`: done, missing, stale (the source text changed after the translation), neutral (not in Lsi, the same for all languages), and whether the page name is translated. Source = the primary language of the book unless `from` is given.", { lang: z.string(), page: page.optional(), from: z.string().optional() },
@@ -238,18 +303,22 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       blocks[block] = { text: b.lsi ? lsiSet(b.text, lang, edited) : edited };
       return done(await mutate("updateSection", pg, code, blocks.map((x) => x.text).join("")), { page: pg, code, diagram: report });
     })),
-    tool("image_insert", "Put a picture into the book: a file (an absolute path, e.g. a picture from a material or one you made) or, with `prompt`, a picture generated by OpenAI (if the author turned picture generation on). It is kept in the project and uploaded to uuBookKit when the author publishes. Into the section `code` of `page` (appended at the end of the section, or of its block `block` in the editing language when `inLanguage` is true; by default the picture is the same for all languages), or, without `code`, as a new section at the end of the page. `alt` = a short description in the editing language.", {
-      page, code: section.optional(), file: z.string().optional(), prompt: z.string().optional(), size: z.enum(["1024x1024", "1536x1024", "1024x1536"]).optional(), alt: z.string().optional(), inLanguage: z.boolean().optional(), block: z.number().int().min(0).optional(),
-    }, guard(async ({ page: pg, code, file, prompt, size, alt = "", inLanguage = false, block = 0 }) => {
+    tool("image_insert", "Put a picture into the book: a file (an absolute path, e.g. a picture from a material, one you downloaded with picture_download, or one you made), `url` = the address of a picture on the web, in a uuBookKit book or a uuManagementKit document (downloaded first, as picture_download), or, with `prompt`, a picture generated by OpenAI (if the author turned picture generation on). With `prompt`, `from` gives pictures to make it FROM (up to 10): a photo of a device, a person, a screenshot… that the new picture must show the same (redraw a device from its photos, an illustration of a set made of the devices of the photos). Use it whenever the author attaches pictures for a generated one or asks to use pictures as a model (\"použij obrázky jako předlohu\"): items are absolute paths of files (the pictures attached in the chat, .studio/attachments/…), paths in the project (assets/…), or the src of a picture of the book as page_get / section_get show it (…/getBinaryData?code=… or app://studio/project-asset/…), or addresses of pictures on the web. Say in the prompt what to keep from them. It is kept in the project and uploaded to uuBookKit when the author publishes. Into the section `code` of `page` (appended at the end of the section, or of its block `block` in the editing language when `inLanguage` is true; by default the picture is the same for all languages), or, without `code`, as a new section at the end of the page. `alt` = a short description in the editing language.", {
+      page, code: section.optional(), file: z.string().optional(), url: z.string().optional(), prompt: z.string().optional(), size: z.enum(["1024x1024", "1536x1024", "1024x1536"]).optional(), from: z.array(z.string()).max(10).optional(), alt: z.string().optional(), inLanguage: z.boolean().optional(), block: z.number().int().min(0).optional(),
+    }, guard(async ({ page: pg, code, file, url, prompt, size, from = [], alt = "", inLanguage = false, block = 0 }) => {
       const { model } = await pageOf(pg);
       let name;
-      if (file) name = await addAssetFile(dir, path.isAbsolute(file) ? file : path.join(dir, file));
+      if (url && !prompt) {
+        if (!pictures) return fail("Downloading pictures is not available in this app.");
+        name = await addAssetFile(dir, (await pictures.download(dir, url)).file);
+      } else if (file) name = await addAssetFile(dir, path.isAbsolute(file) ? file : path.join(dir, file));
       else if (prompt) {
         if (!images) return fail("Picture generation is not available in this app.");
-        const r = await images.generate(dir, { prompt, size, name: alt || "picture" });
+        const models = await Promise.all(from.map(modelPicture));
+        const r = await images.generate(dir, { prompt, size, name: alt || "picture", images: models });
         if (!r.file) return fail(r.message ?? "No picture was generated.");
         name = path.basename(r.file);
-      } else return fail("Give `file` or `prompt`.");
+      } else return fail("Give `file`, `url` or `prompt`.");
       const tag = imageTag(assetUrl(dir, name), alt);
       if (!code) { const r = await mutate("addSection", pg, { content: `<uu5string/>${tag}` }); return done(r, { page: pg, code: r.result, picture: name }); }
       const before = model.section[`${pg}/${code}`]?.content;
@@ -263,6 +332,12 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       } else next = `${before}${tag}`;
       return done(await mutate("updateSection", pg, code, next), { page: pg, code, picture: name });
     })),
+    ...(pictures ? [
+      tool("pictures_find", "The pictures of a page elsewhere, to take one into the book: a web page (e.g. the product page of a device), a page of a uuBookKit book (…/book/page?code=…) or a uuManagementKit document (…?oid=…, its page with pageOid), read with the author's sign-in. → the addresses of its pictures (src) with their alt texts (and width/height when the page gives them), in the order of the page; the first ones of a web page are often its main picture (meta). Then picture_download the one you want and look at it, or give its address to image_insert url.", { url: z.string().describe("the address of the page") },
+        guard(async ({ url }) => text(await pictures.find(url)))),
+      tool("picture_download", "Download a picture by its address (a picture on the web, …/getBinaryData?code=… of a uuBookKit book or of a uuManagementKit document, with the author's sign-in) into the project: → `file`, its absolute path. Look at it with Read before you use it (is it the right thing, good enough?); then image_insert file, or image_insert prompt + from to generate a picture from it. Downloading changes nothing in the book.", { url: z.string().describe("the address of the picture (from pictures_find, or one you know)") },
+        guard(async ({ url }) => text(await pictures.download(dir, url)))),
+    ] : []),
     tool("diagram_read", "The uuBml diagrams of a section as Mermaid (to check or change one: edit the Mermaid and write it back with diagram_set mode replace and its index).", { page, code: section },
       guard(async ({ page: pg, code }) => {
         const { model } = await pageOf(pg);
@@ -314,10 +389,45 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
         }
         return text(await lookFromBook(folder ? { book: folder } : { url }));
       }))] : []),
+    tool("style_profile", "THE LOOK OF THIS BOOK as the book itself writes it: rules derived from its sections where it is consistent (a component and the value of a prop in at least 80 % of at least 4 uses, e.g. Uu5Bricks.Section headerSeparator, InfoBlock colorScheme; the outer component of a section), each with how many uses keep to it and its status: confirmed by the author (a change that breaks it is refused), auto (derived; a change that breaks it comes back as a deviation to unify) or off. Read it before you write or restyle sections, together with the rules of the section \"Vzhled\".", {},
+      guard(async () => { const model = await readModel(dir); return text(await styleProfileOf(dir, model, langOf())); })),
+    tool("page_makeup", "THE MAKE-UP OF THE PAGES of this book: what its chapters (top-level pages), subpages and deeper pages are made of (the parts most of them have: e.g. a row of cards with the difficulty, time and lessons at the start, the contents of the chapter at the end, a section with a panel of questions at the end of a subpage; and the perex), the model page of each level and the pages that lack parts. With `page`: what that page lacks and the uu5strings of the same parts on the model page, to build them the same way. Read it before you write new chapters or subpages, so they come out like the rest of the book without the author asking.", { page: page.optional() },
+      guard(async ({ page: pg }) => {
+        const model = await readModel(dir), settings = await readPageSettings(dir);
+        if (pg) return text(pageGaps(model, langOf(), pg, settings) ?? { page: pg, missing: [], note: "This page has all parts of its level (or its level has no make-up)." });
+        const names = ["chapters", "subpages", "deeper pages"];
+        return text({ levels: pagePatterns(model, langOf(), settings).map((l) => ({ level: names[l.level], builtPages: l.built, parts: l.slots.map((x) => ({ kind: x.kind, components: [x.outer, ...x.markers], at: x.at, pages: x.count })), perex: l.perex, model: { page: l.model, name: l.modelName, chosenByAuthor: l.chosen }, lacking: l.pages })) });
+      })),
+    tool("style_usage", "Where and how the book uses a component (and the values of one of its props), with the counts of the values: use it when a place looks other than the rest (the author asks why one heading is underlined, one box another colour) to see what the book does and unify it, and to check a deviation section_update reported. depth = how many components of the same tag it is inside (a nested Uu5Bricks.Section is a sub-heading).", { tag: z.string().describe("e.g. Uu5Bricks.Section"), prop: z.string().optional().describe("e.g. headerSeparator") },
+      guard(async ({ tag, prop }) => text(styleUsage(await readModel(dir), langOf(), { tag, prop: prop ?? null })))),
+    tool("style_rule_set", "Change the status of a rule of the look (id from style_profile, or of a deviation a tool reported: \"<component>:<prop>\", \"outer\"): confirmed (keep to it strictly), off (do not check it) or auto. ONLY when the author says so (\"tohle tak má být všude\", \"tady je výjimka v pořádku\").", { id: z.string(), status: z.enum(["confirmed", "off", "auto"]), value: z.string().optional().describe("for confirmed: the value to keep (default the one the book has); \"(none)\" = without the prop") },
+      guard(async ({ id, status, value }) => {
+        const model = await readModel(dir), prof = await styleProfileOf(dir, model, langOf());
+        const [key, prop] = id === "outer" ? [null, null] : [id.slice(0, id.lastIndexOf(":")), id.slice(id.lastIndexOf(":") + 1)];
+        const rule = prof.rules.find((r) => r.id === id) ?? (id === "outer" ? { id, kind: "outer", label: "the outer component of a section" } : { id, kind: "prop", key, tag: key.split("@")[0], depth: Number(key.split("@")[1] ?? 0), prop, label: `${key} ${prop}` });
+        if (status === "confirmed" && rule.value == null && value == null) throw new Error("Give value: the book has no consistent value for it.");
+        await setStyleRule(dir, rule, status, value);
+        onStyle();
+        return text({ ok: true, id, status });
+      })),
     tool("look_get", "What a sample book is made of, for rules of its look: the components it uses (on how many pages and sections, the values of their props such as colorScheme, significance, headerSeparator, level), the tags of its rich text, the number of sections of a page, the skeleton of each page (the outer component of each section), the perex, and the shortest example section of each main component as its uu5string. Read whole pages with look_page.", { id: z.string() },
       guard(async ({ id }) => { const l = await readLook(dir, id); return text({ id: l.id, title: l.title, url: l.url, language: l.lang, pagesInBook: l.total, ...analyzeLook(l.pages) }); })),
     tool("look_page", "One page of a sample book as it is: its perex and the uu5string of each section in order (one language), to see how a page of the kind is built.", { id: z.string(), page: z.string().describe("code of the page (from look_get skeleton)") },
       guard(async ({ id, page: code }) => { const l = await readLook(dir, id); const p = l.pages.find((x) => x.code === code); if (!p) throw new Error(`No page ${code} in the sample (see the skeleton of look_get).`); return text(p); })),
+    // how the page looks: drawn as uuBookKit shows it over the whole screen, the pictures go to the model (and into .studio/shots)
+    ...(pageView ? [tool("page_view", "SEE a page of the book as the reader sees it in uuBookKit over the whole screen (a desktop window, the content at most 1152 px wide as uuBookKit has it), drawn from the book here with all changes not yet published: screenshots of the page, one screen (1280 × 900) each, from the top. Use it whenever how the page LOOKS matters: before and after you change the size or place of a picture, columns, cards, tables, colours or the layout, when you design or improve the look of a page, and when the author says something looks wrong (too big, too small, crowded…): judge sizes from the screenshot, never from the props alone, and check your change in a new screenshot before you say it is done. A long page has more screens: `from` = the first screen (0-based), up to 4 a call; the answer says how many there are.", { page, lang: z.string().optional().describe("language of the page (the editing language by default)"), from: z.number().int().min(0).optional() },
+      guard(async ({ page: pg, lang, from = 0 }) => {
+        await pageOf(pg);
+        const r = await pageView(pg, { lang: lang ?? langOf(), from, max: 4 });
+        if (!r.screens.length) throw new Error(from >= r.total ? `The page has only ${r.total} screen(s) (from 0 to ${r.total - 1}).` : "The page could not be captured.");
+        const shots = path.join(dir, ".studio", "shots");
+        await mkdir(shots, { recursive: true });
+        const files = [];
+        for (const s of r.screens) { const f = path.join(shots, `${pg}-${s.index + 1}.jpg`); await writeFile(f, s.jpeg); files.push(f); }
+        const last = r.screens.at(-1).index;
+        const info = { page: pg, screens: `${r.screens[0].index + 1}–${last + 1} of ${r.total}`, window: `${r.width} × 900 px per screen, page ${r.height} px high`, files, ...(last + 1 < r.total ? { more: `from: ${last + 1} for the next screens` } : {}) };
+        return { content: [{ type: "text", text: JSON.stringify(info, null, 2) }, ...r.screens.map((s) => ({ type: "image", data: s.jpeg.toString("base64"), mimeType: "image/jpeg" }))] };
+      }))] : []),
     tool("sources_search", "Find lines in the texts of the materials that contain all the given words.", { query: z.string() },
       guard(async ({ query }) => text(await searchSources(dir, query)))),
     // templates of how a page looks: the uu5strings of a model page kept exactly, for building another page the same way

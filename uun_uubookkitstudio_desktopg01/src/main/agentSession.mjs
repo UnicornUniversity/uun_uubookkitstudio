@@ -60,7 +60,7 @@ export function catalogueServer(home = os.homedir()) {
   return null;
 }
 
-export function createAgentSessions({ emit = () => {}, changes, root, modelLabel = async () => null, makeClaude = (o) => new ClaudeAgent(o), makeCodex = (o) => new CodexAgent(o), startHttp = studioMcpHttp.startBrowserMcpHttp, annotations = null, images = null, appDir = null, templates = null, logoModels = null, styleFromBook = null, lookFromBook = null }) {
+export function createAgentSessions({ emit = () => {}, changes, root, modelLabel = async () => null, makeClaude = (o) => new ClaudeAgent(o), makeCodex = (o) => new CodexAgent(o), startHttp = studioMcpHttp.startBrowserMcpHttp, annotations = null, images = null, appDir = null, templates = null, logoModels = null, styleFromBook = null, lookFromBook = null, pageView = null, pictures = null }) {
   const sessions = new Map(); // dir → { agent, provider, chatId, busy, http }
 
   async function turnFor(dir, { context, lang, rulesOnly = false, journal }, provider) {
@@ -75,6 +75,9 @@ export function createAgentSessions({ emit = () => {}, changes, root, modelLabel
         appDir, onLogo: () => emit("logo:changed", { dir }), templates, logoModels,
         styleFromBook: styleFromBook ? (from, take) => styleFromBook(dir, from, take, journal) : null,
         lookFromBook: lookFromBook ? (from) => lookFromBook(dir, from) : null,
+        pageView: pageView ? (page, opts) => pageView(dir, page, opts) : null,
+        pictures,
+        onStyle: () => emit("style:changed", { dir }),
       });
       if (provider === "codex") {
         const s = sessions.get(dir);
@@ -105,6 +108,7 @@ export function createAgentSessions({ emit = () => {}, changes, root, modelLabel
     const provider = providerOfModel(model);
     let s = sessions.get(dir);
     if (s?.busy) throw new Error(L("Agent ještě pracuje na předchozím požadavku.", "The agent is still working on the previous request."));
+    images?.reset?.(); // at most a few pictures per request of the author (as uuCourseKit Studio), not per run of the app
     const state = await readState(dir);
     const chat = state.chats.find((c) => c.id === chatId) ?? Chats.current(state);
     const sessionId = provider === "codex" ? chat.codexSessionId : chat.sessionId;

@@ -26,6 +26,7 @@ export const isEmptyUu5 = (content) => !String(content ?? "").replace(/<uu5strin
 const same = (a, b) => hashOf(a ?? null) === hashOf(b ?? null);
 /** Fields of a page the publish writes (name with updatePage, state with setStateOnPageList); desc has no uuCmd known to the studio. */
 export const PAGE_FIELDS = ["name", "state"];
+const BOOK_FIELD_LABEL = { theme: "barvy", name: "název", languages: "jazyky", primaryLanguage: "hlavní jazyk", home: "domovská stránka", technologyType: "technologie", useCustomMenu: "vlastní menu" };
 const BOOK_TEXT_LABEL = { desc: "popis", intro: "úvod pro čtenáře bez přístupu", textPageTested: "text stránky v testování", textPageUnderConstruction: "text rozpracované stránky", textPageClosed: "text uzavřené stránky", textPageNotFound: "text nenalezené stránky" };
 export const OPS = ["addPage", "trashPage", "move", "pageFields", "states", "updateSection", "pageDesc", "addSection", "trashSection", "orderSections", "book", "bookText"];
 
@@ -487,10 +488,19 @@ export async function runPlan({ plan, dir, client, onProgress = () => {}, onRema
         await writeDesc(it.page, (await readModel(dir)).page[it.page]?.desc ?? "<uu5string/>");
         written.add(it.key);
       } else if (it.op === "book") {
-        // as the settings of uuBookKit send it: the fields with the revision of the book (read just now)
-        const ws = await client.loadWorkspace?.().catch(() => null);
-        const rev = (ws?.data ?? ws)?.sys?.rev;
-        await client.updateBook({ ...it.fields, ...(rev != null ? { sys: { rev } } : {}) });
+        // as the settings of uuBookKit send it: the changed fields with the revision of the book read just now ({ theme, sys: { rev } }).
+        // Then read back: a field uuBookKit did not take (it answers OK and only warns) is a failure, not a silent "done" whose change
+        // then disappears in the rebase; read twice, the first answer after the write may still be the old one
+        const book = async () => { const ws = await client.loadWorkspace?.().catch(() => null); return ws ? (ws.data ?? ws) : null; };
+        const rev = (await book())?.sys?.rev;
+        const r = await client.updateBook({ ...it.fields, ...(rev != null ? { sys: { rev } } : {}) });
+        const missing = (now) => (now ? Object.keys(it.fields).filter((f) => !same(now[f], it.fields[f])) : []);
+        let notTaken = missing(await book());
+        if (notTaken.length) { await new Promise((res) => setTimeout(res, 1500)); notTaken = missing(await book()); }
+        if (notTaken.length) {
+          const warn = Object.values(r?.uuAppErrorMap ?? {}).map((w) => w?.message).filter(Boolean).join("; ");
+          throw new Error(`uuBookKit změnu nepřevzal (${notTaken.map((f) => BOOK_FIELD_LABEL[f] ?? f).join(", ")})${warn ? `: ${warn}` : ""}.`);
+        }
         written.add("book");
       } else if (it.op === "bookText") {
         const ws = await client.loadWorkspace();

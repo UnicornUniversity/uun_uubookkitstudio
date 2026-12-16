@@ -9,6 +9,7 @@ import { createPlus4uAuth } from "@uun/uustudio-core";
 import { configureCore, APP_NAME } from "./appConfig.mjs";
 import { createApi } from "./api.mjs";
 import { capturePageShot } from "./pageShot.mjs";
+import { capturePageView } from "./pageView.mjs";
 import { paletteOf } from "./logoModels.mjs";
 import { listProjects, projectsRoot } from "./projects.mjs";
 import { buildMenuTemplate } from "./menu.mjs";
@@ -117,6 +118,8 @@ app.whenReady().then(async () => {
     saveFile: async (opts) => (await dialog.showSaveDialog(win, opts)).filePath || null,
     userDataDir: app.getPath("userData"), safeStorage,
     pageShot: (url) => capturePageShot(BrowserWindow, url),
+    // a page of the book drawn as uuBookKit shows it, for the agent to look at (page_view)
+    pageView: (dir, page, opts) => capturePageView(BrowserWindow, { origin: ORIGIN, preload: path.join(import.meta.dirname, "preload.cjs"), dir, page, ...opts }),
     // the colours of a model logo (PNG, JPG, WebP: SVG has none to read here)
     imagePalette: async (buf, ext, opts) => { if (ext === "svg") return []; const img = nativeImage.createFromBuffer(buf); if (img.isEmpty()) return []; return paletteOf(img.resize({ width: 64 }).toBitmap(), opts); },
     openPath: (p) => shell.openPath(p),

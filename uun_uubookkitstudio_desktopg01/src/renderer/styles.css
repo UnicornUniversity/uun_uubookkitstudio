@@ -391,6 +391,7 @@ select.ip-gap:disabled{color:var(--fg);opacity:1;background-image:none;cursor:de
 .pv-th{display:flex;align-items:center;gap:10px;margin:0 0 10px;font-size:14px;color:var(--fg)}.pv-th .mute{font-size:12px;font-weight:400}
 .pv-tk{padding:1px 8px;font-size:10px;background:color-mix(in srgb,var(--fg) 8%,transparent);color:var(--mute)}
 .pv-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.pv-grid > .pv-empty{grid-column:1 / -1}
 .pv-lesson{display:flex;flex-direction:column;gap:8px;padding:14px 16px;border:1px solid var(--line);border-radius:16px;background:var(--panel);transition:border-color .15s,box-shadow .15s}
 .pv-lesson:hover{border-color:color-mix(in srgb,var(--acc) 45%,transparent);box-shadow:0 6px 22px rgba(0,0,0,.18)}
 .pv-lesson header{display:flex;align-items:flex-start;gap:10px}
@@ -2132,7 +2133,15 @@ img.bk-dia-shot{width:calc(100% - 16px);height:calc(100% - 16px);object-fit:cont
 ::highlight(bk-hl-suggestion) { text-decoration: line-through 2px rgba(220, 60, 60, .85); background-color: rgba(240, 80, 80, .10); }
 ::highlight(bk-hl-resolved) { text-decoration: underline 1px dotted rgba(128, 128, 128, .7); text-underline-offset: 3px; }
 ::highlight(bk-hl-draft) { background-color: rgba(70, 140, 240, .30); }
-::highlight(bk-hl-active) { background-color: rgba(255, 170, 0, .55); }
+/* the active one: the same colour, stronger (a highlighter pen keeps its colour) */
+::highlight(bk-hl-yellow-active) { background-color: rgba(255, 196, 0, .62); }
+::highlight(bk-hl-green-active) { background-color: rgba(60, 180, 100, .52); }
+::highlight(bk-hl-red-active) { background-color: rgba(235, 70, 70, .48); }
+::highlight(bk-hl-blue-active) { background-color: rgba(60, 130, 240, .45); }
+::highlight(bk-hl-purple-active) { background-color: rgba(150, 90, 225, .45); }
+::highlight(bk-hl-comment-active) { background-color: rgba(255, 170, 0, .50); text-decoration: underline 2px rgba(230, 150, 20, .9); text-underline-offset: 3px; }
+::highlight(bk-hl-suggestion-active) { text-decoration: line-through 2px rgba(220, 60, 60, .95); background-color: rgba(240, 80, 80, .22); }
+::highlight(bk-hl-resolved-active) { background-color: rgba(128, 128, 128, .18); text-decoration: underline 1px dotted rgba(128, 128, 128, .8); text-underline-offset: 3px; }
 .bk-dot { width: 14px; height: 14px; border-radius: 50%; border: 1px solid rgba(0,0,0,.15); padding: 0; flex: none; cursor: pointer; display: inline-block; }
 .bk-dot.sm { width: 10px; height: 10px; cursor: default; }
 .bk-dot.on { outline: 2px solid var(--fg); outline-offset: 1px; }
@@ -2160,6 +2169,8 @@ body[data-glass] .bk-margin-head { background: transparent; }
 body[data-glass] .bk-card { background: var(--glass-thick); border-color: var(--glass-edge); }
 .bk-card-head { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--mute); }
 .bk-card-head .bk-kind { font-weight: 600; color: var(--fg); }
+/* the spacer of the review: the icons of a card (delete, more), Resolve / Comment and the filters of the head go to the right */
+.bk-margin-head .grow, .bk-card-head .grow, .bk-card-actions .grow { flex: 1; min-width: 0; }
 .bk-card .icon.sm { width: 22px; height: 22px; }
 .bk-card-menu { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 6px 0; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
 .bk-card-menu .danger { color: #d04040; }
@@ -2761,3 +2772,55 @@ body[data-glass] .bk-head::after { background: var(--glass-wash), var(--canvas);
 /* a page with no change: in the tree for its place in the book, greyed and not to be picked */
 .pk-row.pk-same .grow { color: var(--mute); }
 .pk-row.pk-same input { opacity: .35; }
+
+/* page_view: a page drawn alone as uuBookKit shows it over the whole screen (.uu-bookkit-page { max-width: 1152px }), for the picture of
+   the agent (PageShot.jsx) */
+html:has(body[data-shot]), body[data-shot] { height: auto; background: #fff; }
+body[data-shot] { display: block; overflow-y: auto; }
+body[data-shot] #uu5 { display: block; min-height: 100vh; background: #fff; }
+.shot-screen { background: #fff; color: #1d1f24; padding: 24px 32px 48px; box-sizing: border-box; }
+.shot-page.bk-paper { max-width: 1152px; margin: 0 auto; padding: 0; border: 0; border-radius: 0; box-shadow: none; background: #fff; }
+.shot-title { font-size: 32px; line-height: 1.25; font-weight: 400; margin: 8px 0 16px; }
+.shot-perex { font-size: 18px; color: #555; margin-bottom: 24px; }
+.shot-sec { margin: 0 0 16px; }
+.shot-err { padding: 24px; color: #b42318; font: 14px system-ui, sans-serif; }
+/* the buttons of the review panel (✓ resolved, › fold, the folded comment): round, never squeezed by the row */
+.bk-margin-head button.icon, .bk-margin.bk-folded button.icon { flex: none; width: 30px; height: 30px; min-width: 30px; padding: 0; display: grid; place-items: center; border-radius: 999px; aspect-ratio: 1; }
+/* Glass mode paints the chosen @ item in solid accent with white text (mockstudio-glass.css): keep its kind label and hint readable on it */
+body[data-glass] #chat #form #mentions button.on .mn-k,body[data-glass] #chat #form #mentions button.on small{color:rgba(255,255,255,.82)!important}
+/* The ✕ that takes a chip (a part of the book, a finding) off the message: a round button (the glass form rule otherwise stretches it into a pill) */
+#chat #form .findchip > button:not(#x1):not(#x2):not(#x3):not(#x4){flex:none;width:22px;height:22px;min-width:22px;padding:0!important;display:inline-grid;place-items:center;border-radius:50%!important;font-size:11px;line-height:1;align-self:center}
+
+/* one look for the book (Vzhled): the rules derived from its sections */
+.st-card .st-sum{font-size:12px}
+.st-list{display:flex;flex-direction:column;gap:2px;margin-top:8px}
+.st-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;align-items:center;gap:12px;padding:7px 0;border-top:1px solid var(--line)}
+.st-row:first-child{border-top:0}
+.st-row.off{opacity:.55}
+.st-what{display:flex;flex-direction:column;gap:2px;min-width:0}
+.st-title{font-size:13px;line-height:1.35}
+.st-val{font-size:11.5px;font-weight:400;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.st-val code{font-size:11.5px}
+.st-n{font-size:12px;font-variant-numeric:tabular-nums}
+.st-fix{min-width:88px;font-size:12px;justify-self:end}
+
+/* Structure: the bin of a page or chapter, and the hand of a dragged chapter or page */
+.bsv-tools .bsv-del:hover{color:#d33}
+.bsv [draggable="true"]{cursor:grab}
+.bsv [draggable="true"] button{cursor:pointer}
+
+/* Make-up of the pages (Vzhled → Jednotný vzhled knihy) */
+.st-sub{display:flex;flex-direction:column;gap:2px;margin:14px 0 6px}
+.st-sub .mute{font-size:12px}
+.st-mks{display:flex;flex-direction:column;gap:10px}
+.st-mk{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:flex;flex-direction:column;gap:6px}
+.st-mk-head{display:flex;align-items:baseline;gap:8px}
+.st-mk-head .mute{font-size:12px}
+.st-mk-parts{margin:0;padding-left:20px;font-size:13px;line-height:1.5}
+.st-mk-model{display:flex;align-items:center;gap:8px;font-size:12.5px}
+.st-mk-model select{max-width:340px}
+.st-mk-lack{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;font-size:12.5px}
+.st-mk-lack ul{flex-basis:100%;margin:2px 0 0;padding-left:18px;display:flex;flex-direction:column;gap:3px}
+.st-mk-lack li .link.mute{margin-left:8px;font-size:11.5px}
+.st-mk-name{font-weight:600}
+.st-mk-apart{font-size:12px;display:flex;flex-wrap:wrap;gap:4px 10px}

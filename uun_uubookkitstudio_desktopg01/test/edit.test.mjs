@@ -39,6 +39,15 @@ test("edit: add, move with children, indent, remove keeps a valid structure", ()
   assert.equal(validateEntity("structure", m.structure).ok, true);
 });
 
+test("removePage withSubpages removes a chapter with all pages under it and their sections", () => {
+  const m = { structure: [{ code: "a", indent: 0, visible: true }, { code: "b", indent: 1, visible: true }, { code: "c", indent: 2, visible: true }, { code: "d", indent: 0, visible: true }],
+    page: Object.fromEntries(["a", "b", "c", "d"].map((c) => [c, { code: c, sectionOrderList: ["s"] }])), section: Object.fromEntries(["a", "b", "c", "d"].map((c) => [`${c}/s`, { page: c, code: "s" }])) };
+  assert.deepEqual(Edit.removePage(m, "a", { withSubpages: true }), ["a", "b", "c"]);
+  assert.deepEqual(m.structure.map((s) => `${s.code}:${s.indent}`), ["d:0"]);
+  assert.deepEqual(Object.keys(m.page), ["d"]);
+  assert.deepEqual(Object.keys(m.section), ["d/s"]);
+});
+
 test("edit: states, visibility, sections", () => {
   const m = fresh();
   Edit.setStates(m, ["home", "18037430"], "closed");

@@ -41,7 +41,7 @@ test("the colour of a logo: its design, or the colour covering most of its pictu
   assert.equal(dominantColor(new Uint8ClampedArray([255, 255, 255, 255, 0, 0, 0, 255]), { step: 1 }), null);
 });
 
-test("publish: the colours of the book go to uuBookKit with updateBook and the revision of the book", async () => {
+test("publish: the colours of the book go to uuBookKit with updateBook (the fields with the revision of the book, as uuBookKit sends them)", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "bookstudio-theme-"));
   try {
     const p = await createProject({ root, name: "Backend", bookUrl: "https://uuapp.plus4u.net/uu-bookkit-maing01/8962d5830fac414698f0d1ade5b2ca2c/" });
@@ -58,5 +58,23 @@ test("publish: the colours of the book go to uuBookKit with updateBook and the r
     assert.deepEqual(call.dto.theme, { main: "hsla(206,100%,33%,1)", fontColor: "light" });
     assert.equal(typeof call.dto.sys?.rev, "number");
     assert.deepEqual((await preparePublish({ dir: p.dir, client: server })).plan.items, []);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("publish: colours uuBookKit does not take are a failure, and stay here as a change", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "bookstudio-theme-"));
+  try {
+    const p = await createProject({ root, name: "Backend", bookUrl: "https://uuapp.plus4u.net/uu-bookkit-maing01/8962d5830fac414698f0d1ade5b2ca2c/" });
+    const server = fakeBookKit();
+    await pull({ dir: p.dir, client: server });
+    const changes = createBookChanges({ log: { warn() {} } });
+    await changes.mutate(p.dir, "setBookTheme", { main: "#0060a8" });
+    server.updateBook = async () => ({ uuAppErrorMap: { "uu-bookkit-main/updateBook/unsupportedKeys": { type: "warning", message: "DtoIn contains unsupported keys.", paramMap: { unsupportedKeyList: ["$.theme"] } } } });
+    const { plan } = await preparePublish({ dir: p.dir, client: server });
+    const r = await publish({ dir: p.dir, client: server, plan });
+    assert.equal(r.failed.length, 1);
+    assert.match(r.failed[0].error.message, /nepřevzal \(barvy\): DtoIn contains unsupported keys/);
+    assert.deepEqual((await readModel(p.dir)).book.theme, { main: "hsla(206,100%,33%,1)", fontColor: "light" });
+    assert.deepEqual((await preparePublish({ dir: p.dir, client: server })).plan.items.map((i) => i.op), ["book"]);
   } finally { await rm(root, { recursive: true, force: true }); }
 });

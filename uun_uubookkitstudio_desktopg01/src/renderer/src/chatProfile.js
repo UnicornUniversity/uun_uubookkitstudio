@@ -20,13 +20,15 @@ export async function bookMentions(dir) {
     };
   });
   const kinds = SOURCE_KIND();
+  // the chat shows the first 12 matches and searches only the name and the hint: the few templates and materials go first,
+  // so that a long book does not push them out, and the hint names the kind, so that "@šablona" finds them
   return [
-    ...pages,
     ...templates.map((tp) => ({
-      key: `t:${tp.id}`, kind: "template", kindLabel: t("Šablona", "Template"), label: tp.name, hint: tp.from?.title && tp.from.title !== tp.name ? tp.from.title : t(`${tp.sections} sekce`, `${tp.sections} sections`),
+      key: `t:${tp.id}`, kind: "template", kindLabel: t("Šablona", "Template"), label: tp.name, hint: `${t("šablona vzhledu", "look template")} · ${tp.from?.title && tp.from.title !== tp.name ? tp.from.title : t(`${tp.sections} sekce`, `${tp.sections} sections`)}`,
       attachment: { item: true, chip: t("Šablona vzhledu", "Look template"), label: tp.name, text: `The look template “${tp.name}” (id ${tp.id}): read it with template_get and build the page from its sections exactly, changing only the texts and values${tp.note ? `; the author's instructions for it: ${tp.note}` : ""}.` },
     })),
-    ...sources.map((s) => ({ key: `s:${s.id}`, kind: "source", kindLabel: t("Materiál", "Material"), label: s.title, hint: kinds[s.kind] ?? s.kind, material: { id: s.id, title: s.title, kind: s.kind } })),
+    ...sources.map((s) => ({ key: `s:${s.id}`, kind: "source", kindLabel: t("Materiál", "Material"), label: s.title, hint: `${t("materiál", "material")} · ${kinds[s.kind] ?? s.kind}`, material: { id: s.id, title: s.title, kind: s.kind } })),
+    ...pages,
   ];
 }
 
@@ -42,6 +44,8 @@ const toolLabels = () => ({
   template_from_link: t("Vytvářím šablonu ze vzoru", "Making a template from the model"), template_from_page: t("Ukládám stránku jako šablonu", "Keeping a page as a template"),
   look_list: t("Čtu vzorové knihy", "Reading the sample books"), look_get: t("Procházím vzhled vzorové knihy", "Going through the look of the sample book"), look_page: t("Čtu stránku vzorové knihy", "Reading a page of the sample book"),
   template_create: t("Ukládám novou šablonu vzhledu", "Saving a new look template"), template_update: t("Upravuji šablonu vzhledu", "Updating a look template"),
+  style_profile: t("Čtu vzhled knihy", "Reading the look of the book"), style_usage: t("Zjišťuji, jak to kniha píše jinde", "Checking how the book writes it elsewhere"), style_rule_set: t("Měním pravidlo vzhledu", "Changing a rule of the look"), page_makeup: t("Zjišťuji, z čeho se skládají stránky knihy", "Checking what the pages of the book are made of"),
+  pictures_find: t("Hledám obrázky na stránce", "Looking for pictures on a page"), picture_download: t("Stahuji obrázek", "Downloading a picture"),
 });
 
 export const bookChatProfile = {

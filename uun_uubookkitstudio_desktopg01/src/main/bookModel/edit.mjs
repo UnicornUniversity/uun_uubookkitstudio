@@ -95,15 +95,24 @@ export function setStates(model, codes, state) {
   return codes.length;
 }
 
-/** Removes a page with its sections; the pages under it move one level up. */
-export function removePage(model, code) {
+/**
+ * Removes a page with its sections; the pages under it move one level up, or (`withSubpages`) go with it, a whole chapter at once.
+ * → the code, or with subpages the codes removed.
+ */
+export function removePage(model, code, { withSubpages = false } = {}) {
   const [i, n] = subtreeOf(model, code);
-  for (let k = i + 1; k < i + n; k++) model.structure[k].indent--;
-  model.structure.splice(i, 1);
+  const gone = withSubpages ? model.structure.slice(i, i + n).map((s) => s.code) : [code];
+  if (withSubpages) model.structure.splice(i, n);
+  else {
+    for (let k = i + 1; k < i + n; k++) model.structure[k].indent--;
+    model.structure.splice(i, 1);
+  }
   fixIndents(model.structure);
-  for (const s of pageOf(model, code).sectionOrderList) delete model.section[`${code}/${s}`];
-  delete model.page[code];
-  return code;
+  for (const c of gone) {
+    for (const s of pageOf(model, c).sectionOrderList) delete model.section[`${c}/${s}`];
+    delete model.page[c];
+  }
+  return withSubpages ? gone : code;
 }
 
 /** A new section of a page at `index` (the end when missing). */
