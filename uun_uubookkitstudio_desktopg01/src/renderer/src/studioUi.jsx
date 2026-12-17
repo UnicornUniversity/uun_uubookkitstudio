@@ -24,12 +24,13 @@ configureUi({
 });
 
 // the page states of uuBookKit (the book sends their names and icons; these are the defaults until it is downloaded)
+// colours as in uuBookKit: under construction orange (W), test dark blue (T), active green, closed darker navy (C)
 configureStates({
   list: [
-    ["underConstruction", t("Rozpracováno", "Under construction"), "#8b95a1"],
-    ["test", t("Testováno", "Test"), "#e0a030"],
+    ["underConstruction", t("Rozpracováno", "Under construction"), "#f5a623"],
+    ["test", t("Testováno", "Test"), "#2b5fa8"],
     ["active", t("Aktivní", "Active"), "#1e9e5a"],
-    ["closed", t("Uzavřeno", "Closed"), "#c94a4a"],
+    ["closed", t("Uzavřeno", "Closed"), "#1c2370"],
   ],
   other: { initial: [t("Nová", "New"), "#c4cad1"] },
 });

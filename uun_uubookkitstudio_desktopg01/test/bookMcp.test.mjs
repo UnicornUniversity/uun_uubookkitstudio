@@ -79,3 +79,24 @@ test("look_add: a sample book from a link for rules of the look (only with the a
     assert.equal(createBookTools({ dir, mutate: async () => ({}) }).tools.some((t) => t.name === "look_add"), false);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("book-studio: the description, the intro and About the book, per language", async () => {
+  const { dir, call, done } = await setup();
+  try {
+    await call("book_languages_set", { languages: ["en", "cs"], primary: "en" });
+    const before = await call("book_about_get");
+    assert.deepEqual(before.languages, ["en", "cs"]);
+    const r = await call("book_text_set", { text: "intro", lang: "en", content: '<uu5string/><Uu5Bricks.Section header="What is this book about?"><Uu5RichTextBricks.Block uu5String="<uu5string/><p>Backends.</p>"/></Uu5Bricks.Section>' });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.deepEqual(r.stillMissing, ["cs"]);
+    assert.equal((await call("book_text_set", { text: "intro", lang: "cs", content: '<Uu5Bricks.Section header="O čem kniha je?"><Uu5RichTextBricks.Block uu5String="<uu5string/><p>Backendy.</p>"/></Uu5Bricks.Section>' })).stillMissing, undefined);
+    assert.match((await call("book_text_set", { text: "desc", content: "<div>x</div>" })).error, /HTML|uu5string/);
+    assert.equal((await call("book_info_set", { copyright: { en: "© 2026 Unicorn", cs: "© 2026 Unicorn" }, isbn: "978-0-306-40615-7" })).ok, true);
+    const about = await call("book_about_get");
+    assert.deepEqual(about.intro.missing, []);
+    assert.match(about.intro.text.cs, /Backendy/);
+    assert.equal(about.isbn, "978-0-306-40615-7");
+    const m = await readModel(dir);
+    assert.match(lsiGet(m.book.intro, "en"), /Backends/);
+  } finally { await done(); }
+});

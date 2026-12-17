@@ -4,6 +4,8 @@
 //              a picture (a line illustration), the company logo and a badge ("BOOK");
 //   "plus4u" — as Plus4U5.Tools.LogosEditor (uu_plus4u5toolsg01): a gradient of a type colour, subtitle, title, generation, author,
 //              the company logo and an icon (white, 40 %); its settings file (baseProps, props per size) can be imported.
+// A book of several languages has one logo per language: the texts (title, subtitle, author, badge) are per language, and the picture
+// may be too (pictures: { <lang>: "picture-<lang>.<ext>" } over the common picture.<ext>); missingTexts says what a language lacks.
 // .studio/logo/design.json keeps the design; .studio/logo/picture.<ext> and company.<ext> its pictures. The company logo is kept for
 // the app too (userData/logo-company.<ext>): a new design of another book starts with it.
 import { readFile, writeFile, mkdir, rm, readdir } from "node:fs/promises";
@@ -24,6 +26,7 @@ const PICTURE_EXT = { "image/svg+xml": "svg", "image/png": "png", "image/jpeg": 
 const EXT_TYPE = Object.fromEntries(Object.entries(PICTURE_EXT).map(([k, v]) => [v, k]));
 const MAX_PICTURE = 4 * 1024 * 1024;
 const HEX = /^#[0-9a-f]{6}$/i;
+const LANG = /^[a-z]{2}(-[a-z]{2})?$/i;
 
 const logoDir = (dir) => path.join(dir, ".studio", "logo");
 const designFile = (dir) => path.join(logoDir(dir), "design.json");
@@ -40,12 +43,14 @@ export function cleanDesign(d = {}) {
     subtitle: lsiOf(d.subtitle) ?? {},
     author: lsiOf(d.author) ?? {},
     generation: /^\d{0,2}$/.test(String(d.generation ?? "")) ? String(d.generation ?? "") : "",
-    badge: typeof d.badge === "string" ? d.badge.slice(0, 16) : "BOOK",
+    // one badge for all languages (a string) or one per language ({ en: "BOOK", cs: "KNIHA" })
+    badge: typeof d.badge === "string" ? d.badge.slice(0, 16) : d.badge && typeof d.badge === "object" ? Object.fromEntries(Object.entries(lsiOf(d.badge) ?? {}).map(([k, v]) => [k, v.slice(0, 16)])) : "BOOK",
     color,
     color2: HEX.test(d.color2 ?? "") ? d.color2 : null,
     textColor: HEX.test(d.textColor ?? "") ? d.textColor : "#ffffff",
     motif: MOTIFS.includes(d.motif) ? d.motif : "hexagons",
     picture: typeof d.picture === "string" && /^picture\.(svg|png|jpg|webp)$/.test(d.picture) ? d.picture : null,
+    pictures: Object.fromEntries(Object.entries(d.pictures && typeof d.pictures === "object" ? d.pictures : {}).filter(([l, f]) => LANG.test(l) && typeof f === "string" && f === `picture-${l}.${f.split(".").pop()}` && /\.(svg|png|jpg|webp)$/.test(f))),
     pictureTint: d.pictureTint === "none" ? "none" : "white",
     company: typeof d.company === "string" && /^company\.(svg|png|jpg|webp)$/.test(d.company) ? d.company : null,
     sizes: {},
@@ -95,6 +100,12 @@ export async function patchDesign(dir, patch = {}, book = {}) {
   const now = (await readDesign(dir)) ?? defaultDesign(book);
   const next = { ...now, ...patch };
   for (const k of ["title", "subtitle", "author"]) if (patch[k] && typeof patch[k] === "object") next[k] = { ...now[k], ...patch[k] };
+  // a badge per language starts from the one the design had for all of them
+  if (patch.badge && typeof patch.badge === "object") {
+    const all = typeof now.badge === "string" ? Object.fromEntries((book.languages ?? []).map((l) => [l, now.badge])) : now.badge;
+    next.badge = { ...all, ...patch.badge };
+  }
+  if (patch.pictures && typeof patch.pictures === "object") next.pictures = { ...now.pictures, ...patch.pictures };
   if (patch.sizes && typeof patch.sizes === "object") next.sizes = { ...now.sizes, ...patch.sizes };
   return writeDesign(dir, next);
 }
@@ -113,8 +124,9 @@ export function pictureExt(buf) {
  * Keeps a picture of the design: role "picture" (the illustration / icon) or "company" (the company logo; also kept for the app in
  * `appDir`, so the next book starts with it). → the design.
  */
-export async function setPicture(dir, role, data, { appDir = null } = {}) {
+export async function setPicture(dir, role, data, { appDir = null, lang = null } = {}) {
   if (!["picture", "company"].includes(role)) throw new Error("Unknown picture of the logo.");
+  if (lang) return setLangPicture(dir, lang, data);
   const buf = Buffer.from(data);
   if (buf.length > MAX_PICTURE) throw new Error("The picture is too large (at most 4 MB).");
   const ext = pictureExt(buf);
@@ -129,10 +141,48 @@ export async function setPicture(dir, role, data, { appDir = null } = {}) {
   }
   return patchDesign(dir, { [role]: `${role}.${ext}` });
 }
-export async function removePicture(dir, role) {
+export async function removePicture(dir, role, { lang = null } = {}) {
   if (!["picture", "company"].includes(role)) throw new Error("Unknown picture of the logo.");
+  if (lang) {
+    if (role !== "picture" || !LANG.test(lang)) throw new Error("Only the picture can be per language.");
+    for (const n of await readdir(logoDir(dir)).catch(() => [])) if (n.startsWith(`picture-${lang}.`)) await rm(path.join(logoDir(dir), n), { force: true });
+    const d = (await readDesign(dir)) ?? cleanDesign();
+    const pictures = { ...d.pictures }; delete pictures[lang];
+    return writeDesign(dir, { ...d, pictures });
+  }
   for (const n of await readdir(logoDir(dir)).catch(() => [])) if (n.startsWith(`${role}.`)) await rm(path.join(logoDir(dir), n), { force: true });
   return patchDesign(dir, { [role]: null });
+}
+
+/** The picture of the logo of one language (a book of several languages, when its picture carries words or must differ). */
+async function setLangPicture(dir, lang, data) {
+  if (!LANG.test(lang)) throw new Error(`${lang} is not a language code.`);
+  const buf = Buffer.from(data);
+  if (buf.length > MAX_PICTURE) throw new Error("The picture is too large (at most 4 MB).");
+  const ext = pictureExt(buf);
+  if (!ext) throw new Error("The picture must be SVG, PNG, JPEG or WebP.");
+  await mkdir(logoDir(dir), { recursive: true });
+  for (const n of await readdir(logoDir(dir))) if (n.startsWith(`picture-${lang}.`)) await rm(path.join(logoDir(dir), n), { force: true });
+  await writeFile(path.join(logoDir(dir), `picture-${lang}.${ext}`), buf);
+  return patchDesign(dir, { pictures: { [lang]: `picture-${lang}.${ext}` } });
+}
+
+/**
+ * What the logo of each language lacks: { <lang>: ["title", …] } for the languages whose logo would show the text of another language
+ * (title always; subtitle / author when the design uses them in another language; the badge when it is per language).
+ */
+export function missingTexts(d, languages = []) {
+  const out = {};
+  const has = (v, l) => Boolean(v && typeof v === "object" && String(v[l] ?? "").trim());
+  const used = (v) => v && typeof v === "object" && Object.values(v).some((x) => String(x ?? "").trim());
+  for (const l of languages) {
+    const miss = [];
+    if (!has(d?.title, l)) miss.push("title");
+    if (d?.style === "plus4u") for (const k of ["subtitle", "author"]) if (used(d?.[k]) && !has(d[k], l)) miss.push(k);
+    if (d?.style !== "plus4u" && d?.badge && typeof d.badge === "object" && used(d.badge) && !has(d.badge, l)) miss.push("badge");
+    if (miss.length) out[l] = miss;
+  }
+  return out;
 }
 
 /** A new design: the company logo the app kept from another book comes with it. */
@@ -156,7 +206,9 @@ export async function designForWindow(dir) {
     const data = await readFile(path.join(logoDir(dir), n)).catch(() => null);
     return data ? `data:${EXT_TYPE[n.split(".").pop()]};base64,${data.toString("base64")}` : null;
   };
-  return { ...d, pictureUrl: await url(d.picture), companyUrl: await url(d.company), colors: colorsOf(d) };
+  const pictureUrls = {};
+  for (const [l, n] of Object.entries(d.pictures ?? {})) { const u = await url(n); if (u) pictureUrls[l] = u; }
+  return { ...d, pictureUrl: await url(d.picture), pictureUrls, companyUrl: await url(d.company), colors: colorsOf(d) };
 }
 
 /** The settings file of Plus4U5.Tools.LogosEditor ({ baseProps, props }) as a design patch in the style plus4u. */

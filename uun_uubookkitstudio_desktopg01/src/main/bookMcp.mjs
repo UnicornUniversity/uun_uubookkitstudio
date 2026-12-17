@@ -26,7 +26,7 @@ import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
 import { analyzeLook, readLook, listLooks } from "./bookLook.mjs";
 import { readFacts, recordFacts, removeFacts, conflictsOf, factsForText, contradictionsIn, contradictionText, pageText, uu5Text } from "./factRegister.mjs";
 import { checkStyle, deviationText, readStyleProfile, setStyleRule, styleProfileOf, styleUsage, pageGaps, pagePatterns, readPageSettings } from "./styleProfile.mjs";
-import { startDesign, readDesign, patchDesign, setPicture, removePicture, colorsOf, COLOR_MAP, STYLES, MOTIFS } from "./bookLogoDesign.mjs";
+import { startDesign, readDesign, patchDesign, setPicture, removePicture, missingTexts, colorsOf, COLOR_MAP, STYLES, MOTIFS } from "./bookLogoDesign.mjs";
 import { themeFromDesign, toHex } from "../renderer/src/bookTheme.js";
 import { sniff } from "@uun/uustudio-core/imageGen";
 
@@ -36,7 +36,7 @@ const fail = (t) => ({ content: [{ type: "text", text: t }], isError: true });
 const lsi = (v, lang) => (v && typeof v === "object" ? v[lang] ?? Object.values(v).find(Boolean) ?? "" : v ?? "");
 
 /** Tools that change the book: taken away in Plan mode (reading and the rules stay). */
-export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_set", "page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "image_insert", "image_edit_area", "source_figure_insert", "coverage_set", "logo_set", "book_theme_set", "book_style_from", "fact_record", "fact_remove"];
+export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_set", "book_text_set", "book_info_set", "page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "image_insert", "image_edit_area", "source_figure_insert", "coverage_set", "logo_set", "book_theme_set", "book_style_from", "fact_record", "fact_remove"];
 export const writeToolNames = () => WRITE_TOOLS.map((t) => `mcp__${SERVER}__${t}`);
 export const RULE_WRITE_TOOLS = ["rules_add", "rules_update", "style_rule_set"].map((t) => `mcp__${SERVER}__${t}`);
 
@@ -278,7 +278,37 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       guard(async ({ code, lang, name }) => done(await mutate("updatePage", code, { name, lang }), { code }))),
     tool("book_languages_set", "The languages of the book (1–10 codes like en, cs, de) and the primary one. Adding a language is the first step of translating the book inside its pages. Only when the author asks.", { languages: z.array(z.string()).min(1).max(10), primary: z.string().optional() },
       guard(async ({ languages, primary }) => done(await mutate("setBookLanguages", languages, primary)))),
-    tool("glossary_get", "The terminology of the book: terms with their text in each language, a note, and keep = not translated (a product name, a term kept in English). Follow it when translating and reviewing.", {},
+    // what uuBookKit shows about the book besides its pages: …/book/intro (the intro, for readers who cannot open the book) and
+    // …/aboutBook (the name, the description, the logo, the copyright, the ISBN); all published with Publish as the rest
+    tool("book_about_get", "What uuBookKit shows ABOUT the book, outside its pages: name and copyright (per language), isbn, tags; desc = the DESCRIPTION of the book (shown on the page About the book …/aboutBook and on the tile of the book) and intro = the INTRO (…/book/intro: what a reader who cannot open the book sees — what it is about, for whom, in which language, how to get access). Both per language as uu5string (`missing` = languages of the book without the text). The logo of the book: logo_get.", {},
+      guard(async () => {
+        const model = await readModel(dir), b = model.book ?? {}, langs = b.languages?.length ? b.languages : [b.primaryLanguage ?? langOf()];
+        const textOf = (key) => {
+          const raw = b[key] ?? "", byLang = {};
+          for (const l of langs) byLang[l] = lsiGet(raw, l);
+          if (!languagesOf(raw).length && raw.replace(/^\s*<uu5string\s*\/>/, "").trim()) byLang[b.primaryLanguage ?? langs[0]] = raw; // a text without Lsi
+          return { byLanguage: byLang, missing: langs.filter((l) => !byLang[l] || !plainText(byLang[l]).trim() && !/<(?!uu5string)\w/.test(byLang[l].replace(/^<uu5string\s*\/>/, ""))), text: Object.fromEntries(Object.entries(byLang).map(([l, v]) => [l, v ? readerText(v).slice(0, 2000) : null])) };
+        };
+        return text({ name: b.name ?? {}, languages: langs, primaryLanguage: b.primaryLanguage ?? null, copyright: b.copyright ?? {}, isbn: b.isbn ?? null, tags: b.tags ?? [], desc: textOf("desc"), intro: textOf("intro"),
+          notes: "Change them with book_text_set (desc, intro: one language at a time, keep the components and the look the text has; in a book of several languages write each language) and book_info_set (name, copyright, isbn, tags). The author publishes them." });
+      })),
+    tool("book_text_set", "Write the DESCRIPTION (text \"desc\": a short paragraph or two on what the book is about, shown on About the book and on the tile of the book) or the INTRO (text \"intro\": the page …/book/intro for readers without access — what the book is about, for whom, its language, how to get access) in ONE language: content = uu5string of that language only (Uu5 components, no UU5.Bricks.Lsi, no HTML); the other languages stay. Keep the structure and components the text has (book_about_get) unless the author wants another; write facts that match the book (its name, outline, languages). For a book of several languages write every language (a translation keeps the same components).", { text: z.enum(["desc", "intro"]), lang: z.string().optional().describe("language of the content (the editing language by default)"), content: z.string() },
+      guard(async ({ text: key, lang, content }) => {
+        const l = lang ?? langOf();
+        const body = content.trim().startsWith("<uu5string") ? content.trim() : `<uu5string/>${content.trim()}`;
+        const before = lsiGet((await readModel(dir)).book?.[key] ?? "", l) ?? "";
+        const r = before ? checkEdit(before, body) : checkUu5(body);
+        if (!r.ok) throw new Error(`Not saved, the uu5string has errors: ${r.errors.map((e) => String(e.message).split("\n")[0]).join("; ")}`);
+        const html = htmlAdded(before, body);
+        if (html.length) throw new Error(`Not saved: the book is made of uu5 components, not HTML. Instead of ${html.map((k) => `<${k}> use ${HTML_INSTEAD[k]}`).join("; ")}.`);
+        const out = await mutate("setBookText", key, l, body);
+        const now = (await readModel(dir)).book ?? {};
+        const missing = (now.languages ?? []).filter((x) => !lsiGet(now[key] ?? "", x));
+        return done(out, { text: key, lang: l, ...(missing.length ? { stillMissing: missing, todo: `Write the ${key === "desc" ? "description" : "intro"} also in ${missing.join(", ")}.` } : {}) });
+      })),
+    tool("book_info_set", "Change what the page About the book shows besides the description: name and copyright as { <language>: text } (only the languages given change; \"\" removes one), isbn (ISBN-10 or ISBN-13, \"\" removes it), tags (the whole list). Change the name only when the author asks; in a book of several languages give the name and copyright in each language.", { name: z.record(z.string(), z.string()).optional(), copyright: z.record(z.string(), z.string()).optional(), isbn: z.string().optional(), tags: z.array(z.string()).max(20).optional() },
+      guard(async (a) => done(await mutate("setBookInfo", a)))),
+    tool("glossary_get","The terminology of the book: terms with their text in each language, a note, and keep = not translated (a product name, a term kept in English). Follow it when translating and reviewing.", {},
       guard(async () => text(await readGlossary(dir)))),
     tool("glossary_set", "Add or change a term of the glossary (text = { <lang>: term }; a term matching an existing one in any language changes it), or remove one (id + remove). Add terms the author confirms or that the book uses consistently.", { id: z.string().optional(), text: z.record(z.string(), z.string()).optional(), note: z.string().optional(), keep: z.boolean().optional(), remove: z.boolean().optional() },
       guard(async (a) => text({ ok: true, terms: (await setGlossaryTerm(dir, { ...a, text: a.text ?? {} })).length }))),
@@ -639,13 +669,14 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       guard(async () => {
         const model = await readModel(dir);
         const d = await startDesign(dir, model.book ?? {}, { appDir });
-        return text({ design: logoOut(d), languages: model.book?.languages ?? [], options: { style: STYLES, color: [...Object.keys(COLOR_MAP), "#rrggbb"], motif: MOTIFS }, notes: "style book = flat colour with a motif, a white title (max 3 lines), a white line picture, the company logo and a badge; style plus4u = gradient of the type colour with subtitle, title, generation (gNN), author (2:3) and the picture as a faint icon. Texts are per language ({ en, cs })." });
+        const languages = model.book?.languages ?? [], missing = missingTexts(d, languages);
+        return text({ design: logoOut(d), languages, ...(languages.length > 1 ? { onePerLanguage: `The book has ${languages.length} languages: uuBookKit keeps a logo for each (${languages.join(", ")}). Give every text in every language.`, ...(Object.keys(missing).length ? { missing } : {}) } : {}), options: { style: STYLES, color: [...Object.keys(COLOR_MAP), "#rrggbb"], motif: MOTIFS }, notes: "style book = flat colour with a motif, a white title (max 3 lines), a white line picture, the company logo and a badge; style plus4u = gradient of the type colour with subtitle, title, generation (gNN), author (2:3) and the picture as a faint icon. Texts are per language ({ en, cs }); the badge is one text for all languages or per language; `pictures` = a picture of one language over the common `picture`." });
       })),
-    tool("logo_set", "Change the design of the book logo. Give only what changes: title / subtitle / author as { <language>: text } (a line break with \\n), generation (\"01\"), badge (e.g. BOOK, COURSE, max 16 chars), color (a type colour or #rrggbb), motif, style. picture: { file: absolute path of an SVG/PNG } or { prompt: what a simple line icon shows } (generated, transparent, drawn white), or null to remove it. company: { file } or null. The author uploads the logo to uuBookKit, not you.", {
+    tool("logo_set", "Change the design of the book logo. Give only what changes: title / subtitle / author as { <language>: text } (a line break with \\n) — in a book of several languages one for EVERY language, in its words; generation (\"01\"), badge (e.g. BOOK, COURSE, max 16 chars: one text for all languages, or { <language>: text } when it differs, e.g. { en: \"BOOK\", cs: \"KNIHA\" }), color (a type colour or #rrggbb), motif, style. picture: { file: absolute path of an SVG/PNG } or { prompt: what a simple line icon shows } (generated, transparent, drawn white), or null to remove it; with `lang` the picture is of that language only (a picture with words, or one that must differ), and { lang, remove: true } takes it away (the common picture shows again). company: { file } or null. The author uploads the logo to uuBookKit, not you.", {
       style: z.enum(STYLES).optional(), title: z.record(z.string()).optional(), subtitle: z.record(z.string()).optional(), author: z.record(z.string()).optional(),
-      generation: z.string().regex(/^\d{0,2}$/).optional(), badge: z.string().max(16).optional(), color: z.string().optional(), color2: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(), motif: z.enum(MOTIFS).optional(),
+      generation: z.string().regex(/^\d{0,2}$/).optional(), badge: z.union([z.string().max(16), z.record(z.string(), z.string().max(16))]).optional(), color: z.string().optional(), color2: z.string().regex(/^#[0-9a-fA-F]{6}$/).nullable().optional(), motif: z.enum(MOTIFS).optional(),
       pictureTint: z.enum(["white", "none"]).optional(),
-      picture: z.union([z.object({ file: z.string() }), z.object({ prompt: z.string().min(3) }), z.null()]).optional(),
+      picture: z.union([z.object({ file: z.string(), lang: z.string().optional() }), z.object({ prompt: z.string().min(3), lang: z.string().optional() }), z.object({ lang: z.string(), remove: z.literal(true) }), z.null()]).optional(),
       company: z.union([z.object({ file: z.string() }), z.null()]).optional(),
     }, guard(async ({ picture, company, ...patch }) => {
       const model = await readModel(dir), book = model.book ?? {};
@@ -655,18 +686,22 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       if (patch.color && !COLOR_MAP[patch.color] && !/^#[0-9a-f]{6}$/i.test(patch.color)) return fail(`Unknown colour ${patch.color}: one of ${Object.keys(COLOR_MAP).join(", ")} or #rrggbb.`);
       let d = await patchDesign(dir, patch, book);
       const fileOf = (f) => readFile(path.isAbsolute(f) ? f : path.join(dir, f));
+      const pictureLang = picture?.lang ?? null;
+      if (pictureLang && !(book.languages ?? []).includes(pictureLang)) return fail(`The book has no language ${pictureLang}.`);
       if (picture === null) d = await removePicture(dir, "picture");
-      else if (picture?.file) d = await setPicture(dir, "picture", await fileOf(picture.file));
+      else if (picture?.remove) d = await removePicture(dir, "picture", { lang: pictureLang });
+      else if (picture?.file) d = await setPicture(dir, "picture", await fileOf(picture.file), { lang: pictureLang });
       else if (picture?.prompt) {
         if (!images) return fail("Picture generation is not available in this app (the author can turn it on in Settings); give picture.file instead.");
         const r = await images.generate(dir, { prompt: `${picture.prompt}. A simple flat line icon, white strokes on a transparent background, no text, no frame.`, size: "1024x1024", transparent: true, name: "logo-picture" });
         if (!r.file) return fail(r.message ?? "No picture was generated.");
-        d = await setPicture(dir, "picture", await readFile(r.file));
+        d = await setPicture(dir, "picture", await readFile(r.file), { lang: pictureLang });
       }
       if (company === null) d = await removePicture(dir, "company");
       else if (company?.file) d = await setPicture(dir, "company", await fileOf(company.file), { appDir });
       onLogo();
-      return text({ ok: true, design: logoOut(d), shown: "The author sees the logo in the tab Graphics → Design the logo." });
+      const missing = missingTexts(d, book.languages ?? []);
+      return text({ ok: true, design: logoOut(d), shown: "The author sees the logo in the tab Graphics → Design the logo.", ...((book.languages ?? []).length > 1 && Object.keys(missing).length ? { missing, todo: `One logo per language: give ${Object.entries(missing).map(([l, k]) => `${k.join(", ")} in ${l}`).join("; ")} (otherwise that logo shows the text of another language).` } : {}) });
     })),
   );
   return { tools, server: () => createSdkMcpServer({ name: SERVER, version: "0.1.0", tools }) };

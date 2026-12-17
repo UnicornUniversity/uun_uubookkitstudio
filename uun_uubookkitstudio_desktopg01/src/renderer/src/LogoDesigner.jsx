@@ -19,6 +19,22 @@ const COLOR_HEX = { blue: ["#00216B", "#025BB8"], blueMD: ["#1975d2", "#2194f3"]
 const MOTIFS = [["hexagons", t("Šestiúhelníky", "Hexagons")], ["circles", t("Kruhy", "Circles")], ["waves", t("Vlny", "Waves")], ["dots", t("Tečky", "Dots")], ["none", t("Bez motivu", "None")]];
 const LABEL = { "16x9": "16:9", "3x2": "3:2", "4x3": "4:3", "2x3": "2:3", "10x1": "10:1", "1x10": "1:10" };
 
+const textOf = (v, l) => (v && typeof v === "object" ? String(v[l] ?? "").trim() : "");
+const usedLsi = (v) => v && typeof v === "object" && Object.values(v).some((x) => String(x ?? "").trim());
+const FIELD = { title: t("název", "title"), subtitle: t("podtitul", "subtitle"), author: t("autor", "author"), badge: t("štítek", "badge") };
+/** One logo per language: what the logo of each language lacks (else it shows the text of another language), as bookLogoDesign.missingTexts. */
+export function missingTexts(d, languages) {
+  const out = {};
+  for (const l of languages) {
+    const miss = [];
+    if (!textOf(d?.title, l)) miss.push("title");
+    if (d?.style === "plus4u") for (const k of ["subtitle", "author"]) if (usedLsi(d?.[k]) && !textOf(d[k], l)) miss.push(k);
+    if (d?.style !== "plus4u" && usedLsi(d?.badge) && !textOf(d.badge, l)) miss.push("badge");
+    if (miss.length) out[l] = miss;
+  }
+  return out;
+}
+
 /** One format of the logo drawn into the page (a canvas scaled by CSS). */
 function Preview({ type, design, images, lang, fontsOk, big = false }) {
   const box = useRef(null);
@@ -134,6 +150,7 @@ export default function LogoDesigner({ dir, book, lang, canPublish, onAsk, onClo
   const [confirm, setConfirm] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [showGen, setShowGen] = useState(false);
+  const [genForLang, setGenForLang] = useState(false);
   const languages = book?.book?.languages?.length ? book.book.languages : [book?.book?.primaryLanguage ?? lang ?? "en"];
   const [lng, setLng] = useState(languages.includes(lang) ? lang : languages[0]);
   const importInput = useRef(null);
@@ -144,7 +161,7 @@ export default function LogoDesigner({ dir, book, lang, canPublish, onAsk, onClo
   const take = useCallback((d) => { if (d) setDesign(d); }, []);
   const load = useCallback(() => call("logo:design", dir).then(take, (e) => setErr(e.message)), [dir, take]);
   useEffect(() => { load(); fontsReady().then(() => setFontsOk(true)); return on("logo:changed", (e) => { if (e.dir === dir) load(); }); }, [load]);
-  useEffect(() => { let live = true; loadImages(design).then((i) => live && setImages(i)); return () => { live = false; }; }, [design?.pictureUrl, design?.companyUrl]);
+  useEffect(() => { let live = true; loadImages(design).then((i) => live && setImages(i)); return () => { live = false; }; }, [design?.pictureUrl, design?.companyUrl, JSON.stringify(design?.pictures ?? {})]);
 
   const run = async (what, fn) => {
     setBusy(what); setErr("");
@@ -152,10 +169,12 @@ export default function LogoDesigner({ dir, book, lang, canPublish, onAsk, onClo
   };
   const set = (patch) => { setDesign((d) => ({ ...d, ...patch })); return run("set", () => call("logo:set", dir, patch).then(take)); };
   const setLsi = (key, v) => set({ [key]: { ...(design?.[key] ?? {}), [lng]: v } });
-  const pick = (role) => run(role, () => call("logo:pickPicture", dir, role).then(take));
-  const removePic = (role) => run(role, () => call("logo:removePicture", dir, role).then(take));
+  // the badge: one text for all languages until the author gives this language its own
+  const setBadge = (v) => (badgePerLang ? set({ badge: { ...(typeof design.badge === "object" ? design.badge : Object.fromEntries(languages.map((l) => [l, design.badge ?? ""]))), [lng]: v } }) : set({ badge: v }));
+  const pick = (role, l = null) => run(role, () => call("logo:pickPicture", dir, role, l).then(take));
+  const removePic = (role, l = null) => run(role, () => call("logo:removePicture", dir, role, l).then(take));
   const generate = () => run("generate", async () => {
-    const r = await call("logo:generatePicture", dir, { prompt: `${prompt.trim() || lsiText(design?.title, lng)}. A simple flat line icon, white strokes on a transparent background, no text, no frame.` });
+    const r = await call("logo:generatePicture", dir, { prompt: `${prompt.trim() || lsiText(design?.title, lng)}. A simple flat line icon, white strokes on a transparent background, no text, no frame.`, lang: genForLang ? lng : null });
     if (r?.message) setErr(r.message); else { take(r); setShowGen(false); }
   });
   const importFile = async (file) => {
@@ -173,10 +192,15 @@ export default function LogoDesigner({ dir, book, lang, canPublish, onAsk, onClo
   // what the author wants from the models, in their words (kept per book until they change it)
   const [wish, setWish] = useState(() => { try { return localStorage.getItem(`ld-wish:${dir}`) ?? ""; } catch { return ""; } });
   const keepWish = (v) => { setWish(v); try { localStorage.setItem(`ld-wish:${dir}`, v); } catch { /* full */ } };
-  const askAgent = () => onAsk?.(`${wish.trim() ? `${wish.trim()}\n\n` : ""}Design the logo of this book with logo_get and logo_set. First call logo_models and look at the model logos (Read their pictures): follow their style (colours, gradient, style, motif, badge, kind of icon) and their notes${models.length ? "" : " (there are none yet: pick a fitting style yourself)"}. Read the book (its name, topic and the outline), write a short title for each language of the book (${languages.join(", ")}) that fits in at most 3 lines, and generate a simple line picture that stands for the topic (logo_set with picture {prompt}). Keep the company logo as it is.${wish.trim() ? " What the author wrote above wins over the models and over these steps." : ""} Say what you chose and why; the author looks at the result in Graphics and uploads it.`);
+  const askAgent = () => onAsk?.(`${wish.trim() ? `${wish.trim()}\n\n` : ""}Design the logo of this book with logo_get and logo_set. First call logo_models and look at the model logos (Read their pictures): follow their style (colours, gradient, style, motif, badge, kind of icon) and their notes${models.length ? "" : " (there are none yet: pick a fitting style yourself)"}. Read the book (its name, topic and the outline), write a short title for each language of the book (${languages.join(", ")}) that fits in at most 3 lines${languages.length > 1 ? " — one logo per language: every text of the logo (title, subtitle, author, badge) in every language, in the words of that language" : ""}, and generate a simple line picture that stands for the topic (logo_set with picture {prompt}). Keep the company logo as it is.${wish.trim() ? " What the author wrote above wins over the models and over these steps." : ""} Say what you chose and why; the author looks at the result in Graphics and uploads it.`);
 
   if (!design) return <div className="cv-card ld"><p className="mute">{err || t("Načítám návrh loga…", "Loading the logo design…")}</p></div>;
   const plus4u = design.style === "plus4u";
+  const multi = languages.length > 1;
+  const missing = multi ? missingTexts(design, languages) : {};
+  const missingLine = Object.entries(missing).map(([l, k]) => `${l}: ${k.map((x) => FIELD[x]).join(", ")}`).join("; ");
+  const badgePerLang = multi && design.badge && typeof design.badge === "object";
+  const ownPicture = Boolean(design.pictures?.[lng]);
   const isHex = /^#/.test(design.color);
 
   return (
@@ -184,9 +208,12 @@ export default function LogoDesigner({ dir, book, lang, canPublish, onAsk, onClo
       <div className="ld-head">
         <b>{t("Logo knihy", "Book logo")}</b>
         <span className="grow" />
-        {languages.length > 1 && <span className="seg" role="group" aria-label={t("Jazyk textů loga", "Language of the logo texts")}>{languages.map((l) => <button key={l} type="button" className={l === lng ? "on" : ""} onClick={() => setLng(l)}>{l}</button>)}</span>}
+        {multi && <span className="seg" role="group" aria-label={t("Logo jazyka", "Logo of the language")}>{languages.map((l) => <button key={l} type="button" className={l === lng ? "on" : ""} onClick={() => setLng(l)} title={missing[l] ? t(`Logu v jazyce ${l} chybí: ${missing[l].map((x) => FIELD[x]).join(", ")}`, `The logo in ${l} lacks: ${missing[l].map((x) => FIELD[x]).join(", ")}`) : t(`Logo v jazyce ${l}`, `The logo in ${l}`)}>{l}{missing[l] && <span className="ld-miss" aria-label={t("chybí text", "text missing")}>!</span>}</button>)}</span>}
         <button type="button" className="icon" aria-label={t("Zavřít", "Close")} title={t("Zavřít", "Close")} onClick={onClose}><Ico name="cross" /></button>
       </div>
+      {multi && <p className="mute ld-note ld-langs">{missingLine
+        ? <><b className="warn-t">{t("Každý jazyk má své logo.", "Each language has its own logo.")}</b> {t(`Doplňte: ${missingLine}. Jinak by logo ukázalo text jiného jazyka.`, `Fill in: ${missingLine}. Otherwise the logo would show the text of another language.`)}</>
+        : t(`Každý jazyk má své logo (${languages.join(", ")}): texty, štítek i obrázek můžete mít pro každý jazyk jiné.`, `Each language has its own logo (${languages.join(", ")}): the texts, the badge and the picture may differ per language.`)}</p>}
       <div className="ld-body">
         <div className="ld-stage">
           <Preview type="16x9" design={design} images={images} lang={lng} fontsOk={fontsOk} big />
@@ -206,7 +233,10 @@ export default function LogoDesigner({ dir, book, lang, canPublish, onAsk, onClo
             <Field label={t(`Název (${lng})`, `Title (${lng})`)} value={design.title?.[lng]} onSave={(v) => setLsi("title", v)} multiline placeholder={lsiText(book?.book?.name, lng)} />
             {plus4u
               ? <Field label={t(`Podtitul (${lng})`, `Subtitle (${lng})`)} value={design.subtitle?.[lng]} onSave={(v) => setLsi("subtitle", v)} placeholder="uuBookKit" />
-              : <Field label={t("Štítek", "Badge")} value={design.badge} onSave={(v) => set({ badge: v })} placeholder="BOOK" maxLength={16} />}
+              : <>
+                <Field key={`badge-${badgePerLang ? lng : "all"}`} label={badgePerLang ? t(`Štítek (${lng})`, `Badge (${lng})`) : t("Štítek", "Badge")} value={badgePerLang ? design.badge?.[lng] : typeof design.badge === "string" ? design.badge : textOf(design.badge, lng)} onSave={setBadge} placeholder="BOOK" maxLength={16} />
+                {multi && <label className="ld-check"><input type="checkbox" checked={!!badgePerLang} onChange={(e) => set({ badge: e.target.checked ? Object.fromEntries(languages.map((l) => [l, typeof design.badge === "string" ? design.badge : ""])) : textOf(design.badge, lng) || "BOOK" })} />{t("Štítek podle jazyka (např. BOOK / KNIHA)", "Badge per language (e.g. BOOK / KNIHA)")}</label>}
+              </>}
           </section>
 
           <section className="ld-sec">
@@ -231,11 +261,18 @@ export default function LogoDesigner({ dir, book, lang, canPublish, onAsk, onClo
             <div className="ld-pic">
               <span className="ld-pic-box" style={{ background: design.colors?.light ? `linear-gradient(135deg, ${design.colors.dark ?? design.colors.light}, ${design.colors.light})` : undefined }}>{design.pictureUrl ? <img src={design.pictureUrl} alt="" /> : <Ico name="layers" />}</span>
               <button type="button" disabled={!!busy} onClick={() => pick("picture")}><Ico name="upload" />{design.picture ? t("Změnit", "Change") : t("Nahrát", "Upload")}</button>
-              <button type="button" disabled={!!busy} onClick={() => setShowGen((s) => !s)}><Ico name="sparkle" />{t("Vygenerovat", "Generate")}</button>
+              <button type="button" disabled={!!busy} onClick={() => { setGenForLang(false); setShowGen((s) => !s); }}><Ico name="sparkle" />{t("Vygenerovat", "Generate")}</button>
               {design.picture && <button type="button" className="icon" disabled={!!busy} title={t("Odebrat", "Remove")} aria-label={t("Odebrat obrázek", "Remove the picture")} onClick={() => removePic("picture")}><Ico name="trash" /></button>}
             </div>
+            {multi && <div className="ld-pic">
+              <span className="ld-pic-box" style={{ background: design.colors?.light ? `linear-gradient(135deg, ${design.colors.dark ?? design.colors.light}, ${design.colors.light})` : undefined }}>{ownPicture ? <img src={design.pictureUrls?.[lng]} alt="" /> : <span className="mute">{lng}</span>}</span>
+              <span className="mute grow">{ownPicture ? t(`Vlastní obrázek loga v jazyce ${lng}`, `Own picture of the logo in ${lng}`) : t(`Jazyk ${lng} má společný obrázek. Vlastní dejte, když obrázek obsahuje slova.`, `${lng} uses the common picture. Give it its own when the picture has words in it.`)}</span>
+              <button type="button" disabled={!!busy} onClick={() => pick("picture", lng)} title={t(`Obrázek jen pro logo v jazyce ${lng}`, `A picture for the logo in ${lng} only`)}><Ico name="upload" />{ownPicture ? t("Změnit", "Change") : t("Nahrát", "Upload")}</button>
+              <button type="button" disabled={!!busy} onClick={() => { setGenForLang(true); setShowGen(true); }} title={t(`Vygenerovat obrázek jen pro logo v jazyce ${lng}`, `Generate a picture for the logo in ${lng} only`)}><Ico name="sparkle" />{t("Vygenerovat", "Generate")}</button>
+              {ownPicture && <button type="button" className="icon" disabled={!!busy} title={t("Použít společný obrázek", "Use the common picture")} aria-label={t(`Odebrat obrázek jazyka ${lng}`, `Remove the picture of ${lng}`)} onClick={() => removePic("picture", lng)}><Ico name="trash" /></button>}
+            </div>}
             {showGen && <div className="ld-gen">
-              <input autoFocus value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={t("Co má obrázek znázorňovat (např. anténa a vlny)", "What the picture shows (e.g. an antenna and waves)")} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); generate(); } }} />
+              <input autoFocus value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={genForLang ? t(`Obrázek pro logo v jazyce ${lng}: co má znázorňovat`, `The picture for the logo in ${lng}: what it shows`) : t("Co má obrázek znázorňovat (např. anténa a vlny)", "What the picture shows (e.g. an antenna and waves)")} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); generate(); } }} />
               <button type="button" className="primary" disabled={!!busy} onClick={generate}>{busy === "generate" ? t("Generuji…", "Generating…") : t("Vygenerovat", "Generate")}</button>
             </div>}
           </section>
@@ -270,7 +307,7 @@ export default function LogoDesigner({ dir, book, lang, canPublish, onAsk, onClo
       </div>
       {confirm && <Confirm
         title={t("Nahrát logo do uuBookKit", "Upload the logo to uuBookKit")}
-        detail={t(`Do knihy se nahraje ${TYPES.length * languages.length} obrázků (${TYPES.length} formátů × ${languages.join(", ")}) a nahradí její současné logo. Kdo knihu otevře, uvidí nové logo hned.`, `${TYPES.length * languages.length} pictures (${TYPES.length} formats × ${languages.join(", ")}) go to the book and replace its current logo. Whoever opens the book sees the new logo at once.`)}
+        detail={t(`Do knihy se nahraje ${TYPES.length * languages.length} obrázků (${TYPES.length} formátů × ${languages.join(", ")}) a nahradí její současné logo. Kdo knihu otevře, uvidí nové logo hned.`, `${TYPES.length * languages.length} pictures (${TYPES.length} formats × ${languages.join(", ")}) go to the book and replace its current logo. Whoever opens the book sees the new logo at once.`) + (missingLine ? t(` Pozor, některým jazykům chybí vlastní text (${missingLine}): jejich logo ukáže text jiného jazyka.`, ` Note: some languages lack their own text (${missingLine}): their logo shows the text of another language.`) : "")}
         okText={t("Nahrát", "Upload")}
         onOk={upload}
         onCancel={() => setConfirm(false)}

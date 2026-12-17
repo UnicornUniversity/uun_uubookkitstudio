@@ -436,11 +436,11 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     // ---- the logo of the book designed here (bookLogoDesign.mjs; drawn in the window, logoDraw.js) and uploaded by the author
     "logo:design": async (dir) => { dir = await inRoot(dir); await startDesign(dir, (await readModel(dir)).book ?? {}, { appDir: userDataDir }); return designForWindow(dir); },
     "logo:set": async (dir, patch) => { dir = await inRoot(dir); await patchDesign(dir, patch ?? {}, (await readModel(dir)).book ?? {}); emit("logo:changed", { dir }); return designForWindow(dir); },
-    "logo:pickPicture": async (dir, role) => {
+    "logo:pickPicture": async (dir, role, lang) => {
       dir = await inRoot(dir);
       const from = await pickImage();
       if (!from) return null;
-      await setPicture(dir, role, await readText(from), { appDir: userDataDir });
+      await setPicture(dir, role, await readText(from), { appDir: userDataDir, lang: lang ? String(lang) : null });
       emit("logo:changed", { dir });
       return designForWindow(dir);
     },
@@ -451,14 +451,14 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       const [d, logo] = await Promise.all([readDesign(dir).catch(() => null), readBookLogo(dir).catch(() => null)]);
       return { design: d ? { style: d.style, colors: colorsOf(d), textColor: d.textColor } : null, logo };
     },
-    "logo:removePicture": async (dir, role) => { dir = await inRoot(dir); await removePicture(dir, role); emit("logo:changed", { dir }); return designForWindow(dir); },
-    "logo:generatePicture": async (dir, { prompt } = {}) => {
+    "logo:removePicture": async (dir, role, lang) => { dir = await inRoot(dir); await removePicture(dir, role, { lang: lang ? String(lang) : null }); emit("logo:changed", { dir }); return designForWindow(dir); },
+    "logo:generatePicture": async (dir, { prompt, lang } = {}) => {
       dir = await inRoot(dir);
       if (!images) throw new Error(L("Generování obrázků tu není k dispozici.", "Picture generation is not available."));
       images.reset?.();
       const r = await images.generate(dir, { prompt: String(prompt ?? ""), size: "1024x1024", transparent: true, name: "logo-picture" });
       if (!r.file) return { message: r.message };
-      await setPicture(dir, "picture", await readText(r.file));
+      await setPicture(dir, "picture", await readText(r.file), { lang: lang ? String(lang) : null });
       emit("logo:changed", { dir });
       return designForWindow(dir);
     },

@@ -48,10 +48,11 @@ export function loadImage(src) {
   if (!src) return Promise.resolve(null);
   return new Promise((resolve) => { const i = new Image(); i.onload = () => resolve(i); i.onerror = () => resolve(null); i.src = src; });
 }
-/** The images of a design for drawing: { picture, company }. */
+/** The images of a design for drawing: { picture, company, pictures: { <lang>: the picture of that language } }. */
 export async function loadImages(design) {
-  const [picture, company] = await Promise.all([loadImage(design?.pictureUrl), loadImage(design?.companyUrl)]);
-  return { picture, company };
+  const langs = Object.keys(design?.pictureUrls ?? {});
+  const [picture, company, ...own] = await Promise.all([loadImage(design?.pictureUrl), loadImage(design?.companyUrl), ...langs.map((l) => loadImage(design.pictureUrls[l]))]);
+  return { picture, company, pictures: Object.fromEntries(langs.map((l, i) => [l, own[i]]).filter(([, i]) => i)) };
 }
 
 const sizeOf = (img) => { const w = img.naturalWidth || img.width || 300, h = img.naturalHeight || img.height || 300; return { w, h }; };
@@ -158,7 +159,7 @@ function drawBook(ctx, type, d, img, lang, W, H) {
     const t = fitText(ctx, title.replace(/\n/g, " "), { size: 26 * u, min: 12 * u, max: W * 0.62, maxLines: 1 });
     ctx.textBaseline = "middle";
     ctx.fillText(t.lines[0] ?? "", 28 * u, H / 2);
-    drawBadge(ctx, d.badge, 40 * u, H, u * 0.95, dark, { right: true, W });
+    drawBadge(ctx, lsi(d.badge, lang), 40 * u, H, u * 0.95, dark, { right: true, W });
     return;
   }
   const portrait = H > W, u = Math.min(W, H) / 288, pad = 20 * u;
@@ -173,7 +174,7 @@ function drawBook(ctx, type, d, img, lang, W, H) {
   else drawContained(ctx, img.picture, pad, titleBottom + 12 * u, W * (type === "16x9" ? 0.4 : 0.48), badgeTop - titleBottom - 26 * u, { ax: 0, ay: 0, tint });
   const ch = (portrait ? 64 : 56) * u;
   drawContained(ctx, img.company, W - pad - ch * 1.6, H - pad - ch, ch * 1.6, ch, { ax: 1, ay: 1 });
-  drawBadge(ctx, d.badge, pad, H, u, dark);
+  drawBadge(ctx, lsi(d.badge, lang), pad, H, u, dark);
 }
 
 function drawPlus4u(ctx, type, d, img, lang, W, H) {
@@ -218,6 +219,8 @@ function drawPlus4u(ctx, type, d, img, lang, W, H) {
 
 /** One logo of the design as a canvas. `images` from loadImages(design). */
 export function drawLogo(type, design, images = {}, lang = "en") {
+  // the logo of one language: its own picture (when it has one) over the common one
+  if (images.pictures?.[lang] && images.picture !== images.pictures[lang]) images = { ...images, picture: images.pictures[lang] };
   const [W, H] = SIZES[type];
   const canvas = document.createElement("canvas");
   canvas.width = W; canvas.height = H;

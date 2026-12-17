@@ -169,5 +169,81 @@ export function setBookTheme(model, theme) {
   return clean;
 }
 
+/** The texts of the book (uu5string, each a book section of uuBookKit): desc = the description (on …/aboutBook), intro = …/book/intro. */
+export const BOOK_TEXT_KEYS = ["desc", "intro"];
+const LSI_ITEM = /<(UU5|Uu5)\.Bricks\.Lsi\.Item\b[^>]*\blanguage\s*=\s*["']([\w-]+)["'][^>]*>/;
+
+/**
+ * A text of the book in one language: `content` = the uu5string of that language only; the other languages stay. Without `lang` the
+ * whole text is replaced (it must then carry all its languages in an UU5.Bricks.Lsi, as uuBookKit keeps it).
+ */
+export function setBookText(model, key, lang, content) {
+  if (!BOOK_TEXT_KEYS.includes(key)) throw new Error(`Unknown text of the book: ${key} (desc or intro).`);
+  const body = String(content ?? "").trim().replace(/^<uu5string\s*\/>\s*/, "");
+  const before = model.book?.[key] ?? "";
+  let next;
+  if (!lang) next = `<uu5string/>${body}`;
+  else {
+    if (LSI_ITEM.test(body)) throw new Error("Give the text of one language only (without UU5.Bricks.Lsi).");
+    const langs = model.book?.languages ?? [];
+    if (langs.length && !langs.includes(lang)) throw new Error(`The book has no language ${lang}.`);
+    const item = (l, inner) => `<UU5.Bricks.Lsi.Item language="${l}">${inner}</UU5.Bricks.Lsi.Item>`;
+    const m = /^(\s*<uu5string\s*\/>\s*<(UU5|Uu5)\.Bricks\.Lsi\b[^>]*>)([\s\S]*)(<\/(UU5|Uu5)\.Bricks\.Lsi>\s*)$/.exec(before);
+    if (m) {
+      const items = [...m[3].matchAll(/<(UU5|Uu5)\.Bricks\.Lsi\.Item\b[^>]*\blanguage\s*=\s*["']([\w-]+)["'][^>]*>([\s\S]*?)<\/\1\.Bricks\.Lsi\.Item>/g)];
+      const has = items.find((x) => x[2] === lang);
+      next = has ? m[1] + m[3].replace(has[0], item(lang, body)) + m[4] : m[1] + m[3].replace(/\s*$/, "") + item(lang, body) + "\n" + m[4];
+    } else {
+      // no Lsi yet: what the text had stays as the primary language (when it had anything)
+      const old = before.replace(/^\s*<uu5string\s*\/>\s*/, "").trim(), primary = model.book?.primaryLanguage ?? lang;
+      const items = old && primary !== lang ? item(primary, old) + item(lang, body) : item(lang, body);
+      next = `<uu5string/><UU5.Bricks.Lsi>${items}</UU5.Bricks.Lsi>`;
+    }
+  }
+  model.book = { ...(model.book ?? {}), [key]: next };
+  return key;
+}
+
+const ISBN = (s) => {
+  const d = String(s).replace(/[\s-]/g, "").toUpperCase();
+  if (/^\d{9}[\dX]$/.test(d)) return [...d].reduce((a, c, i) => a + (c === "X" ? 10 : +c) * (10 - i), 0) % 11 === 0;
+  if (/^\d{13}$/.test(d)) return [...d].reduce((a, c, i) => a + +c * (i % 2 ? 3 : 1), 0) % 10 === 0;
+  return false;
+};
+
+/**
+ * What the page About the book (…/aboutBook) shows besides the description: the name and the copyright per language ({ <lang>: text },
+ * merged with what is there; an empty text removes that language), the ISBN ("" removes it) and the tags.
+ */
+export function setBookInfo(model, { name, copyright, isbn, tags } = {}) {
+  const book = { ...(model.book ?? {}) };
+  const merge = (now, patch, what) => {
+    const out = { ...(now ?? {}) };
+    for (const [l, v] of Object.entries(patch)) {
+      if (!/^[a-z]{2}(-[a-z]{2})?$/.test(l)) throw new Error(`${what}: ${l} is not a language code.`);
+      const s = String(v ?? "").trim();
+      if (s.length > 256) throw new Error(`${what} (${l}): at most 256 characters.`);
+      if (s) out[l] = s; else delete out[l];
+    }
+    return out;
+  };
+  const done = [];
+  if (name) { book.name = merge(book.name, name, "Name"); if (!Object.keys(book.name).length) throw new Error("The book must keep a name."); done.push("name"); }
+  if (copyright) { book.copyright = merge(book.copyright, copyright, "Copyright"); done.push("copyright"); }
+  if (isbn != null) {
+    const s = String(isbn).trim();
+    if (s && !ISBN(s)) throw new Error(`${s} is not a valid ISBN-10 or ISBN-13.`);
+    if (s) book.isbn = s; else delete book.isbn;
+    done.push("isbn");
+  }
+  if (tags) {
+    const list = [...new Set(tags.map((x) => String(x).trim()).filter(Boolean))];
+    if (list.length > 20) throw new Error("At most 20 tags.");
+    book.tags = list; done.push("tags");
+  }
+  model.book = book;
+  return done;
+}
+
 /** The changes the app (and later the agent through book-studio) may call by name. */
-export const MUTATIONS = { setBookLanguages, setBookTheme, addPage, updatePage, movePage, indentPage, setVisible, setStates, removePage, addSection, updateSection, moveSection, removeSection, updateSections };
+export const MUTATIONS = { setBookLanguages, setBookTheme, setBookText, setBookInfo, addPage, updatePage, movePage, indentPage, setVisible, setStates, removePage, addSection, updateSection, moveSection, removeSection, updateSections };

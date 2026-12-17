@@ -16,6 +16,7 @@ import { createBookTools, writeToolNames, RULE_WRITE_TOOLS, SERVER } from "./boo
 import { bookAgentPrompt, bookAgentBrief } from "./agentPrompt.mjs";
 import { readStyleProfile, readPageSettings } from "./styleProfile.mjs";
 import { readFacts } from "./factRegister.mjs";
+import { readDesign } from "./bookLogoDesign.mjs";
 import { turnFindings, findingsPrompt, findingsNote, addUsage, changedSections, rulesReviewPrompt } from "./turnCheck.mjs";
 
 const stateFile = (dir) => path.join(dir, STUDIO_DIR, "state.json");
@@ -168,10 +169,11 @@ export function createAgentSessions({ emit = () => {}, changes, root, modelLabel
     const attached = provider === "codex" ? chatPictures(dir, pictures) : [];
     const modelArg = provider === "codex" ? String(model).replace(/^codex:?/, "") || undefined : model || undefined;
     const before = checking ? await readModel(dir).catch(() => null) : null;
+    const logoBefore = checking ? await readDesign(dir).catch(() => null) : null;
     try {
       await s.agent.send(withFacts, modelArg, { plan: plan || rulesOnly, economy, images: attached });
       if (held && !held.isError && before && !s.stopped) {
-        const found = await checkTurn(dir, before, lang, excepted).catch(() => null);
+        const found = await checkTurn(dir, before, lang, excepted, logoBefore).catch(() => null);
         // the rules the app cannot check by itself: the agent goes through the sections it changed rule by rule (not in Economy, unless
         // the check found something anyway: then both go in one round)
         const review = await rulesReview(dir, before, lang).catch(() => "");
@@ -179,7 +181,7 @@ export function createAgentSessions({ emit = () => {}, changes, root, modelLabel
           emit("agent:event", { dir, chatId: chat.id, ev: { type: "note", text: found?.count ? findingsNote(found, { fixing: true }) : L("Kontrola pravidel: agent prochází změněné sekce podle pravidel knihy.", "Rules check: the agent is going through the changed sections against the rules of the book.") } });
           carry = held.usage ?? null; held = null; fixing = true;
           await s.agent.send(`[Mode: Agent — change the book now with the book-studio tools.]\n\n${[found?.count ? findingsPrompt(found) : "", review].filter(Boolean).join("\n\n")}`, modelArg, { plan: false, economy, images: [] });
-          const left = await checkTurn(dir, before, lang, excepted).catch(() => null);
+          const left = await checkTurn(dir, before, lang, excepted, logoBefore).catch(() => null);
           if (left?.count) emit("agent:event", { dir, chatId: chat.id, ev: { type: "note", text: findingsNote(left, { fixing: false }) } });
         }
       }
@@ -201,11 +203,11 @@ export function createAgentSessions({ emit = () => {}, changes, root, modelLabel
   }
 
   /** What the request left inconsistent on the pages it changed (against the book as it was before it). */
-  async function checkTurn(dir, before, lang, excepted) {
-    const [after, profile, settings, facts, generated, rules, globalRules] = await Promise.all([readModel(dir), readStyleProfile(dir), readPageSettings(dir), readFacts(dir), generatedPictures(dir),
-      readRules(dir).catch(() => ""), readGlobalRules(root ?? path.dirname(dir)).catch(() => "")]);
+  async function checkTurn(dir, before, lang, excepted, logoBefore = null) {
+    const [after, profile, settings, facts, generated, rules, globalRules, logoAfter] = await Promise.all([readModel(dir), readStyleProfile(dir), readPageSettings(dir), readFacts(dir), generatedPictures(dir),
+      readRules(dir).catch(() => ""), readGlobalRules(root ?? path.dirname(dir)).catch(() => ""), readDesign(dir).catch(() => null)]);
     const editing = lang || after.book?.primaryLanguage || after.book?.languages?.[0] || "cs";
-    return turnFindings({ before, after, lang: editing, profile, settings, excepted, facts, generated, rules: `${globalRules ?? ""}\n${rules ?? ""}` });
+    return turnFindings({ before, after, lang: editing, profile, settings, excepted, facts, generated, rules: `${globalRules ?? ""}\n${rules ?? ""}`, logoBefore, logoAfter });
   }
 
   return {

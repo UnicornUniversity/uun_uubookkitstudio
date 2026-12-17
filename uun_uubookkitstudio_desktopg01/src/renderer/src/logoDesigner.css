@@ -80,3 +80,8 @@
 .ld-model-cs { bottom: 18px !important; }
 .ld-wish { font: inherit; font-size: 13px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg, transparent); color: inherit; resize: vertical; min-height: 44px; }
 .ld-wish:focus { outline: none; border-color: var(--acc); box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc) 25%, transparent); }
+
+/* one logo per language: the language that lacks its own text is marked in the switch */
+.ld .ld-miss { display: inline-block; margin-left: 4px; color: var(--warn, #d97706); font-weight: 700; }
+.ld .ld-langs { margin: 0; }
+.ld .ld-pic .grow { flex: 1; min-width: 0; font-size: 12px; }

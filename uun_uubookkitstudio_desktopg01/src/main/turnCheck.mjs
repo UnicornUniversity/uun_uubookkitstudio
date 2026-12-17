@@ -8,6 +8,37 @@ import { checkStyle, deviationText, pageGaps, pagesOf, SPECIAL_PAGE } from "./st
 import { contradictionsIn, contradictionText, conflictsOf, pageText, pageStates } from "./factRegister.mjs";
 import { sectionObjects } from "../renderer/src/sectionObjects.js";
 import { captionsOf } from "../renderer/src/bookRefs.js";
+import { lsiGet } from "../renderer/src/lsi.js";
+import { missingTexts } from "./bookLogoDesign.mjs";
+
+// ---- a book of several languages: what the request wrote about the book (its description, intro, name, copyright) and its logo it
+// writes in every language of the book — uuBookKit shows the logo and these texts per language
+const BOOK_TEXT_NAME = { desc: "the description (book_text_set desc)", intro: "the intro (book_text_set intro)" };
+const BOOK_LSI_NAME = { name: "the name of the book (book_info_set name)", copyright: "the copyright (book_info_set copyright)" };
+const LOGO_NAME = { title: "title", subtitle: "subtitle", author: "author", badge: "badge" };
+/** [{ what, line }] for the texts of the book and the logo the request changed and left without some language of the book. */
+export function languageFindings({ before, after, logoBefore = null, logoAfter = null }) {
+  const langs = after?.book?.languages ?? [];
+  if (langs.length < 2) return [];
+  const out = [];
+  for (const [k, name] of Object.entries(BOOK_TEXT_NAME)) {
+    if (same(after.book?.[k], before?.book?.[k])) continue;
+    const now = after.book?.[k] ?? "";
+    const miss = langs.filter((l) => !lsiGet(now, l));
+    if (miss.length) out.push({ what: k, line: `${name} has no text in ${miss.join(", ")}: write it in that language too` });
+  }
+  for (const [k, name] of Object.entries(BOOK_LSI_NAME)) {
+    const now = after.book?.[k];
+    if (!now || typeof now !== "object" || same(now, before?.book?.[k])) continue;
+    const miss = langs.filter((l) => !String(now[l] ?? "").trim());
+    if (miss.length) out.push({ what: k, line: `${name} has no text in ${miss.join(", ")}` });
+  }
+  if (logoAfter && !same(logoAfter, logoBefore)) {
+    const miss = missingTexts(logoAfter, langs);
+    for (const [l, keys] of Object.entries(miss)) out.push({ what: "logo", line: `the logo in ${l} has no own ${keys.map((x) => LOGO_NAME[x] ?? x).join(", ")} (it would show the text of another language): logo_set ${keys.map((x) => `${x}: { ${l}: … }`).join(", ")}` });
+  }
+  return out;
+}
 
 /** A new page with this much text and no fact recorded: the agent is asked to record its facts. */
 export const FACTS_FROM = 600;
@@ -115,7 +146,7 @@ export function objectFindings({ before, after, lang, pages, special = () => fal
  * (it said why they differ). `facts` = the register: a changed page that gives a fact of another page another number, a fact of the
  * page it no longer states, a subject with two values, a new page of text with no fact recorded.
  */
-export function turnFindings({ before, after, lang, profile = { rules: {} }, settings = {}, excepted = new Set(), facts = [], generated = new Set(), rules = "" }) {
+export function turnFindings({ before, after, lang, profile = { rules: {} }, settings = {}, excepted = new Set(), facts = [], generated = new Set(), rules = "", logoBefore = null, logoAfter = null }) {
   const pages = changedPages(before, after);
   const names = new Map(pagesOf(after, lang).map((p) => [p.code, p.name]));
   const style = [], makeUp = [], factFindings = [];
@@ -148,7 +179,8 @@ export function turnFindings({ before, after, lang, profile = { rules: {} }, set
     const have = pictures.find((p) => p.page === x.page && p.section === x.section);
     if (have) have.lines.push(...x.lines); else pictures.push({ page: x.page, name: names.get(x.page) ?? x.page, section: x.section, lines: [...x.lines] });
   }
-  return { style, makeUp, facts: factFindings, pictures, count: style.reduce((n, s) => n + s.lines.length, 0) + makeUp.length + factFindings.length + pictures.reduce((n, p) => n + p.lines.length, 0) };
+  const languages = languageFindings({ before, after, logoBefore, logoAfter });
+  return { style, makeUp, facts: factFindings, pictures, languages, count: style.reduce((n, s) => n + s.lines.length, 0) + makeUp.length + factFindings.length + pictures.reduce((n, p) => n + p.lines.length, 0) + languages.length };
 }
 
 /** The sections of content the request changed, by page, in the order of the book: [{ page, name, sections: [code] }] (not the sources, the index…). */
@@ -192,6 +224,10 @@ export function findingsPrompt(f) {
     out.push("", "Pictures, diagrams and tables against the rules of the book (rules_get; what its other pictures, diagrams and tables keep to):");
     for (const p of f.pictures) out.push(`- page ${p.page} "${p.name}", section ${p.section}: ${p.lines.join("; ")}`);
   }
+  if (f.languages?.length) {
+    out.push("", "The book has several languages, and uuBookKit shows its logo, description, intro, name and copyright per language (one logo per language):");
+    for (const x of f.languages) out.push(`- ${x.line}`);
+  }
   out.push("", "Change nothing else. Where a place must stay different because the author asked for it, save it with styleException = the reason, or for a page the author wants without these parts leave it. Then tell the author in one or two sentences what you unified.");
   return out.join("\n");
 }
@@ -200,7 +236,7 @@ const plural = (n, one, few, many) => (n === 1 ? one : n >= 2 && n <= 4 ? few : 
 
 /** One line for the author: what the check found (`fixing` = the agent was asked to fix it) or what stayed after the fix. */
 export function findingsNote(f, { fixing }) {
-  const nStyle = f.style.reduce((n, s) => n + s.lines.length, 0), nMake = f.makeUp.length, nPic = (f.pictures ?? []).reduce((n, p) => n + p.lines.length, 0);
+  const nStyle = f.style.reduce((n, s) => n + s.lines.length, 0), nMake = f.makeUp.length, nPic = (f.pictures ?? []).reduce((n, p) => n + p.lines.length, 0), nLang = (f.languages ?? []).length;
   const bad = (f.facts ?? []).filter((x) => x.kind === "contradiction" || x.kind === "conflict").length, stale = (f.facts ?? []).filter((x) => x.kind === "stale").length, unrec = (f.facts ?? []).filter((x) => x.kind === "unrecorded").length;
   const cs = [
     nStyle ? `${nStyle} ${plural(nStyle, "odchylka", "odchylky", "odchylek")} od vzhledu knihy` : "",
@@ -209,11 +245,13 @@ export function findingsNote(f, { fixing }) {
     stale ? `${stale} ${plural(stale, "fakt neodpovídá", "fakta neodpovídají", "faktů neodpovídá")} textu stránky` : "",
     unrec ? `${unrec} ${plural(unrec, "nová stránka nemá", "nové stránky nemají", "nových stránek nemá")} zapsaná fakta` : "",
     nPic ? `${nPic} ${plural(nPic, "nedostatek", "nedostatky", "nedostatků")} obrázků, diagramů a tabulek proti pravidlům knihy (titulek, zdroj, odkaz v textu)` : "",
+    nLang ? `${nLang} ${plural(nLang, "text knihy nebo loga chybí", "texty knihy nebo loga chybí", "textů knihy nebo loga chybí")} v některém jazyce knihy` : "",
   ].filter(Boolean).join(", ");
   const en = [nStyle ? `${nStyle} deviation${nStyle === 1 ? "" : "s"} from the look of the book` : "", nMake ? `${nMake} page${nMake === 1 ? "" : "s"} lacking parts the other pages of their level have` : "",
     bad ? `${bad} contradiction${bad === 1 ? "" : "s"} in the facts` : "", stale ? `${stale} fact${stale === 1 ? "" : "s"} the page no longer states` : "", unrec ? `${unrec} new page${unrec === 1 ? "" : "s"} without recorded facts` : "",
-    nPic ? `${nPic} shortcoming${nPic === 1 ? "" : "s"} of pictures, diagrams and tables against the rules of the book (caption, source, reference in the text)` : ""].filter(Boolean).join(", ");
-  const where = [...new Set([...f.style.map((s) => s.name), ...f.makeUp.map((m) => m.name), ...(f.facts ?? []).map((x) => x.name), ...(f.pictures ?? []).map((p) => p.name)])].slice(0, 4).join(", ");
+    nPic ? `${nPic} shortcoming${nPic === 1 ? "" : "s"} of pictures, diagrams and tables against the rules of the book (caption, source, reference in the text)` : "",
+    nLang ? `${nLang} text${nLang === 1 ? "" : "s"} of the book or its logo missing in a language of the book` : ""].filter(Boolean).join(", ");
+  const where = [...new Set([...f.style.map((s) => s.name), ...f.makeUp.map((m) => m.name), ...(f.facts ?? []).map((x) => x.name), ...(f.pictures ?? []).map((p) => p.name), ...(nLang ? [L("O knize a logo", "About the book and logo")] : [])])].slice(0, 4).join(", ");
   return fixing
     ? L(`Kontrola konzistence: ${cs} (${where}). Agent je teď sjednotí.`, `Consistency check: ${en} (${where}). The agent is unifying them now.`)
     : L(`Po kontrole zůstalo: ${cs} (${where}). ${bad || stale ? " Fakta najdete v Revizi → Fakta." : " Najdete to ve Vzhledu → Jednotný vzhled knihy."}`, `Left after the check: ${en} (${where}).${bad || stale ? " See the facts in Review → Facts." : " See Look → One look for the whole book."}`);
