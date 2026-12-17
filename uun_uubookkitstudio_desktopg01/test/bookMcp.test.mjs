@@ -8,6 +8,7 @@ import { normalizeRemote } from "../src/main/bookModel/normalize.mjs";
 import { readModel, writeModel } from "../src/main/bookStore.mjs";
 import { createBookChanges } from "../src/main/bookChanges.mjs";
 import { createBookTools, replaceOnce } from "../src/main/bookMcp.mjs";
+import { readStyleProfile } from "../src/main/styleProfile.mjs";
 import { lsiGet } from "../src/renderer/src/lsi.js";
 import { workspace, structure, pages } from "./fixtures/book.mjs";
 
@@ -121,5 +122,29 @@ test("book-studio: the button for feedback on About the book — book_feedback_s
     const after = (await readModel(dir)).book.aboutDesc;
     assert.match(after, /<p>Kniha\.<\/p>/);
     assert.match(after, /productCode="support\/bkwiotnp"/);
+  } finally { await done(); }
+});
+
+test("book-studio: style_exception_set records a section as an exception from a rule of the look, with the reason, and takes it away", async () => {
+  const { dir, call, done } = await setup();
+  try {
+    const m = await readModel(dir);
+    const lsi = (c) => `<uu5string/><UU5.Bricks.Lsi><UU5.Bricks.Lsi.Item language="cs">${c}</UU5.Bricks.Lsi.Item></UU5.Bricks.Lsi>`;
+    const pg = m.structure[0].code, section = m.page[pg].sectionOrderList[0], key = `${pg}/${section}`;
+    // a book where every section but one is a Uu5Bricks.Section: the rule "outer" with one place that differs
+    for (const k of Object.keys(m.section)) m.section[k].content = lsi(`<uu5string/><Uu5Bricks.Section header="H"><p>t</p></Uu5Bricks.Section>`);
+    for (const c of ["x1", "x2", "x3", "x4"]) { m.page[pg].sectionOrderList.push(c); m.section[`${pg}/${c}`] = { page: pg, code: c, content: lsi(`<uu5string/><Uu5Bricks.Section header="${c}"><p>t</p></Uu5Bricks.Section>`) }; }
+    m.section[key].content = lsi(`<uu5string/><UU5.Bricks.Row><UU5.Bricks.Column><p>a</p></UU5.Bricks.Column></UU5.Bricks.Row>`);
+    await writeModel(dir, m);
+    assert.match((await call("style_exception_set", { id: "no:such", page: pg, section, reason: "R-001" })).error, /No rule/);
+    assert.match((await call("style_exception_set", { id: "outer", page: pg, section: "nope", reason: "R-001" })).error, /No section/);
+    const rule = (await call("style_profile")).rules.find((x) => x.id === "outer");
+    assert.equal(rule.differ, 1);
+    const r = await call("style_exception_set", { id: rule.id, page: pg, section, reason: "R-005: řádek karet" });
+    assert.equal(r.exception, "R-005: řádek karet");
+    assert.deepEqual((await readStyleProfile(dir)).allowed, { [rule.id]: { [key]: "R-005: řádek karet" } });
+    assert.equal((await call("style_profile")).rules.find((x) => x.id === "outer").differ, 0);
+    await call("style_exception_set", { id: rule.id, page: pg, section });
+    assert.deepEqual((await readStyleProfile(dir)).allowed, {});
   } finally { await done(); }
 });

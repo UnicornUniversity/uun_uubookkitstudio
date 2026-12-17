@@ -42,6 +42,15 @@ function readAttrs(s, i) {
     j++;
     while (j < s.length && /\s/.test(s[j])) j++;
     const q = s[j];
+    // a value in quotes escaped once more than this level (a uu5string in the JSON data of a diagram: style=\"color: #C32B2B\")
+    const esc = /^\\+["']/.exec(s.slice(j, j + 16))?.[0];
+    if (esc) {
+      const k = s.indexOf(esc, j + esc.length);
+      const end = k < 0 ? s.length : k;
+      attrs.push([m[0], s.slice(j + esc.length, end), at, Math.min(s.length, end + esc.length), esc]);
+      i = Math.min(s.length, end + esc.length);
+      continue;
+    }
     if (q === '"' || q === "'") {
       let k = j + 1;
       while (k < s.length && s[k] !== q) k += s[k] === "\\" ? 2 : 1;
@@ -114,9 +123,11 @@ function rewrite(s, edits, depth) {
     if (!o) { i++; continue; }
     const tag = o[1], r = readAttrs(s, OPEN_AT.lastIndex);
     const pieces = []; // [from, to, text] within s
+    // a component inside data escaped once more (the text of a diagram) is counted but never rewritten: its JSON would break
+    const inData = r.attrs.some((x) => x[4]?.[0] === "\\");
     if (!IGNORE.test(tag)) {
       const d = depth[tag] ?? 0;
-      for (const { prop, value } of edits.get(d ? `${tag}@${d}` : tag) ?? []) {
+      for (const { prop, value } of inData ? [] : edits.get(d ? `${tag}@${d}` : tag) ?? []) {
         const a = r.attrs.find((x) => x[0] === prop);
         if (value == null) { if (a) { let from = a[2]; while (from > 0 && /\s/.test(s[from - 1])) from--; pieces.push([from, a[3], ""]); } }
         else if (a) { if (unescape1(a[1]).trim() !== value) pieces.push([a[2], a[3], attrText(prop, value)]); }
@@ -263,9 +274,10 @@ export function effectiveRules(derived, profile) {
  * times, book, confirmed }]. A family: a component never used in the book while the book uses another one of the same name (e.g.
  * UU5.Bricks.Section where the book has Uu5Bricks.Section) at least `min` times.
  */
-export function lintSection(text, stats, rules, { min = MIN_USES } = {}) {
+export function lintSection(text, stats, rules, { min = MIN_USES, allowed = null } = {}) {
   const found = new Map();
-  const hit = (id, d) => { const x = found.get(id); if (x) x.times++; else found.set(id, { id, times: 1, ...d }); };
+  // `allowed` = the ids of the rules this section is an exception from (allowedFor): their deviations here are no deviations
+  const hit = (id, d) => { if (allowed?.has(id)) return; const x = found.get(id); if (x) x.times++; else found.set(id, { id, times: 1, ...d }); };
   const active = rules.filter((r) => r.status !== "off");
   const uses = usesOf(text);
   for (const u of uses) {
@@ -309,8 +321,9 @@ export function addedDeviations(after, before = []) {
 export function checkStyle({ model, lang, next, before = null, skip = null, profile = { rules: {} } }) {
   const stats = bookStats(model, lang, { skip });
   const rules = effectiveRules(deriveRules(stats), profile);
-  const after = lintSection(oneLanguage(next, lang), stats, rules);
-  const was = before != null ? lintSection(oneLanguage(before, lang), stats, rules) : [];
+  const allowed = allowedFor(profile, skip);
+  const after = lintSection(oneLanguage(next, lang), stats, rules, { allowed });
+  const was = before != null ? lintSection(oneLanguage(before, lang), stats, rules, { allowed }) : [];
   const added = addedDeviations(after, was);
   return { warnings: added.filter((d) => !d.confirmed), refused: added.filter((d) => d.confirmed) };
 }
@@ -339,7 +352,50 @@ export function styleUsage(model, lang, { tag, prop = null }) {
 export async function styleProfileOf(dir, model, lang) {
   const stats = bookStats(model, lang);
   const profile = await readStyleProfile(dir);
-  return { sections: stats.sections, rules: effectiveRules(deriveRules(stats), profile), pages: pagePatterns(model, lang, profile), pageSkip: (profile.pageSkip ?? []).filter((c) => model.page?.[c]) };
+  const rules = withExceptions(model, lang, stats, effectiveRules(deriveRules(stats), profile), profile);
+  return { sections: stats.sections, rules, pages: pagePatterns(model, lang, profile), pageSkip: (profile.pageSkip ?? []).filter((c) => model.page?.[c]) };
+}
+
+// ---- Exceptions: a section that a rule of the book (or the author) wants other than a rule of the look, recorded with the reason in
+// .studio/style.json as allowed: { <rule id>: { "<page>/<section>": reason } }. Its deviation from that rule is no longer reported (the
+// check of a change, the check after a request, Revize) nor counted among the places to unify.
+
+/** The ids of the rules the section `key` ("page/section") is an exception from: a Set, or null when none. */
+export function allowedFor(profile, key) {
+  if (!key || !profile?.allowed) return null;
+  const ids = Object.entries(profile.allowed).filter(([, m]) => m && typeof m === "object" && m[key]).map(([id]) => id);
+  return ids.length ? new Set(ids) : null;
+}
+
+/** Record an exception from the rule `id` for the section `key` with its reason, or take it away (`reason` empty). → the profile. */
+export async function setStyleAllowed(dir, id, key, reason) {
+  if (!id || !/^[^/]+\/[^/]+$/.test(String(key ?? ""))) throw new Error("Give the rule id and the section as page/section.");
+  const profile = await readStyleProfile(dir);
+  const allowed = { ...(profile.allowed ?? {}) };
+  const mine = { ...(allowed[id] ?? {}) };
+  const why = String(reason ?? "").trim();
+  if (why) mine[key] = why.slice(0, 300); else delete mine[key];
+  if (Object.keys(mine).length) allowed[id] = mine; else delete allowed[id];
+  await writeStyleProfile(dir, { ...profile, allowed });
+  return profile;
+}
+
+/**
+ * The rules with their exceptions: `exceptions` = [{ key, page, section, reason }] of the sections that still differ from the rule (an
+ * exception the book no longer needs is left out), `excused` = how many uses they have, `differ` = the uses left to unify.
+ */
+export function withExceptions(model, lang, stats, rules, profile) {
+  const sections = new Map(sectionsOf(model, lang).map((s) => [s.key, s]));
+  return rules.map((r) => {
+    const mine = profile?.allowed?.[r.id] ?? {};
+    const off = new Map(); // key → uses that differ
+    if (r.kind === "outer") for (const s of sections.values()) { const o = outerOf(s.text); if (o && o !== r.value) off.set(s.key, 1); }
+    else if (r.kind === "prop") for (const u of stats.keys.get(r.key)?.uses ?? []) { if ((u.props[r.prop] ?? NONE) !== r.value) { const k = `${u.page}/${u.code}`; off.set(k, (off.get(k) ?? 0) + 1); } }
+    const exceptions = Object.entries(mine).filter(([k]) => off.has(k)).map(([key, reason]) => ({ key, page: key.split("/")[0], section: key.split("/")[1], reason }));
+    const excused = exceptions.reduce((n, x) => n + off.get(x.key), 0);
+    const all = [...off.values()].reduce((a, b) => a + b, 0);
+    return { ...r, exceptions, excused, differ: Math.max(0, all - excused) };
+  });
 }
 
 // ---- The make-up of the pages: what each chapter (indent 0) and each subpage (indent 1, deeper ones together as 2) of the book is made

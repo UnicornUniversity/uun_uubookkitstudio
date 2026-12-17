@@ -143,8 +143,15 @@ export function createAgentSessions({ emit = () => {}, changes, root, modelLabel
     // agent once, in the same conversation, and the chat ends only after that (one "result" at the very end, the usage of both)
     const checking = !plan && !rulesOnly;
     let held = null, carry = null, ended = false, fixing = false;
-    const onEvent = async (ev) => {
-      if (ev.sessionId) await updateState(dir, (st) => { Chats.setSession(st, chat.id, ev.sessionId, provider); });
+    // the session id is saved once when it changes, never awaited per event: every event of the stream carries it, and a write of the whole
+    // state.json for each piece of text fell behind the agent, delayed the text and let `send` end before the result was held (the chat
+    // then never ended); the events and the result are handled at once, in order
+    let savedSession = sessionId ?? null, saving = Promise.resolve();
+    const onEvent = (ev) => {
+      if (ev.sessionId && ev.sessionId !== savedSession) {
+        const id = (savedSession = ev.sessionId);
+        saving = saving.then(() => updateState(dir, (st) => { Chats.setSession(st, chat.id, id, provider); })).catch(() => {});
+      }
       if (ev.type === "result" && checking) { held = carry ? { ...ev, usage: addUsage(carry, ev.usage) } : ev; return; }
       if (ev.type === "stopped" || ev.type === "app_error") ended = true;
       emit("agent:event", { dir, chatId: chat.id, ev });
@@ -186,6 +193,7 @@ export function createAgentSessions({ emit = () => {}, changes, root, modelLabel
         }
       }
     } finally {
+      await saving; // the session id is on disk before the next request resumes it
       s.busy = false;
       // the end of the request for the chat: the result held back, or (the fix ended without one) a plain one with the first usage
       if (held) emit("agent:event", { dir, chatId: chat.id, ev: held });

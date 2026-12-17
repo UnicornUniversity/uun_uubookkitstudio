@@ -2,7 +2,7 @@
 // the make-up of its pages, its facts (factRegister.mjs) and its terms (one form of a term: LoRaWAN, not LoRaWan; e-mail or email; the
 // term of the glossary, not its translation). Found in code over the whole book; the simple deviations of the look are fixed in code
 // too (a prop set or taken away in every section), the rest goes to the agent.
-import { bookStats, deriveRules, effectiveRules, lintSection, sectionsOf, pagePatterns, pagesOf, SPECIAL_PAGE, NONE, rewriteProps } from "./styleProfile.mjs";
+import { bookStats, deriveRules, effectiveRules, lintSection, allowedFor, sectionsOf, pagePatterns, pagesOf, SPECIAL_PAGE, NONE, rewriteProps } from "./styleProfile.mjs";
 import { conflictsOf, orphanFacts, pageText, pageStates } from "./factRegister.mjs";
 
 /** A deviation the app fixes itself: a prop of a component the book writes one way (not another component, not another outer one). */
@@ -17,7 +17,7 @@ export function lookIssues(model, lang, profile = { rules: {} }) {
   const out = [];
   for (const s of sectionsOf(model, lang)) {
     if (SPECIAL_PAGE.test(names.get(s.page) ?? "")) continue;
-    const ds = lintSection(s.text, stats, rules);
+    const ds = lintSection(s.text, stats, rules, { allowed: allowedFor(profile, s.key) });
     if (ds.length) out.push({ page: s.page, section: s.code, key: s.key, deviations: ds });
   }
   return out;

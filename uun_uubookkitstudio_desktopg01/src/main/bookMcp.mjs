@@ -26,7 +26,7 @@ import { readTranslations, recordTranslation, readGlossary, setGlossaryTerm } fr
 import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
 import { analyzeLook, readLook, listLooks } from "./bookLook.mjs";
 import { readFacts, recordFacts, removeFacts, conflictsOf, factsForText, contradictionsIn, contradictionText, pageText, uu5Text } from "./factRegister.mjs";
-import { checkStyle, deviationText, readStyleProfile, setStyleRule, styleProfileOf, styleUsage, pageGaps, pagePatterns, readPageSettings } from "./styleProfile.mjs";
+import { checkStyle, deviationText, readStyleProfile, setStyleRule, setStyleAllowed, styleProfileOf, styleUsage, pageGaps, pagePatterns, readPageSettings } from "./styleProfile.mjs";
 import { startDesign, readDesign, patchDesign, setPicture, removePicture, missingTexts, colorsOf, COLOR_MAP, STYLES, MOTIFS } from "./bookLogoDesign.mjs";
 import { themeFromDesign, toHex } from "../renderer/src/bookTheme.js";
 import { sniff } from "@uun/uustudio-core/imageGen";
@@ -39,7 +39,7 @@ const lsi = (v, lang) => (v && typeof v === "object" ? v[lang] ?? Object.values(
 /** Tools that change the book: taken away in Plan mode (reading and the rules stay). */
 export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_set", "book_text_set", "book_info_set", "book_authors_set", "book_colophon_set", "book_feedback_set", "page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "image_insert", "image_edit_area", "source_figure_insert", "coverage_set", "logo_set", "book_theme_set", "book_style_from", "fact_record", "fact_remove"];
 export const writeToolNames = () => WRITE_TOOLS.map((t) => `mcp__${SERVER}__${t}`);
-export const RULE_WRITE_TOOLS = ["rules_add", "rules_update", "style_rule_set"].map((t) => `mcp__${SERVER}__${t}`);
+export const RULE_WRITE_TOOLS = ["rules_add", "rules_update", "style_rule_set", "style_exception_set"].map((t) => `mcp__${SERVER}__${t}`);
 
 /** The plain text of a uu5string for reading: tags give no stray spaces before punctuation ("overload :" → "overload:"). */
 export const readerText = (uu5) => plainText(uu5).replace(/\s+([,.;:!?)\]%])/g, "$1").replace(/([(\[„])\s+/g, "$1");
@@ -530,6 +530,17 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
         onStyle();
         return text({ ok: true, id, status });
       })),
+    tool("style_exception_set", "Record that ONE SECTION is rightly other than a rule of the look (id from style_profile, e.g. \"outer\" or \"Uu5Bricks.Section:headerSeparator\"), with the reason: the rule of the book that wants it so (with its id, e.g. \"R-005: the row of cards at the start of a chapter\") or what the author said. Then the section is no longer reported for that rule nor counted among the places to unify, in the app and to you. Use it when you unify a rule and keep a place on purpose: one call per section you keep, never for a place you simply did not fix. Without `reason` it takes the exception away. The exceptions of a rule are in style_profile (exceptions).", {
+      id: z.string(), page, section: z.string(), reason: z.string().optional().describe("why the section differs; empty = take the exception away"),
+    }, guard(async ({ id, page: pg, section, reason }) => {
+      const model = await readModel(dir);
+      if (!model.section?.[`${pg}/${section}`]) throw new Error(`No section ${section} on page ${pg} (see page_get).`);
+      const prof = await styleProfileOf(dir, model, langOf());
+      if (reason?.trim() && !prof.rules.some((r) => r.id === id)) throw new Error(`No rule ${id} of the look (see style_profile).`);
+      await setStyleAllowed(dir, id, `${pg}/${section}`, reason ?? "");
+      onStyle();
+      return text({ ok: true, id, page: pg, section, exception: reason?.trim() ? reason.trim() : null });
+    })),
     tool("look_get", "What a sample book is made of, for rules of its look: the components it uses (on how many pages and sections, the values of their props such as colorScheme, significance, headerSeparator, level), the tags of its rich text, the number of sections of a page, the skeleton of each page (the outer component of each section), the perex, and the shortest example section of each main component as its uu5string. Read whole pages with look_page.", { id: z.string() },
       guard(async ({ id }) => { const l = await readLook(dir, id); return text({ id: l.id, title: l.title, url: l.url, language: l.lang, pagesInBook: l.total, ...analyzeLook(l.pages) }); })),
     tool("look_page", "One page of a sample book as it is: its perex and the uu5string of each section in order (one language), to see how a page of the kind is built.", { id: z.string(), page: z.string().describe("code of the page (from look_get skeleton)") },

@@ -100,6 +100,26 @@ test("agent session: nothing to fix, or Plan mode: one round and the result as i
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
+test("agent session: events with the session id, not awaited (as ClaudeAgent sends them), still end the request with one result", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "bkturn-"));
+  try {
+    await writeModel(dir, book().model);
+    const events = [];
+    const makeClaude = ({ onEvent }) => ({
+      async send() {
+        for (let i = 0; i < 200; i++) onEvent({ type: "text_delta", text: "x", sessionId: "s-1" });
+        onEvent({ type: "result", isError: false, text: "", usage: null, sessionId: "s-1" });
+      },
+      stop() {},
+    });
+    const sessions = createAgentSessions({ changes: {}, root: os.tmpdir(), emit: (ch, p) => ch === "agent:event" && events.push(p.ev), makeClaude });
+    await sessions.send(dir, { prompt: "Odpověz" });
+    assert.equal(events.filter((e) => e.type === "text_delta").length, 200);
+    assert.equal(events.at(-1).type, "result");
+    assert.equal((await sessions.chats(dir)).current.sessionId, "s-1");
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
 test("check after a request: the pictures it put in or moved keep the rules of the book — a caption, where they come from, a reference by number", () => {
   const img = (file) => `<Uu5ImagingBricks.Image src=\\"app://studio/project-asset/k/${file}\\" alt=\\"x\\"/>`;
   const cap = (text, code) => `<UuBookKit.References.Caption type=\\"figure\\" content=\\"${text}\\" code=\\"${code}\\"/>`;

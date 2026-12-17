@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { usesOf, bookStats, deriveRules, checkStyle, styleUsage, setStyleRule, readStyleProfile, deviationText } from "../src/main/styleProfile.mjs";
+import { usesOf, rewriteProps, styleProfileOf, setStyleAllowed, bookStats, deriveRules, checkStyle, styleUsage, setStyleRule, readStyleProfile, deviationText } from "../src/main/styleProfile.mjs";
 import { writeModel, readModel } from "../src/main/bookStore.mjs";
 import { createBookChanges } from "../src/main/bookChanges.mjs";
 import { createBookTools } from "../src/main/bookMcp.mjs";
@@ -29,6 +29,35 @@ test("usesOf: components of nested uu5strings, the depth of a nested section, pr
   assert.deepEqual(u.map((x) => `${x.tag}@${x.depth}`), ["Uu5Bricks.Section@0", "Uu5RichTextBricks.Block@0", "Uu5Bricks.Section@1", "Uu5RichTextBricks.Block@0", "Uu5CodeKitBricks.Code@0"]);
   assert.deepEqual(u[2].props, { headerSeparator: "true" });
   assert.deepEqual(u[4].props, {}); // the code is not read as props
+});
+
+test("usesOf: the text of a diagram (quotes escaped once more) gives no false props, and Sjednotit never rewrites it", () => {
+  const text = String.raw`<UuBml.Draw.Diagram simpleMode=true value="<uu5json/>{\"text\":\"<uu5string/><center><Uu5Elements.Text style=\\\"color: #C32B2B;background:white\\\" colorScheme=\\\"neutral\\\">A</Uu5Elements.Text></center>\"}"/>`;
+  const t = usesOf(text).find((u) => u.tag === "Uu5Elements.Text");
+  assert.deepEqual(t.props, { colorScheme: "neutral" }); // not { C32B2B: "true", ... }
+  assert.equal(rewriteProps(text, [{ key: "Uu5Elements.Text", prop: "colorScheme", value: "red" }]), text);
+});
+
+test("exceptions: a section a book rule wants different is no longer counted to unify nor reported, and the exception can be taken away", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "bkstyle-ex-"));
+  try {
+    const row = `<uu5string/><UU5.Bricks.Row><UU5.Bricks.Column><p>a</p></UU5.Bricks.Column></UU5.Bricks.Row>`;
+    const model = bookOf([[row, sec("A"), sec("B"), sec("C")], [sec("D"), sec("E"), sec("F"), sec("G")], [sec("H"), sec("I")]]);
+    let outer = (await styleProfileOf(dir, model, "cs")).rules.find((r) => r.id === "outer");
+    assert.equal(outer.differ, 1);
+    await setStyleAllowed(dir, "outer", "p0/s0", "R-005: řádek karet na úvodní stránce kapitoly");
+    outer = (await styleProfileOf(dir, model, "cs")).rules.find((r) => r.id === "outer");
+    assert.equal(outer.differ, 0);
+    assert.deepEqual(outer.exceptions, [{ key: "p0/s0", page: "p0", section: "s0", reason: "R-005: řádek karet na úvodní stránce kapitoly" }]);
+    // the check of a change of that section does not report the rule; another section still does
+    const profile = await readStyleProfile(dir);
+    const confirmed = { ...profile, rules: { outer: { status: "confirmed", value: "Uu5Bricks.Section", kind: "outer", label: "the outer component of a section" } } };
+    assert.equal(checkStyle({ model, lang: "cs", next: lsi(row + " "), before: lsi(sec("x")), skip: "p0/s0", profile: confirmed }).refused.length, 0);
+    assert.equal(checkStyle({ model, lang: "cs", next: lsi(row), before: lsi(sec("x")), skip: "p1/s0", profile: confirmed }).refused.length, 1);
+    await setStyleAllowed(dir, "outer", "p0/s0", "");
+    assert.equal((await styleProfileOf(dir, model, "cs")).rules.find((r) => r.id === "outer").differ, 1);
+    assert.deepEqual((await readStyleProfile(dir)).allowed, {});
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
 test("rules where the book is consistent; a heading with headerSeparator among headings without it is a deviation", () => {

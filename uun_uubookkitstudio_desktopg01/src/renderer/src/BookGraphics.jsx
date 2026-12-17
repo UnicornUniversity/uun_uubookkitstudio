@@ -200,6 +200,7 @@ function StyleCard({ dir, lang, onAsk, pages }) {
   const toast = useToast();
   const [prof, setProf] = useState(null);
   const [all, setAll] = useState(false);
+  const [openEx, setOpenEx] = useState(null);
   const load = useCallback(() => call("style:profile", dir, lang).then(setProf, () => setProf(null)), [dir, lang]);
   useEffect(() => { load(); const a = on("book:changed", (e) => { if (e.dir === dir) load(); }), b = on("style:changed", (e) => { if (e.dir === dir) load(); }); return () => { a(); b(); }; }, [load]);
   if (!prof) return null;
@@ -207,10 +208,12 @@ function StyleCard({ dir, lang, onAsk, pages }) {
   const rules = prof.rules;
   const shown = all ? rules : rules.slice(0, 8);
   const set = (r, status) => call("style:setRule", dir, r, status).catch((e) => toast(e.message, { err: true }));
-  const off = (r) => Math.max(0, (r.total ?? 0) - (r.count ?? 0));
+  const off = (r) => r.differ ?? Math.max(0, (r.total ?? 0) - (r.count ?? 0));
+  const unallow = (r, x) => call("style:setAllowed", dir, r.id, x.key, "").catch((e) => toast(e.message, { err: true }));
+  const pageName = (code) => lsiText(pages?.find((p) => p.code === code)?.name, lang) || code;
   const unify = (r) => onAsk(t(
-    `Sjednoť v knize pravidlo vzhledu „${ruleName(r).title}“ (${r.label}): kniha ho většinou píše jako ${val(r.value)} (${r.count} z ${r.total}). Najdi místa, která se liší (style_usage), a uprav je jako zbytek knihy; nech jen ta, která výslovně povoluje pravidlo knihy, a řekni proč.`,
-    `Unify the rule of the look “${ruleName(r).title}” (${r.label}) in the book: the book mostly writes it as ${val(r.value)} (${r.count} of ${r.total}). Find the places that differ (style_usage) and change them as the rest of the book; keep only those a rule of the book allows, and say why.`));
+    `Sjednoť v knize pravidlo vzhledu „${ruleName(r).title}“ (${r.label}): kniha ho většinou píše jako ${val(r.value)} (${r.count} z ${r.total}). Najdi místa, která se liší (style_usage), a uprav je jako zbytek knihy; nech jen ta, která výslovně povoluje pravidlo knihy, každé z nich zapiš jako výjimku (style_exception_set: pravidlo ${r.id}, sekce, důvod s id pravidla knihy) a řekni proč.`,
+    `Unify the rule of the look “${ruleName(r).title}” (${r.label}) in the book: the book mostly writes it as ${val(r.value)} (${r.count} of ${r.total}). Find the places that differ (style_usage) and change them as the rest of the book; keep only those a rule of the book allows, record each of them as an exception (style_exception_set: the rule ${r.id}, the section, the reason with the id of the book rule), and say why.`));
   return (
     <div className="cv-card bt-card st-card">
       <div className="gv-head"><b>{t("Jednotný vzhled knihy", "One look for the book")}</b>
@@ -234,7 +237,20 @@ function StyleCard({ dir, lang, onAsk, pages }) {
             <div key={r.id} className={`st-row${r.status === "off" ? " off" : ""}`}>
               <div className="st-what">
                 <span className="st-title">{ruleName(r).title}: <b>{ruleName(r).value}</b></span>
-                <span className="st-val"><code className="mute" title={t("Technický název (tak ho zná agent)", "Technical name (as the agent knows it)")}>{ruleName(r).tech}</code>{r.status === "confirmed" && r.derived && r.derived !== r.value ? <span className="mute"> · {t("kniha teď", "the book now")} {val(r.derived)}</span> : null}</span>
+                <span className="st-val"><code className="mute" title={t("Technický název (tak ho zná agent)", "Technical name (as the agent knows it)")}>{ruleName(r).tech}</code>{r.status === "confirmed" && r.derived && r.derived !== r.value ? <span className="mute"> · {t("kniha teď", "the book now")} {val(r.derived)}</span> : null}
+                  {r.exceptions?.length > 0 && <> · <button type="button" className="link mute" onClick={() => setOpenEx(openEx === r.id ? null : r.id)} title={t("Sekce, které mají podle pravidla knihy vypadat jinak: nepočítají se mezi místa ke sjednocení", "Sections a rule of the book wants different: not counted among the places to unify")}>{t(`výjimky: ${r.exceptions.length}`, `exceptions: ${r.exceptions.length}`)}</button></>}
+                </span>
+                {openEx === r.id && r.exceptions?.length > 0 && (
+                  <ul className="st-ex">
+                    {r.exceptions.map((x) => (
+                      <li key={x.key}>
+                        <span className="st-mk-name">{pageName(x.page)}</span>
+                        <span className="mute"> – {x.reason}</span>
+                        <button type="button" className="link mute" onClick={() => unallow(r, x)} title={t("Zrušit výjimku: sekce se znovu počítá mezi místa ke sjednocení", "Remove the exception: the section counts among the places to unify again")}>×</button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
               <span className="mute st-n" title={t("Kolik výskytů v knize pravidlo dodržuje", "How many uses in the book keep to the rule")}>{r.total ? `${r.count}/${r.total}` : "—"}</span>
               {onAsk && off(r) > 0 && r.status !== "off" ? <button type="button" className="link st-fix" onClick={() => unify(r)} title={t("Požádat agenta, aby místa, která se liší, sjednotil", "Ask the agent to unify the places that differ")}><Ico name="sparkle" />{t(`Sjednotit ${off(r)}`, `Unify ${off(r)}`)}</button> : <span className="st-fix" />}

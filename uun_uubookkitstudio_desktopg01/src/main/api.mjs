@@ -18,7 +18,7 @@ import { createAgentSessions } from "./agentSession.mjs";
 import { createBookKitClient } from "./bookKitClient.mjs";
 import { parseBookUri } from "./bookUri.mjs";
 import { createPictureFetcher } from "./webPictures.mjs";
-import { styleProfileOf, setStyleRule, setPageModel, setPageApart, readStyleProfile, readPageSettings } from "./styleProfile.mjs";
+import { styleProfileOf, setStyleRule, setStyleAllowed, setPageModel, setPageApart, readStyleProfile, readPageSettings } from "./styleProfile.mjs";
 import { readFacts, removeFacts, conflictsOf, orphanFacts, pageText, pageStates } from "./factRegister.mjs";
 import { consistencyReport, unifyLook } from "./consistency.mjs";
 import { readModel, readProject, readRemote, writeEntity } from "./bookStore.mjs";
@@ -880,6 +880,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     },
     "facts:remove": async (dir, ids) => { const d = await inRoot(dir); const n = await removeFacts(d, Array.isArray(ids) ? ids : [ids]); emit("facts:changed", { dir: d }); return n; },
     "style:setPageApart": async (dir, code, apart) => { const d = await inRoot(dir); await setPageApart(d, String(code), apart !== false); emit("style:changed", { dir: d }); return true; },
+    "style:setAllowed": async (dir, id, key, reason) => { const d = await inRoot(dir); await setStyleAllowed(d, String(id ?? ""), String(key ?? ""), reason == null ? "" : String(reason)); emit("style:changed", { dir: d }); return true; },
     "style:setRule": async (dir, rule, status, value) => {
       const d = await inRoot(dir);
       if (!rule?.id) throw new Error("No rule.");
