@@ -157,6 +157,9 @@ export function createBookKitClient({ baseUri, token, fetch: fetchRaw = globalTh
     listCommentThreads: (filter = {}) => listAll("listCommentThreads", filter, 100),
     // ---- writing (only the app calls these, never the agent; phase 6)
     updateBook: (dtoIn) => post("updateBook", dtoIn),
+    // the page About the book (…/aboutBook): its authors (leadingAuthorList, otherAuthorList), as the uuBookKit editor of the authors sends them
+    getAboutBook: () => get("getAboutBook"),
+    setAboutBook: (dtoIn) => post("setAboutBook", dtoIn),
     updateBookStructure: (itemMap, rev) => post("updateBookStructure", { itemMap, sys: { rev } }),
     addPage: (dtoIn) => post("addPage", dtoIn),
     updatePage: (dtoIn) => post("updatePage", dtoIn),

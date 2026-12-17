@@ -100,3 +100,26 @@ test("book-studio: the description, the intro and About the book, per language",
     assert.match(lsiGet(m.book.intro, "en"), /Backends/);
   } finally { await done(); }
 });
+
+test("book-studio: the button for feedback on About the book — book_feedback_set sets its uuFls, book_text_set keeps the button", async () => {
+  const { dir, call, done } = await setup();
+  try {
+    const fls = "https://uuapp.plus4u.net/uu-flsg01-main/d47941b081bd466c82e3f16959eb13d4";
+    const m = await readModel(dir);
+    m.book = { ...m.book, languages: ["cs"], primaryLanguage: "cs", aboutDesc: `<uu5string/><Uu5Bricks.Div className="center"><UuFls.Bricks.CreateIssueButton buttonName="Nahlásit požadavek" borderRadius="25px" productCode="support/old" flsBaseUri="${fls}"/></Uu5Bricks.Div>` };
+    await writeModel(dir, m);
+    assert.deepEqual((await call("book_about_get")).feedback, { flsBaseUri: fls, productCode: "support/old" });
+    const r = await call("book_feedback_set", { flsBaseUri: fls + "/userGate/welcome", productCode: "support/bkwiotnp" });
+    assert.deepEqual(r.feedback, { flsBaseUri: fls, productCode: "support/bkwiotnp" });
+    assert.match((await call("book_feedback_set", { flsBaseUri: "https://example.com", productCode: "support/x" })).error, /uuFls is not valid/);
+    // a text without the button, or with another uuFls in it, is not saved
+    assert.match((await call("book_text_set", { text: "aboutDesc", content: '<Uu5RichTextBricks.Block uu5String="<uu5string/><p>Kniha.</p>"/>' })).error, /lost its button/);
+    const btn = `<UuFls.Bricks.CreateIssueButton buttonName="Nahlásit požadavek" borderRadius="25px" productCode="support/bkwiotnp" flsBaseUri="${fls}"/>`;
+    assert.match((await call("book_text_set", { text: "aboutDesc", content: `<Uu5RichTextBricks.Block uu5String="<uu5string/><p>Kniha.</p>"/>${btn.replace("bkwiotnp", "other")}` })).error, /book_feedback_set/);
+    // the text around the button, as uuBookKit books have it
+    assert.equal((await call("book_text_set", { text: "aboutDesc", content: `<Uu5RichTextBricks.Block uu5String="<uu5string/><p>Kniha.</p><p></p><p>Připomínky pošlete tlačítkem Nahlásit požadavek.</p>"/>${btn}` })).ok, true);
+    const after = (await readModel(dir)).book.aboutDesc;
+    assert.match(after, /<p>Kniha\.<\/p>/);
+    assert.match(after, /productCode="support\/bkwiotnp"/);
+  } finally { await done(); }
+});

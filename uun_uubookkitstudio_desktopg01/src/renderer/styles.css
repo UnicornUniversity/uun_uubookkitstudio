@@ -2893,3 +2893,17 @@ body[data-glass] #chat #form #mentions button.on .mn-k,body[data-glass] #chat #f
 .ab .ab-preview{min-width:0;max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:10px}
 .ab .ef-uu5.preview{grid-template-columns:1fr}
 .ab .cv-warn{margin-bottom:12px}
+.ab .ab-authors{margin:0;padding-left:18px}
+.ab .ef-help.wide,.ab p.wide{grid-column:1/-1;margin:0}
+.ab .ab-part{margin:22px 0 2px;font-size:14px;font-weight:700}
+.ab .ab-part:first-of-type{margin-top:6px}
+.ab .ab-part+.bt-note{margin:0 0 6px}
+.ab .ab-savebar{position:sticky;bottom:10px;z-index:7;display:flex;align-items:center;gap:10px;margin:16px -4px 0;padding:8px 10px 8px 14px;border:1px solid color-mix(in srgb,var(--acc) 45%,var(--line));border-radius:999px;background:color-mix(in srgb,var(--acc) 10%,var(--panel));box-shadow:0 8px 24px rgba(0,0,0,.14);font-size:13px}
+.ab .ab-savebar .grow{flex:1}
+.ab .ab-savebar .ico{width:16px;height:16px;color:var(--acc)}
+.ab .ab-savebar button{display:inline-flex;align-items:center;white-space:nowrap}
+.ab .ab-savebar button.primary{padding:6px 16px;border-radius:999px}
+.ab .ab-savebar button.quiet{border-color:transparent;background:none;color:var(--mute)}
+.ab input.field.bad{border-color:#c94a4a}
+.ab .ef-help b{color:#c94a4a;font-weight:500}
+.ab .ef-help b.ab-derived{color:var(--fg);font-weight:500}

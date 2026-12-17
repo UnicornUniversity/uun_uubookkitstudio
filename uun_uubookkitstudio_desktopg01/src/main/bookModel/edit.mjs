@@ -3,6 +3,7 @@
 // New pages and sections get local ids (local:<12 hex>) until the publish gives them their codes in uuBookKit.
 import { cleanTheme } from "../../renderer/src/bookTheme.js";
 import { codeCaptions } from "../../renderer/src/bookRefs.js";
+import { withFeedback } from "../../renderer/src/feedbackButton.js";
 import { randomBytes } from "node:crypto";
 import { PAGE_STATES } from "./schemas.mjs";
 
@@ -169,8 +170,11 @@ export function setBookTheme(model, theme) {
   return clean;
 }
 
-/** The texts of the book (uu5string, each a book section of uuBookKit): desc = the description (on …/aboutBook), intro = …/book/intro. */
-export const BOOK_TEXT_KEYS = ["desc", "intro"];
+/**
+ * The texts of the book (uu5string): desc = the description of the book (its desc section), intro = …/book/intro (book sections of
+ * uuBookKit), aboutDesc = the text of the page About the book (…/aboutBook, setAboutBook desc).
+ */
+export const BOOK_TEXT_KEYS = ["desc", "intro", "aboutDesc"];
 const LSI_ITEM = /<(UU5|Uu5)\.Bricks\.Lsi\.Item\b[^>]*\blanguage\s*=\s*["']([\w-]+)["'][^>]*>/;
 
 /**
@@ -178,7 +182,7 @@ const LSI_ITEM = /<(UU5|Uu5)\.Bricks\.Lsi\.Item\b[^>]*\blanguage\s*=\s*["']([\w-
  * whole text is replaced (it must then carry all its languages in an UU5.Bricks.Lsi, as uuBookKit keeps it).
  */
 export function setBookText(model, key, lang, content) {
-  if (!BOOK_TEXT_KEYS.includes(key)) throw new Error(`Unknown text of the book: ${key} (desc or intro).`);
+  if (!BOOK_TEXT_KEYS.includes(key)) throw new Error(`Unknown text of the book: ${key} (desc, intro or aboutDesc).`);
   const body = String(content ?? "").trim().replace(/^<uu5string\s*\/>\s*/, "");
   const before = model.book?.[key] ?? "";
   let next;
@@ -193,6 +197,9 @@ export function setBookText(model, key, lang, content) {
       const items = [...m[3].matchAll(/<(UU5|Uu5)\.Bricks\.Lsi\.Item\b[^>]*\blanguage\s*=\s*["']([\w-]+)["'][^>]*>([\s\S]*?)<\/\1\.Bricks\.Lsi\.Item>/g)];
       const has = items.find((x) => x[2] === lang);
       next = has ? m[1] + m[3].replace(has[0], item(lang, body)) + m[4] : m[1] + m[3].replace(/\s*$/, "") + item(lang, body) + "\n" + m[4];
+    } else if (langs.length <= 1) {
+      // a book of one language whose text has no Lsi (as uuBookKit writes the page About the book): it stays without one
+      next = `<uu5string/>${body}`;
     } else {
       // no Lsi yet: what the text had stays as the primary language (when it had anything)
       const old = before.replace(/^\s*<uu5string\s*\/>\s*/, "").trim(), primary = model.book?.primaryLanguage ?? lang;
@@ -245,5 +252,84 @@ export function setBookInfo(model, { name, copyright, isbn, tags } = {}) {
   return done;
 }
 
+/**
+ * The authors of the book (page About the book): `leadingAuthorList` (the main authors) and / or `otherAuthorList`, each the whole
+ * list as uuBookKit keeps it — { name, role: text or { <lang>: text }, desc?: uu5string, uuIdentity (a person of Plus4U) or code
+ * (someone without one: kept, or a new one made) }.
+ */
+export function setBookAuthors(model, lists = {}) {
+  const book = { ...(model.book ?? {}) }, done = [];
+  for (const key of ["leadingAuthorList", "otherAuthorList"]) {
+    if (lists[key] == null) continue;
+    if (!Array.isArray(lists[key]) || lists[key].length > 50) throw new Error(`${key}: a list of at most 50 authors.`);
+    book[key] = lists[key].map((a, i) => {
+      const name = String(a?.name ?? "").replace(/\s+/g, " ").trim();
+      if (!name || name.length > 256) throw new Error(`${key}[${i}]: the name of the author (1–256 characters).`);
+      const out = { name };
+      if (typeof a.role === "string" ? a.role.trim() : a.role && typeof a.role === "object") {
+        if (typeof a.role === "object") {
+          const role = Object.fromEntries(Object.entries(a.role).map(([l, v]) => [l, String(v ?? "").trim()]).filter(([, v]) => v));
+          for (const l of Object.keys(role)) if (!/^[a-z]{2}(-[a-z]{2})?$/.test(l)) throw new Error(`${key}[${i}].role: ${l} is not a language code.`);
+          if (Object.keys(role).length) out.role = role;
+        } else out.role = a.role.trim();
+      }
+      if (a.desc) { if (!/^\s*<uu5string\s*\/>/.test(a.desc)) throw new Error(`${key}[${i}].desc must be a uu5string.`); out.desc = a.desc; }
+      if (a.uuIdentity) {
+        if (!/^\d+(-\d+){1,3}$/.test(String(a.uuIdentity))) throw new Error(`${key}[${i}]: ${a.uuIdentity} is not a uuIdentity (like 1234-5678-1).`);
+        out.uuIdentity = String(a.uuIdentity);
+      } else out.code = a.code ? String(a.code) : [...crypto.getRandomValues(new Uint8Array(4))].map((x) => x.toString(16).padStart(2, "0")).join("");
+      return out;
+    });
+    done.push(key);
+  }
+  model.book = book;
+  return done;
+}
+
+/**
+ * The colophon (Tiráž) of the page About the book: publisher (text), yearOfPublishing (a year or null), edition and isbn as
+ * { <lang>: text } (merged per language; "" removes one). Only what is given changes.
+ */
+export function setBookColophon(model, { publisher, yearOfPublishing, edition, isbn } = {}) {
+  const now = model.book?.colophon ?? { publisher: "", yearOfPublishing: null, edition: {}, isbn: {} };
+  const c = { ...now, edition: { ...(now.edition ?? {}) }, isbn: { ...(now.isbn ?? {}) } };
+  if (publisher != null) { const s = String(publisher).trim(); if (s.length > 256) throw new Error("Publisher: at most 256 characters."); c.publisher = s; }
+  if (yearOfPublishing !== undefined) {
+    const y = yearOfPublishing === null || yearOfPublishing === "" ? null : Number(yearOfPublishing);
+    if (y !== null && !(Number.isInteger(y) && y >= 1000 && y <= 9999)) throw new Error(`${yearOfPublishing} is not a year.`);
+    c.yearOfPublishing = y;
+  }
+  const merge = (to, patch, what, check) => {
+    for (const [l, v] of Object.entries(patch ?? {})) {
+      if (!/^[a-z]{2}(-[a-z]{2})?$/.test(l)) throw new Error(`${what}: ${l} is not a language code.`);
+      const s = String(v ?? "").trim();
+      if (s && check && !check(s)) throw new Error(`${what} (${l}): ${s} is not a valid ISBN-10 or ISBN-13.`);
+      if (s) to[l] = s; else delete to[l];
+    }
+  };
+  merge(c.edition, edition, "Edition");
+  merge(c.isbn, isbn, "ISBN", ISBN);
+  // the settings of the book follow the colophon (one place to write them): the copyright "© <year> <publisher>" in every language,
+  // the ISBN of the primary language
+  const b = model.book ?? {}, langs = b.languages?.length ? b.languages : [b.primaryLanguage ?? "cs"];
+  const extra = {};
+  if ((publisher != null || yearOfPublishing !== undefined) && c.publisher && c.yearOfPublishing) extra.copyright = Object.fromEntries(langs.map((l) => [l, `© ${c.yearOfPublishing} ${c.publisher}`]));
+  if (isbn) extra.isbn = c.isbn[b.primaryLanguage] ?? Object.values(c.isbn)[0] ?? "";
+  model.book = { ...b, colophon: c, ...extra };
+  return "colophon";
+}
+
 /** The changes the app (and later the agent through book-studio) may call by name. */
-export const MUTATIONS = { setBookLanguages, setBookTheme, setBookText, setBookInfo, addPage, updatePage, movePage, indentPage, setVisible, setStates, removePage, addSection, updateSection, moveSection, removeSection, updateSections };
+/**
+ * The button for feedback on the page About the book (UuFls.Bricks.CreateIssueButton in aboutDesc): `fls` = { flsBaseUri, productCode }
+ * of the uuFls where the requests go. The buttons in every language get them; a text without one gets one at its end. Both empty
+ * removes the button.
+ */
+export function setBookFeedback(model, fls) {
+  if (model.book?.aboutDesc == null) throw new Error("The description of the page About the book is not downloaded yet (download the book first).");
+  const next = withFeedback(model.book.aboutDesc, fls ?? {}, model.book?.primaryLanguage ?? model.book?.languages?.[0] ?? "cs");
+  model.book = { ...model.book, aboutDesc: next };
+  return "aboutDesc";
+}
+
+export const MUTATIONS = { setBookLanguages, setBookTheme, setBookText, setBookInfo, setBookAuthors, setBookColophon, setBookFeedback, addPage, updatePage, movePage, indentPage, setVisible, setStates, removePage, addSection, updateSection, moveSection, removeSection, updateSections };

@@ -442,7 +442,7 @@ export function Shown({ text, img, lang, fallback, objects = false }) {
 }
 
 /** The rich-text editor over a text of the book: its pictures shown, what it gives out with the addresses of uuBookKit. */
-function BookEditor({ value, img, onChange, ...rest }) {
+export function BookEditor({ value, img, onChange, ...rest }) {
   const { shown, back } = useBookImages(value, img);
   return <RichEditor value={shown} onChange={(v) => onChange(back(v))} {...rest} />;
 }

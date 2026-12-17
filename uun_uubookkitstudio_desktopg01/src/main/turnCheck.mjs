@@ -13,7 +13,7 @@ import { missingTexts } from "./bookLogoDesign.mjs";
 
 // ---- a book of several languages: what the request wrote about the book (its description, intro, name, copyright) and its logo it
 // writes in every language of the book — uuBookKit shows the logo and these texts per language
-const BOOK_TEXT_NAME = { desc: "the description (book_text_set desc)", intro: "the intro (book_text_set intro)" };
+const BOOK_TEXT_NAME = { desc: "the description (book_text_set desc)", intro: "the intro (book_text_set intro)", aboutDesc: "the text of the page About the book (book_text_set aboutDesc)" };
 const BOOK_LSI_NAME = { name: "the name of the book (book_info_set name)", copyright: "the copyright (book_info_set copyright)" };
 const LOGO_NAME = { title: "title", subtitle: "subtitle", author: "author", badge: "badge" };
 /** [{ what, line }] for the texts of the book and the logo the request changed and left without some language of the book. */

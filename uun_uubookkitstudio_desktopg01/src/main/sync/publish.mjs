@@ -13,7 +13,7 @@
 import { createSnapshot } from "@uun/uustudio-core/snapshots";
 import { recordChange } from "@uun/uustudio-core/journal";
 import { uploadAssets } from "../bookAssets.mjs";
-import { entityMap, hashOf, keyOf, parseKey, readingOrder, baseEntry, BOOK_FIELDS, BOOK_TEXTS } from "../bookModel/normalize.mjs";
+import { entityMap, hashOf, keyOf, parseKey, readingOrder, baseEntry, BOOK_FIELDS, BOOK_TEXTS, ABOUT_FIELDS, aboutCmdField, cleanColophon, colophonDto } from "../bookModel/normalize.mjs";
 import { readModel, writeModel, readRemote, writeRemote, readProject, CONTENT_PARTS } from "../bookStore.mjs";
 import { checkEdit } from "../uu5String.mjs";
 import { fetchRemote } from "./pull.mjs";
@@ -26,9 +26,9 @@ export const isEmptyUu5 = (content) => !String(content ?? "").replace(/<uu5strin
 const same = (a, b) => hashOf(a ?? null) === hashOf(b ?? null);
 /** Fields of a page the publish writes (name with updatePage, state with setStateOnPageList); desc has no uuCmd known to the studio. */
 export const PAGE_FIELDS = ["name", "state"];
-const BOOK_FIELD_LABEL = { theme: "barvy", name: "název", languages: "jazyky", primaryLanguage: "hlavní jazyk", home: "domovská stránka", technologyType: "technologie", useCustomMenu: "vlastní menu" };
+const BOOK_FIELD_LABEL = { theme: "barvy", name: "název", languages: "jazyky", primaryLanguage: "hlavní jazyk", home: "domovská stránka", technologyType: "technologie", useCustomMenu: "vlastní menu", leadingAuthorList: "hlavní autoři", otherAuthorList: "další autoři", aboutDesc: "popis na stránce O knize", colophon: "tiráž" };
 const BOOK_TEXT_LABEL = { desc: "popis", intro: "úvod pro čtenáře bez přístupu", textPageTested: "text stránky v testování", textPageUnderConstruction: "text rozpracované stránky", textPageClosed: "text uzavřené stránky", textPageNotFound: "text nenalezené stránky" };
-export const OPS = ["addPage", "trashPage", "move", "pageFields", "states", "updateSection", "pageDesc", "addSection", "trashSection", "orderSections", "book", "bookText"];
+export const OPS = ["addPage", "trashPage", "move", "pageFields", "states", "updateSection", "pageDesc", "addSection", "trashSection", "orderSections", "book", "bookText", "aboutBook"];
 
 /** Three-way of one value: "same" | "push" | "incoming" | "conflict". `base` undefined = not known (local vs remote only). */
 export function three(base, local, remote) {
@@ -234,6 +234,20 @@ export function planPublish({ local, remote, base = {}, resolutions = {}, full =
       else fields[f] = local.book[f];
     }
     if (Object.keys(fields).length) push({ op: "book", key: "book", label: "Kniha", fields });
+    // the authors (page About the book): setAboutBook with the whole lists; only when uuBookKit gave them (getAboutBook)
+    const about = {};
+    for (const f of ABOUT_FIELDS) {
+      if (!(f in local.book) || !(f in R.book)) continue;
+      // written here in a book pulled before the studio read About the book: pushed while uuBookKit has nothing there, else the author decides
+      const known = base.book?.base && f in base.book.base;
+      const empty = (v) => v == null || (Array.isArray(v) ? !v.length : typeof v === "object" ? Object.values(v).every(empty) : !String(v).replace(/^\s*<uu5string\s*\/>/, "").trim());
+      const how = known ? three(baseField("book", f, whole), local.book[f], R.book[f]) : same(local.book[f], R.book[f]) ? "same" : empty(R.book[f]) ? "push" : "conflict";
+      if (decide(`book#${f}`, how, { what: "field", field: f, label: `Kniha — ${BOOK_FIELD_LABEL[f]}`, local: local.book[f], remote: R.book[f] }) === "push") {
+        if (f === "colophon") Object.assign(about, colophonDto(cleanColophon(local.book[f])));
+        else about[aboutCmdField(f)] = local.book[f];
+      }
+    }
+    if (Object.keys(about).length) push({ op: "aboutBook", key: "book#about", label: `Kniha — ${[...new Set(Object.keys(about).map((f) => BOOK_FIELD_LABEL[f === "desc" ? "aboutDesc" : ["publisher", "yearOfPublishing", "edition", "isbn"].includes(f) ? "colophon" : f]))].join(", ")}`, fields: about });
   }
 
   items.forEach((it, i) => { it.id = String(i); });
@@ -501,6 +515,10 @@ export async function runPlan({ plan, dir, client, onProgress = () => {}, onRema
           const warn = Object.values(r?.uuAppErrorMap ?? {}).map((w) => w?.message).filter(Boolean).join("; ");
           throw new Error(`uuBookKit změnu nepřevzal (${notTaken.map((f) => BOOK_FIELD_LABEL[f] ?? f).join(", ")})${warn ? `: ${warn}` : ""}.`);
         }
+        written.add("book");
+      } else if (it.op === "aboutBook") {
+        // as the page About the book of uuBookKit sends them: the whole list of authors (name, role, desc, uuIdentity or code), its desc
+        await client.setAboutBook(it.fields);
         written.add("book");
       } else if (it.op === "bookText") {
         const ws = await client.loadWorkspace();

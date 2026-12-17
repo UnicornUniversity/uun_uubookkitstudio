@@ -29,6 +29,7 @@ import { HandOverCard, TakeOffer } from "./ChangePack.jsx";
 import BookStructureView from "./BookStructureView.jsx";
 import { useConsistency, pageIssueText } from "./Consistency.jsx";
 import BookGraphics from "./BookGraphics.jsx";
+import BookAbout from "./BookAbout.jsx";
 import BookStates from "./BookStates.jsx";
 import BookHistory from "./BookHistory.jsx";
 import RulesDialog from "./RulesDialog.jsx";
@@ -306,7 +307,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
   // ---- the layout of uuCourseKit Studio: the switcher in the header, the structure pinned or folded to a rail, the views as tabs
   const views = [
     ["overview", t("Přehled", "Overview")],
-    ...(pulled ? [["structure", t("Struktura", "Structure")]] : []),
+    ...(pulled ? [["structure", t("Struktura", "Structure")], ["about", t("O knize", "About")]] : []),
     ["sources", t("Materiály", "Materials"), srcCount ? { n: srcCount } : null],
     ...(pulled ? [
       ["graphics", t("Vzhled", "Look")],
@@ -435,6 +436,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     switch (view) {
       case "overview": return <BookOverview dir={dir} book={book} lang={lang} ann={ann} onOpenPage={openPage} onOpenView={setView} />;
       case "structure": return <BookStructureView book={book} lang={lang} mutate={rights.edit ? mutate : null} onOpenPage={openPage} issues={cons?.pages ?? null} />;
+      case "about": return <div className="graphics-view"><BookAbout book={book} lang={lang} mutate={rights.edit ? mutate : null} /></div>;
       case "graphics": return <BookGraphics dir={dir} book={book} lang={lang} page={current} onOpenPage={openPage} onAsk={ask} onLookFromBooks={hasAgent && rights.agent ? () => { setReading(null); setRulesScope({ scope: null, look: true, n: Date.now() }); setView("rules"); } : null} canPublish={rights.publish} mutate={rights.edit ? mutate : null} />;
       case "states": return <BookStates book={book} lang={lang} onSetState={async (codes, state) => Boolean(await mutate("setStates", codes, state))} onOpenPage={openPage} />;
       case "history": return <BookHistory dir={dir} lang={lang} onOpenPage={openPage} onChanged={() => { load(); setRev((x) => x + 1); }} />;

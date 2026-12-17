@@ -65,6 +65,15 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     if (signing) emit("auth:signing", { base: baseUri, on: true });
     try { const t = await auth.tokenFor(baseUri, { interactive: true }); return typeof t === "string" ? t : t.access; } finally { if (signing) emit("auth:signing", { base: baseUri, on: false }); }
   };
+  /** Plus4U People: the search of people for the authors of a book (as uuCourseKit Studio). */
+  const PEOPLE_BASE = "https://uuapp.plus4u.net/uu-plus4upeople-maing01/56ac93ddb0034de8b8e4f4b829ff7d0f";
+  const peopleGet = async (cmd, params) => {
+    const res = await fetch(`${PEOPLE_BASE}/${cmd}?${new URLSearchParams(params)}`, { headers: { Authorization: `Bearer ${await tokenOf(PEOPLE_BASE)}`, Accept: "application/json" }, signal: AbortSignal.timeout(30000) });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok && !body?.itemList) throw new Error(Object.values(body?.uuAppErrorMap ?? {})[0]?.message ?? `Plus4U People: HTTP ${res.status}`);
+    return body;
+  };
+  const photoDir = userDataDir ? path.join(userDataDir, "photos") : null;
   const client = clientFor ?? ((baseUri) => createBookKitClient({ baseUri, token: () => tokenOf(baseUri) }));
   const whoAmI = async () => { const s = await Promise.resolve(auth?.status?.()).catch(() => null); return s?.uuIdentity ? { name: s.name ?? null, uuIdentity: s.uuIdentity } : { name: null, uuIdentity: null }; };
   const annotations = createAnnotations({ whoAmI, onChanged: (e) => emit("annotations:changed", e) });
@@ -99,7 +108,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     const scoped = o.only ? scopePlan(p.plan, o.only, p.local) : { plan: p.plan, added: [], selected: null };
     prepared.set(dir, { ...p, opts: o, scoped: scoped.plan });
     // the settings of the book changed here (colours, name, texts…): shown as their own card, as the logo of a course in uuCourseKit Studio
-    const bookFields = p.plan.items.flatMap((i) => (i.op === "book" ? Object.keys(i.fields ?? {}) : i.op === "bookText" ? [i.field] : []));
+    const bookFields = p.plan.items.flatMap((i) => (i.op === "book" ? Object.keys(i.fields ?? {}) : i.op === "aboutBook" ? [...new Set(Object.keys(i.fields ?? {}).map((f) => (f === "desc" ? "aboutDesc" : ["publisher", "yearOfPublishing", "edition", "isbn"].includes(f) ? "colophon" : f)))] : i.op === "bookText" ? [i.field] : []));
     return { ...planView(scoped.plan), tree: planTree(p.plan, p.local), added: scoped.added, selected: scoped.selected, full: o.full, total: p.plan.items.length, bookFields };
   }
   /** The plan as the window shows it: no content of the remote model, conflicts with both texts. */
@@ -404,6 +413,30 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     "account:cancelLogin": () => auth.cancel?.() ?? false,
     "account:reopenLogin": () => auth.reopen?.() ?? false,
     "account:photo": () => auth.photo?.() ?? null,
+    /** People of Plus4U by name (Plus4U People findPerson): [{ name, uuIdentity }] and whether there were more than shown. */
+    "people:find": async (name) => {
+      const q = String(name ?? "").trim();
+      if (q.length < 2) return { items: [], more: false };
+      const r = await peopleGet("people/findPerson", { private: "false", name: q });
+      const items = (r.itemList ?? []).filter((p) => p?.uuIdentity).map((p) => ({ name: String(p.name ?? "").replace(/\s+/g, " ").trim(), uuIdentity: p.uuIdentity }));
+      const many = r.uuAppErrorMap?.["uu-plus4upeople-main/people/findPerson/tooManyResults"];
+      return { items: items.slice(0, 40), more: Boolean(many) || items.length > 40, total: many?.paramMap?.total ?? items.length };
+    },
+    /** The photo of a person as a data URL, or null; kept on disk (userData/photos), so the authors keep their photos offline. */
+    "people:photo": async (uuIdentity) => {
+      const id = String(uuIdentity ?? "");
+      if (!/^[0-9]+(-[0-9]+)+$/.test(id)) return null;
+      const file = photoDir ? path.join(photoDir, `${id}.txt`) : null;
+      if (file) {
+        try {
+          const [txt, st] = await Promise.all([readText(file, "utf8"), statFile(file)]);
+          if (txt || Date.now() - st.mtimeMs < 7 * 864e5) return txt || null;
+        } catch { /* not cached yet */ }
+      }
+      const url = await Promise.resolve(auth.photo?.(id)).catch(() => null) ?? null;
+      if (file && (url || (await Promise.resolve(auth.status?.()).catch(() => null))?.signedIn)) { await mkdirp(photoDir, { recursive: true }); await writeText(file, url ?? "", "utf8"); }
+      return url;
+    },
 
     "projects:list": () => listProjects(root),
     // a book downloaded before the logo was kept gets it now (once per run, quietly: offline or signed out it stays without)

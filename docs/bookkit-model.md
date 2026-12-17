@@ -31,6 +31,22 @@ Open points are marked **TODO (phase N)**. Findings from the reference book are 
 
 Adding a language to the book (`languages`) is the first step of an in-page (Lsi) translation.
 
+## About the book (…/aboutBook, 2026-12-17)
+
+The page has its own object, not the book: `getAboutBook` → `{ desc, leadingAuthorList, otherAuthorList, sourceList, publisher,
+yearOfPublishing, edition, isbn, name, sys }`; `setAboutBook` takes any part of it (`{ desc }`, both author lists whole, the colophon).
+The book's `desc`, `copyright` and `isbn` (updateBook) are **not** shown on it.
+
+- `desc` ("Popis"): a uu5string, Lsi in a book of several languages, often without Lsi in a book of one. As uuBookKit books write it:
+  `<Uu5RichTextBricks.Block uu5String="<uu5string/><p>what the book is…</p><p></p><p>send us feedback with the button…</p>"/>` and the
+  button `<UuFls.Bricks.CreateIssueButton buttonName="…" borderRadius="25px" productCode="support/<code>" flsBaseUri="https://uuapp.plus4u.net/uu-flsg01-main/<awid>"/>`
+  (sometimes in a centred `Uu5Bricks.Div`). The uuFls of the book is only in this button (the workspace's `uuAppUuFlsBaseUri` is the
+  uuFls of uuBookKit itself).
+- Author: `{ name, role (text or { <lang>: text }), desc, uuIdentity | code }`; photos via `setAuthorPhoto` / `getAuthorPhoto` (unused).
+- Colophon ("Tiráž"): `publisher` (text), `yearOfPublishing` (number or null), `edition` and `isbn` as an **Lsi uu5string**
+  (`<uu5string/><UU5.Bricks.Lsi><UU5.Bricks.Lsi.Item language="cs">1. vydání</UU5.Bricks.Lsi.Item></UU5.Bricks.Lsi>`, `""` when
+  empty — the `_jsonToLsi` of its form). A map `{ cs: … }` is refused: `DtoIn is not valid. [$, isbn, edition]`.
+
 ## Structure
 
 - `getBookStructure` → `{ itemMap: { <pageCode>: { label (LSI, 1–10 langs, ≤256), indent 0–5, previous, next, visible, state } }, pageOrderList, sys.rev }`.

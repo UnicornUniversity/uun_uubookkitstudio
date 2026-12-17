@@ -31,6 +31,8 @@ export async function mapLimit(items, limit, fn) {
 export async function fetchRemote(client, { onProgress = () => {}, parallel = 6 } = {}) {
   onProgress({ step: "book" });
   const workspace = await client.loadWorkspace();
+  // the authors (page About the book); a book that cannot give them keeps what the studio has (the publish leaves them)
+  const about = await client.getAboutBook?.().catch(() => null) ?? null;
   onProgress({ step: "structure" });
   const structure = await client.getBookStructure();
   const codes = Object.keys(structure?.itemMap ?? {});
@@ -41,7 +43,7 @@ export async function fetchRemote(client, { onProgress = () => {}, parallel = 6 
     onProgress({ step: "pages", done: ++done, total: codes.length });
     return p;
   });
-  return normalizeRemote({ workspace, structure, pages });
+  return normalizeRemote({ workspace, about, structure, pages });
 }
 
 /** The entities that do not pass the schemas: [{ key, issues }] (shown after the pull; uuBookKit does not validate uu5string). */

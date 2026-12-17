@@ -13,6 +13,46 @@ export const BOOK_FIELDS = ["name", "state", "languages", "primaryLanguage", "ho
 /** Texts of the book in uu5string (each a section of its own in uuBookKit, with code and sys.rev). */
 export const BOOK_TEXTS = ["desc", "intro", "textPageTested", "textPageUnderConstruction", "textPageClosed", "textPageNotFound"];
 
+/**
+ * What the page About the book (…/aboutBook) keeps apart from the book (getAboutBook / setAboutBook, not in sys/uuAppWorkspace/load):
+ * its authors and its own description — `aboutDesc` here, `desc` in uuBookKit (another text than the desc section of the book).
+ */
+export const ABOUT_FIELDS = ["leadingAuthorList", "otherAuthorList", "aboutDesc", "colophon"];
+/** The colophon (Tiráž) of the page About the book: publisher, yearOfPublishing, edition and isbn ({ <lang>: text }), as setAboutBook takes them. */
+export const COLOPHON_KEYS = ["publisher", "yearOfPublishing", "edition", "isbn"];
+// edition and isbn travel as uuBookKit writes them (_jsonToLsi of its colophon form): a uu5string
+// "<uu5string/><UU5.Bricks.Lsi><UU5.Bricks.Lsi.Item language=\"cs\">…</UU5.Bricks.Lsi.Item></UU5.Bricks.Lsi>", "" when empty;
+// here they are { <lang>: text }
+const LSI_ITEM = /<(?:UU5|Uu5)\.Bricks\.Lsi\.Item\s+language=["']([\w-]+)["']\s*>([\s\S]*?)<\/(?:UU5|Uu5)\.Bricks\.Lsi\.Item>/g;
+/** A colophon value of uuBookKit (an Lsi uu5string, or already a map) → { <lang>: text }. */
+export function colophonMap(v) {
+  if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).filter(([, x]) => String(x ?? "").trim()).map(([l, x]) => [l, String(x).trim()]));
+  const out = {};
+  for (const m of String(v ?? "").matchAll(LSI_ITEM)) if (m[2].trim()) out[m[1]] = m[2].trim();
+  return out;
+}
+/** { <lang>: text } → the uu5string uuBookKit takes for edition / isbn ("" when there is no text). */
+export function colophonLsi(map) {
+  const items = Object.entries(map ?? {}).filter(([, x]) => String(x ?? "").trim()).map(([l, x]) => `<UU5.Bricks.Lsi.Item language="${l}">${String(x).trim()}</UU5.Bricks.Lsi.Item>`);
+  return items.length ? `<uu5string/><UU5.Bricks.Lsi>${items.join("")}</UU5.Bricks.Lsi>` : "";
+}
+export const cleanColophon = (a) => ({ publisher: a?.publisher ?? "", yearOfPublishing: a?.yearOfPublishing ?? null, edition: colophonMap(a?.edition), isbn: colophonMap(a?.isbn) });
+/** The colophon as setAboutBook takes it. */
+export const colophonDto = (c) => ({ publisher: c?.publisher ?? "", yearOfPublishing: c?.yearOfPublishing ?? null, edition: colophonLsi(c?.edition), isbn: colophonLsi(c?.isbn) });
+/** The name of a field of About the book in uuBookKit (setAboutBook). */
+export const aboutCmdField = (f) => (f === "aboutDesc" ? "desc" : f);
+
+/** An author as uuBookKit keeps it: { name, role (text or { <lang>: text }), desc (uu5string), uuIdentity | code } (no id, no photo URL). */
+export function cleanAuthor(a) {
+  const out = { name: String(a?.name ?? "").trim() };
+  if (a?.role != null && a.role !== "") out.role = a.role;
+  const desc = a?.desc ?? a?.content;
+  if (desc) out.desc = desc;
+  if (a?.uuIdentity) out.uuIdentity = String(a.uuIdentity);
+  else if (a?.code) out.code = String(a.code);
+  return out;
+}
+
 /** Keys of entities: "book", "structure", "page/<code>", "section/<page>/<code>". */
 export const keyOf = {
   page: (code) => `page/${code}`,
@@ -38,10 +78,15 @@ export function readingOrder(structure) {
 
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined).map((k) => [k, o[k]]));
 
-/** The book from sys/uuAppWorkspace/load (`data`) → { book, meta }. */
-export function normalizeWorkspace(ws) {
+/** The book from sys/uuAppWorkspace/load (`data`) and getAboutBook (`about`, its authors; null when it could not be read) → { book, meta }. */
+export function normalizeWorkspace(ws, about = null) {
   const d = ws?.data ?? ws ?? {};
   const book = pick(d, BOOK_FIELDS);
+  if (about) {
+    for (const f of ["leadingAuthorList", "otherAuthorList"]) book[f] = (about[f] ?? []).map(cleanAuthor);
+    book.aboutDesc = typeof about.desc === "string" ? about.desc : "<uu5string/>";
+    book.colophon = cleanColophon(about);
+  }
   const texts = {};
   for (const k of BOOK_TEXTS) if (d[k]?.content != null) { book[k] = d[k].content; texts[k] = { code: d[k].code ?? null, rev: d[k].sys?.rev ?? 0 }; }
   const states = ws?.territoryData?.data?.appTypeData?.stateList ?? null;
@@ -81,9 +126,9 @@ export const emptyModel = () => ({ book: null, structure: [], page: {}, section:
  * The whole book: { workspace, structure (getBookStructure), pages: [loadPage dtoOut] } → { model, meta }.
  * `meta` maps entity keys to what the publish needs ({ rev, … }); pages missing in `pages` keep the label and state of the structure.
  */
-export function normalizeRemote({ workspace, structure, pages }) {
+export function normalizeRemote({ workspace, about = null, structure, pages }) {
   const model = emptyModel(), meta = {};
-  const b = normalizeWorkspace(workspace);
+  const b = normalizeWorkspace(workspace, about);
   model.book = b.book;
   meta.book = b.meta;
   const map = structure?.itemMap ?? {};

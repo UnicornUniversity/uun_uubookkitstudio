@@ -34,6 +34,14 @@ export function fakeBookKit({ me = "6-11-1", data = { workspace, structure, page
     calls, pages: pg, order, threads, binaries, workspace: ws,
     getBinaryData: async (code) => { const b = binaries[code]; if (!b) throw new Error(`binaryDoesNotExist ${code}`); return { type: b.contentType, data: b.data }; },
     loadWorkspace: async () => structuredClone(ws),
+    // the page About the book: its authors (getAboutBook / setAboutBook, as the uuBookKit editor of the authors sends them)
+    about: { leadingAuthorList: [{ name: "Jana Autorka", role: { cs: "Autorka", en: "Author" }, desc: "<uu5string/>O autorce", uuIdentity: "1-2345-1" }], otherAuthorList: [], desc: "<uu5string/><Uu5Bricks.Div className=\"center\">Nahlásit požadavek</Uu5Bricks.Div>", sys: { rev: 1 } },
+    getAboutBook: async () => structuredClone(api.about),
+    setAboutBook: async (dto) => {
+      log("setAboutBook", dto);
+      // as uuBookKit validates it: edition and isbn are uu5strings (an Lsi) or "", not maps
+      const bad = ["edition", "isbn"].filter((k) => k in dto && typeof dto[k] !== "string");
+      if (bad.length) throw Object.assign(new Error(`DtoIn is not valid. [$, ${bad.join(", ")}]`), { code: "uu-bookkit-main/setAboutBook/invalidDtoIn" }); for (const [k, v] of Object.entries(dto)) api.about[k] = structuredClone(v); api.about.sys.rev++; return structuredClone(api.about); },
     getBookStructure: async () => {
       const itemMap = {};
       order.forEach((o, i) => { const p = pg[o.code]; itemMap[o.code] = { previous: order[i - 1]?.code ?? "", next: order[i + 1]?.code ?? "", label: p.name, state: p.state, visible: o.visible, indent: o.indent }; });

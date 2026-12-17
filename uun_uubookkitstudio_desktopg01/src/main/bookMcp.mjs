@@ -11,6 +11,7 @@ import { checkUu5, checkEdit, htmlAdded, HTML_INSTEAD } from "./uu5String.mjs";
 import { TAKE } from "./logoModels.mjs";
 import { splitBlocks, lsiGet, lsiSet, languagesOf, wrapLsi } from "../renderer/src/lsi.js";
 import { textParts, plainText } from "../renderer/src/textBlocks.js";
+import { feedbackOf, buttonsOf } from "../renderer/src/feedbackButton.js";
 import { addAssetFile, assetUrl, imageTag } from "./bookAssets.mjs";
 import { figuresForAgent, figureOf } from "./sourceFigures.mjs";
 import { listSources, readSource, searchSources, saveSources } from "@uun/uustudio-core/sources";
@@ -36,7 +37,7 @@ const fail = (t) => ({ content: [{ type: "text", text: t }], isError: true });
 const lsi = (v, lang) => (v && typeof v === "object" ? v[lang] ?? Object.values(v).find(Boolean) ?? "" : v ?? "");
 
 /** Tools that change the book: taken away in Plan mode (reading and the rules stay). */
-export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_set", "book_text_set", "book_info_set", "page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "image_insert", "image_edit_area", "source_figure_insert", "coverage_set", "logo_set", "book_theme_set", "book_style_from", "fact_record", "fact_remove"];
+export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_set", "book_text_set", "book_info_set", "book_authors_set", "book_colophon_set", "book_feedback_set", "page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "image_insert", "image_edit_area", "source_figure_insert", "coverage_set", "logo_set", "book_theme_set", "book_style_from", "fact_record", "fact_remove"];
 export const writeToolNames = () => WRITE_TOOLS.map((t) => `mcp__${SERVER}__${t}`);
 export const RULE_WRITE_TOOLS = ["rules_add", "rules_update", "style_rule_set"].map((t) => `mcp__${SERVER}__${t}`);
 
@@ -280,7 +281,7 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       guard(async ({ languages, primary }) => done(await mutate("setBookLanguages", languages, primary)))),
     // what uuBookKit shows about the book besides its pages: …/book/intro (the intro, for readers who cannot open the book) and
     // …/aboutBook (the name, the description, the logo, the copyright, the ISBN); all published with Publish as the rest
-    tool("book_about_get", "What uuBookKit shows ABOUT the book, outside its pages: name and copyright (per language), isbn, tags; desc = the DESCRIPTION of the book (shown on the page About the book …/aboutBook and on the tile of the book) and intro = the INTRO (…/book/intro: what a reader who cannot open the book sees — what it is about, for whom, in which language, how to get access). Both per language as uu5string (`missing` = languages of the book without the text). The logo of the book: logo_get.", {},
+    tool("book_about_get", "What uuBookKit shows ABOUT the book, outside its pages: name and copyright (per language), isbn, tags; desc = the DESCRIPTION of the book (its desc section in the settings of the book), aboutDesc = the TEXT OF THE PAGE About the book (…/aboutBook, above its authors; another text than desc; null = not downloaded yet, pull the book) and intro = the INTRO (…/book/intro: what a reader who cannot open the book sees — what it is about, for whom, in which language, how to get access). Each per language as uu5string (`missing` = languages of the book without the text). The logo of the book: logo_get.", {},
       guard(async () => {
         const model = await readModel(dir), b = model.book ?? {}, langs = b.languages?.length ? b.languages : [b.primaryLanguage ?? langOf()];
         const textOf = (key) => {
@@ -289,14 +290,27 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
           if (!languagesOf(raw).length && raw.replace(/^\s*<uu5string\s*\/>/, "").trim()) byLang[b.primaryLanguage ?? langs[0]] = raw; // a text without Lsi
           return { byLanguage: byLang, missing: langs.filter((l) => !byLang[l] || !plainText(byLang[l]).trim() && !/<(?!uu5string)\w/.test(byLang[l].replace(/^<uu5string\s*\/>/, ""))), text: Object.fromEntries(Object.entries(byLang).map(([l, v]) => [l, v ? readerText(v).slice(0, 2000) : null])) };
         };
-        return text({ name: b.name ?? {}, languages: langs, primaryLanguage: b.primaryLanguage ?? null, copyright: b.copyright ?? {}, isbn: b.isbn ?? null, tags: b.tags ?? [], desc: textOf("desc"), intro: textOf("intro"),
-          notes: "Change them with book_text_set (desc, intro: one language at a time, keep the components and the look the text has; in a book of several languages write each language) and book_info_set (name, copyright, isbn, tags). The author publishes them." });
+        return text({ name: b.name ?? {}, languages: langs, primaryLanguage: b.primaryLanguage ?? null, copyright: b.copyright ?? {}, isbn: b.isbn ?? null, tags: b.tags ?? [], desc: textOf("desc"), intro: textOf("intro"), aboutDesc: b.aboutDesc == null ? null : textOf("aboutDesc"),
+          leadingAuthorList: b.leadingAuthorList ?? null, otherAuthorList: b.otherAuthorList ?? null, colophon: b.colophon ?? null,
+          feedback: b.aboutDesc == null ? null : feedbackOf(b.aboutDesc) ?? "none: aboutDesc has no button for feedback (book_feedback_set adds one)",
+          aboutPage: "The page About the book shows: aboutDesc (as \"Popis\"), the authors, the colophon (\"Tiráž\": publisher, yearOfPublishing, edition and isbn per language). desc, intro, copyright and the isbn of the settings are not on it.",
+          aboutDescForm: "aboutDesc as uuBookKit books write it: <Uu5RichTextBricks.Block uu5String=\"<uu5string/><p>What the book is, what it teaches, for whom.</p><p></p><p>An invitation to send comments on the book with the button (named by its buttonName).</p>\"/> followed by the button for feedback (UuFls.Bricks.CreateIssueButton, kept exactly as it is).",
+          notes: "Change them with book_text_set (desc, intro, aboutDesc: one language at a time, keep the components and the look the text has; in a book of several languages write each language), book_info_set (name, copyright, isbn, tags) and book_colophon_set (the colophon of About the book), book_authors_set (the authors on About the book; null = not downloaded from uuBookKit yet — they can still be set: the publish writes them while uuBookKit has none, else it asks the author). The author publishes them." });
       })),
-    tool("book_text_set", "Write the DESCRIPTION (text \"desc\": a short paragraph or two on what the book is about, shown on About the book and on the tile of the book) or the INTRO (text \"intro\": the page …/book/intro for readers without access — what the book is about, for whom, its language, how to get access) in ONE language: content = uu5string of that language only (Uu5 components, no UU5.Bricks.Lsi, no HTML); the other languages stay. Keep the structure and components the text has (book_about_get) unless the author wants another; write facts that match the book (its name, outline, languages). For a book of several languages write every language (a translation keeps the same components).", { text: z.enum(["desc", "intro"]), lang: z.string().optional().describe("language of the content (the editing language by default)"), content: z.string() },
+    tool("book_text_set", "Write the DESCRIPTION (text \"desc\": a short paragraph or two on what the book is about, the desc of the settings of the book), the TEXT OF THE PAGE About the book (text \"aboutDesc\": what …/aboutBook shows above the authors — what the book is, for whom, how to report a request; keep the components it has, e.g. a button of the support) or the INTRO (text \"intro\": the page …/book/intro for readers without access — what the book is about, for whom, its language, how to get access) in ONE language: content = uu5string of that language only (Uu5 components, no UU5.Bricks.Lsi, no HTML); the other languages stay. Keep the structure and components the text has (book_about_get) unless the author wants another; write facts that match the book (its name, outline, languages). For a book of several languages write every language (a translation keeps the same components).", { text: z.enum(["desc", "intro", "aboutDesc"]), lang: z.string().optional().describe("language of the content (the editing language by default)"), content: z.string() },
       guard(async ({ text: key, lang, content }) => {
         const l = lang ?? langOf();
+        if (key === "aboutDesc" && (await readModel(dir)).book?.aboutDesc == null) throw new Error("The studio does not have the page About the book yet: the author pulls the book from uuBookKit first.");
         const body = content.trim().startsWith("<uu5string") ? content.trim() : `<uu5string/>${content.trim()}`;
-        const before = lsiGet((await readModel(dir)).book?.[key] ?? "", l) ?? "";
+        const raw = (await readModel(dir)).book?.[key] ?? "";
+        const before = lsiGet(raw, l) ?? "";
+        if (key === "aboutDesc") {
+          // the button for feedback stays as it is: its uuFls is changed with book_feedback_set
+          const had = buttonsOf(before || (languagesOf(raw).length ? "" : raw)), has = buttonsOf(body);
+          if (had.length && !has.length) throw new Error(`Not saved: the text of About the book lost its button for feedback. Keep ${had[0].whole} in it (write the text around it).`);
+          const was = feedbackOf(before || raw), now = feedbackOf(body);
+          if (was && now && (was.flsBaseUri !== now.flsBaseUri || was.productCode !== now.productCode)) throw new Error("Not saved: the uuFls of the button for feedback changed. Keep the button as it is; its uuFls is changed with book_feedback_set.");
+        }
         const r = before ? checkEdit(before, body) : checkUu5(body);
         if (!r.ok) throw new Error(`Not saved, the uu5string has errors: ${r.errors.map((e) => String(e.message).split("\n")[0]).join("; ")}`);
         const html = htmlAdded(before, body);
@@ -304,10 +318,24 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
         const out = await mutate("setBookText", key, l, body);
         const now = (await readModel(dir)).book ?? {};
         const missing = (now.languages ?? []).filter((x) => !lsiGet(now[key] ?? "", x));
-        return done(out, { text: key, lang: l, ...(missing.length ? { stillMissing: missing, todo: `Write the ${key === "desc" ? "description" : "intro"} also in ${missing.join(", ")}.` } : {}) });
+        return done(out, { text: key, lang: l, ...(missing.length ? { stillMissing: missing, todo: `Write the ${{ desc: "description", intro: "intro", aboutDesc: "text of About the book" }[key]} also in ${missing.join(", ")}.` } : {}) });
       })),
     tool("book_info_set", "Change what the page About the book shows besides the description: name and copyright as { <language>: text } (only the languages given change; \"\" removes one), isbn (ISBN-10 or ISBN-13, \"\" removes it), tags (the whole list). Change the name only when the author asks; in a book of several languages give the name and copyright in each language.", { name: z.record(z.string(), z.string()).optional(), copyright: z.record(z.string(), z.string()).optional(), isbn: z.string().optional(), tags: z.array(z.string()).max(20).optional() },
       guard(async (a) => done(await mutate("setBookInfo", a)))),
+    tool("book_authors_set", "Set the AUTHORS of the book shown on the page About the book (…/aboutBook): leadingAuthorList = the main authors, otherAuthorList = the other authors; each given list replaces the whole list (read book_about_get first and keep the authors the author did not ask to change, with their uuIdentity or code). An author: name, role (the role in the book, { <language>: text } for each language of the book, e.g. { cs: \"Autor\", en: \"Author\" }), desc (optional uu5string about the author), uuIdentity (a person of Plus4U, like 1234-5678-1) — never invent a uuIdentity: without one leave it out and the author can pick the person in the card About the book.", {
+        leadingAuthorList: z.array(z.object({ name: z.string(), role: z.union([z.string(), z.record(z.string(), z.string())]).optional(), desc: z.string().optional(), uuIdentity: z.string().optional(), code: z.string().optional() })).max(50).optional(),
+        otherAuthorList: z.array(z.object({ name: z.string(), role: z.union([z.string(), z.record(z.string(), z.string())]).optional(), desc: z.string().optional(), uuIdentity: z.string().optional(), code: z.string().optional() })).max(50).optional(),
+      },
+      guard(async (a) => done(await mutate("setBookAuthors", a)))),
+    tool("book_colophon_set", "Set the COLOPHON (\"Tiráž\") of the page About the book: publisher (text), yearOfPublishing (a year, null removes it), edition and isbn as { <language>: text } (only the languages given change; \"\" removes one; an ISBN must be valid ISBN-10 or ISBN-13). Only what is given changes; the copyright of the settings becomes \"© <year> <publisher>\" and their ISBN the ISBN of the primary language (do not write them again with book_info_set). Write only facts the author or the materials give (the publisher, the year, the ISBN) — ask for what is missing, never invent an ISBN.", {
+        publisher: z.string().optional(), yearOfPublishing: z.union([z.number().int(), z.null()]).optional(),
+        edition: z.record(z.string(), z.string()).optional(), isbn: z.record(z.string(), z.string()).optional(),
+      },
+      guard(async (a) => done(await mutate("setBookColophon", a)))),
+    tool("book_feedback_set", "Set the uuFls of the button for feedback on the page About the book (UuFls.Bricks.CreateIssueButton in aboutDesc; the readers report their comments with it): flsBaseUri = the address of the uuFls (https://uuapp.plus4u.net/uu-flsg01-main/<awid>; an address with /userGate/… is cut to its base), productCode = the product of the book in it (group/code, e.g. support/bkbacsys). The buttons in every language get them; a text without one gets one at its end. Both \"\" removes the button. Only values the author gives — never invent a uuFls or a product code.", {
+        flsBaseUri: z.string(), productCode: z.string(),
+      },
+      guard(async (a) => done(await mutate("setBookFeedback", a), { feedback: feedbackOf((await readModel(dir)).book?.aboutDesc) }))),
     tool("glossary_get","The terminology of the book: terms with their text in each language, a note, and keep = not translated (a product name, a term kept in English). Follow it when translating and reviewing.", {},
       guard(async () => text(await readGlossary(dir)))),
     tool("glossary_set", "Add or change a term of the glossary (text = { <lang>: term }; a term matching an existing one in any language changes it), or remove one (id + remove). Add terms the author confirms or that the book uses consistently.", { id: z.string().optional(), text: z.record(z.string(), z.string()).optional(), note: z.string().optional(), keep: z.boolean().optional(), remove: z.boolean().optional() },
