@@ -204,8 +204,9 @@ export default function PublishPanel({ dir, lang, onOpenPage, onDone, shareCard 
         {plan && !nothing && <button type="button" className="primary" disabled={busy || (!n && !nTheirs) || nConf > 0} title={why ?? undefined} onClick={() => setConfirm(true)}><Ico name="cloudUp" /><span>{t("Publikovat", "Publish")}{n ? ` (${n})` : ""}</span></button>}
       </div>
       {why && <div className={`pub-why${nConf ? " warn" : ""}`} role="status"><Ico name={nConf ? "alert" : "clock"} /><span className="grow">{why}</span>{nConf > 0 && <button type="button" className="link" onClick={toConflicts}>{t("Ukázat konflikty", "Show the conflicts")}</button>}</div>}
-      {plan && !nothing && (
-        // what goes: the changes or everything again, all of it or a picked part; switching changes only what is below
+      {plan && (
+        // what goes: the changes or everything again, all of it or a picked part; switching changes only what is below. Shown also when
+        // everything is published (as in uuCourseKit Studio): "I nezměněné" then sends the whole book or a picked part again
         <div className="pub-scope">
           <span className="ef-seg" role="radiogroup" aria-label={t("Co publikovat", "What to publish")}>
             <button type="button" role="radio" aria-checked={!partial} disabled={busy} onClick={() => partial && togglePartial(false)}>{full ? t("Vše", "Everything") : t(`Všechny změny${plan.total ? ` (${plan.total})` : ""}`, `All changes${plan.total ? ` (${plan.total})` : ""}`)}</button>

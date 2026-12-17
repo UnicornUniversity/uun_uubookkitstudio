@@ -2941,3 +2941,12 @@ button.bsl-tw:hover{color:var(--fg,inherit);background:color-mix(in srgb,var(--a
 .bsl-row.drop-before{box-shadow:0 -2px 0 0 var(--acc)}
 .bsl-row.drop-after{box-shadow:0 2px 0 0 var(--acc)}
 .bsl-row.drop-into{background:color-mix(in srgb,var(--acc) 14%,transparent);outline:2px dashed var(--acc);outline-offset:-2px}
+/* the comment on the whole page in the margin of Revize (next to the page, not in it) */
+.bk-margin .bk-note { margin: 8px 0 12px; }
+/* the box keeps its light look also outside the paper (the margin of Revize in the dark theme): its own text colours */
+.bk-note { color: #3d3220; }
+.bk-cbox textarea { color: #1f1a10; }
+.bk-cbox textarea::placeholder { color: #a8957a; }
+.bk-note .bk-csaved { color: #8a7656; }
+/* the caption of a picture, diagram or table (UuBookKit.References.Caption, display.js): its own line with space after it */
+.bk-caption { margin: 6px 0 18px; }

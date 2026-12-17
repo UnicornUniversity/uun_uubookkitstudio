@@ -52,7 +52,9 @@ export function forDisplay(text, { baseUri, awid, lang = "cs", refs = null } = {
   const byCode = new Map((refs?.captions ?? []).filter((c) => c.code).map((c) => [c.code, c]));
   s = s.replace(/<UuBookKit\.References\.Caption\b([^>]*?)\/>/g, (tag) => {
     const a = attrs(tag), c = typeof a.code === "string" ? byCode.get(a.code) : null;
-    return `<em>${esc(captionLabel(c?.type ?? a.type, lang, c?.n))}: ${esc(typeof a.content === "string" ? a.content : "")}</em>`;
+    // a paragraph of its own (as uuBookKit draws it), so the text after a picture or diagram does not stick to its caption
+    const q = quoteOf(tag);
+    return `<p className=${q}bk-caption${q}><em>${esc(captionLabel(c?.type ?? a.type, lang, c?.n))}: ${esc(typeof a.content === "string" ? a.content : "")}</em></p>`;
   });
   // a link to a page of the book: opened in the studio (#bk-page=<code>, Uu5 of PageView catches the click)
   const pageName = (code) => { const p = refs?.pages?.find((x) => x.code === code); const n = p?.name; return (n && typeof n === "object" ? n[refs?.lang] || n[refs?.fallback] || Object.values(n).find(Boolean) : n) || code; };

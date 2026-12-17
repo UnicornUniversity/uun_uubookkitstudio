@@ -16,7 +16,7 @@ test("forDisplay: pictures of the book, nested ones too, and thumbnails", () => 
 
 test("forDisplay: captions numbered by the refs; contents, indexes and quotations stay on the level of the section, nested ones a note", () => {
   const s = '<uu5string/><UuBookKit.References.Caption type="table" content="Layers & tiers" code="b0000000000000000000000000000001"/><UuBookKit.References.CaptionIndex type="figure"/><UuBookKit.Bricks.Contents/>';
-  assert.equal(forDisplay(s, { lang: "en" }), '<uu5string/><em>Table: Layers &amp; tiers</em><UuBookKit.References.CaptionIndex type="figure"/><UuBookKit.Bricks.Contents/>');
+  assert.equal(forDisplay(s, { lang: "en" }), '<uu5string/><p className="bk-caption"><em>Table: Layers &amp; tiers</em></p><UuBookKit.References.CaptionIndex type="figure"/><UuBookKit.Bricks.Contents/>');
   const refs = { captions: [{ code: "b0000000000000000000000000000001", type: "table", n: 4 }] };
   assert.match(forDisplay(s, { lang: "cs", refs }), /<em>Tabulka 4: Layers &amp; tiers<\/em>/);
   assert.match(forDisplay('<UuBookKit.References.Caption type=\\"diagram\\" content=\\"Flow\\"/>'), /Diagram: Flow/);

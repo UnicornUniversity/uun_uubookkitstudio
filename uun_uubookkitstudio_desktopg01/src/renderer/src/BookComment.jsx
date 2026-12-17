@@ -12,13 +12,13 @@ export const TAGS = [
   t("Nepřesná fakta", "Inaccurate facts"), t("Doplnit zdroj", "Add a source"), t("Překlep / gramatika", "Typo / grammar"), t("Jiné pořadí", "Different order"),
 ];
 
-export function CommentBox({ dir, k, meta, note, autoFocus, onClose }) {
+export function CommentBox({ dir, k, meta, note, autoFocus, onClose, placeholder = t("Co tu má agent změnit?", "What should the agent change here?") }) {
   const [text, setText] = useState(note ?? "");
   useEffect(() => setText(note ?? ""), [k, note]);
   const save = (v) => setNote(dir, k, v, meta);
   return (
     <div className="bk-cbox">
-      <textarea className="field" rows={3} autoFocus={autoFocus} placeholder={t("Co tu má agent změnit?", "What should the agent change here?")} value={text} onChange={(e) => setText(e.target.value)}
+      <textarea className="field" rows={3} autoFocus={autoFocus} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)}
         onBlur={() => text.trim() !== (note ?? "") && save(text)}
         onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); save(text); e.currentTarget.blur(); } if (e.key === "Escape" && !note) onClose?.(); }} aria-label={t("Komentář pro agenta", "Comment for the agent")} />
       <div className="bk-ctags">{TAGS.map((x) => <button key={x} type="button" onClick={() => { const v = text.trim() ? `${text.trim()}; ${x.toLowerCase()}` : x; setText(v); save(v); }}>{x}</button>)}</div>
@@ -35,7 +35,7 @@ export function CommentBox({ dir, k, meta, note, autoFocus, onClose }) {
  * A comment of a page or a section: `button` for its tools (className by the caller), `box` under its head while a comment is saved
  * or after the button opened it.
  */
-export function useComment(dir, k, meta, { className = "", label = true } = {}) {
+export function useComment(dir, k, meta, { className = "", label = true, head = t("Komentář pro agenta", "Comment for the agent"), placeholder } = {}) {
   const notes = useNotes(dir);
   const note = notes[k]?.note;
   const [open, setOpen] = useState(false);
@@ -49,8 +49,8 @@ export function useComment(dir, k, meta, { className = "", label = true } = {}) 
   );
   const box = shown && (
     <div className="bk-note">
-      <div className="bk-note-head"><Ico name="comment" />{t("Komentář pro agenta", "Comment for the agent")}</div>
-      <CommentBox dir={dir} k={k} meta={meta} note={note} autoFocus={open && !note} onClose={() => setOpen(false)} />
+      <div className="bk-note-head"><Ico name="comment" />{head}</div>
+      <CommentBox dir={dir} k={k} meta={meta} note={note} autoFocus={open && !note} onClose={() => setOpen(false)} {...(placeholder ? { placeholder } : {})} />
     </div>
   );
   return { button, box, note };

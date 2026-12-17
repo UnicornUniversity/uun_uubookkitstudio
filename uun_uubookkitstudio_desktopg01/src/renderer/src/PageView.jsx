@@ -75,7 +75,10 @@ export default function PageView({ dir, code, lang, book, mutate, review = null,
   const rootRef = useRef(null);
   // the comment of the page for the agent (sent with the next chat message); the name from the tree, as the page may still be loading
   const treeName = lsiText((book?.pages ?? []).find((p) => p.code === code)?.name, lang) || code;
-  const pageNote = useComment(dir, `page/${code}`, { label: treeName }, { className: review ? "bk-pt-btn bk-pt-note" : "bk-note-btn" });
+  // in Revize the comment on the whole page lies in the margin next to the page (the page itself holds only the text of the book)
+  const pageNote = useComment(dir, `page/${code}`, { label: treeName }, review
+    ? { className: "bk-pt-btn bk-pt-note", head: t("Komentář k celé stránce", "Comment on the whole page"), placeholder: t("Co má agent na stránce změnit: doplnit, zkrátit, přeuspořádat…", "What should the agent change on the page: add, shorten, reorder…") }
+    : { className: "bk-note-btn" });
   const reload = useCallback(() => call("book:page", dir, code).then(setData, (e) => setErr(e.message)), [dir, code]);
   useEffect(() => { reload(); }, [reload]);
   const ref = book?.project?.book ?? {};
@@ -143,7 +146,7 @@ export default function PageView({ dir, code, lang, book, mutate, review = null,
         <StateDot state={page.state} size={10} />
         {readOnly ? <span className="bk-name">{pageName}</span> : <PageName key={page.code} value={lsiText(page.name, lang) || ""} placeholder={page.code} onSave={(name) => mutate("updatePage", code, { name, lang })} />}
       </h2>
-      {!readOnly && pageNote.box}
+      {!readOnly && !review && pageNote.box}
       {readOnly ? <>
         {hasText(page.desc) && <div className="bk-desc"><Shown text={page.desc} img={img} lang={lang} fallback={book?.book?.primaryLanguage} /></div>}
         {sections.map((s) => <section key={s.code} className="bk-section bk-view bk-ro"><div className="bk-shown" data-annot-section={s.code}><Shown text={s.content ?? ""} img={img} lang={lang} fallback={book?.book?.primaryLanguage} objects={Boolean(review)} /></div></section>)}
@@ -162,7 +165,7 @@ export default function PageView({ dir, code, lang, book, mutate, review = null,
       </>}
     </article></EccToolbarProvider></Paper>
     {picFor && <PictureDialog dir={dir} onClose={() => setPicFor(null)} onPicture={async (p) => { const s = picFor; if (await mutate("updateSection", code, s.code, `${s.content ?? "<uu5string/>"}${p.tag}`)) reload(); }} />}
-    {review && <ReviewLayer dir={dir} page={code} pageName={pageName} lang={lang} rootRef={rootRef} items={review.items.filter((a) => a.page === code)} labels={review.labels} focus={review.focus} onAsk={review.onAsk ? (a, q) => review.onAsk(a, pageName, q) : null} mutateDone={() => reload()} />}
+    {review && <ReviewLayer dir={dir} page={code} pageName={pageName} lang={lang} rootRef={rootRef} items={review.items.filter((a) => a.page === code)} labels={review.labels} focus={review.focus} pageNote={readOnly ? null : pageNote.box} onAsk={review.onAsk ? (a, q) => review.onAsk(a, pageName, q) : null} mutateDone={() => reload()} />}
     </div>
     </BookRefsScope>
   );

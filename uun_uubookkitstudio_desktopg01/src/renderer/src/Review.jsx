@@ -77,14 +77,17 @@ function paintHighlights(layer, part, byKey) {
  * The review layer of a page: highlights over the sections in Náhled (elements with data-annot-section), the bubble over a selection
  * and the cards in the margin. `items` are the annotations of the page.
  */
-export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels, focus, onAsk, mutateDone }) {
+export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels, focus, onAsk, mutateDone, pageNote = null }) {
   const toast = useToast();
   const [showResolved, setShowResolved] = useState(false);
   // the panel is open only on a page with an open comment, else folded; the author's click (or a comment opened, a new one) decides
   // for the page until another page is shown
   const [manual, setManual] = useState(null); // null: by the comments | true: folded | false: open
   useEffect(() => { setManual(null); }, [page]);
-  const folded = manual ?? !items.some(isOpen);
+  // the comment on the whole page (opened or saved) lies at the top of the margin: it opens the panel
+  const hasNote = Boolean(pageNote);
+  useEffect(() => { if (hasNote) setManual(false); }, [hasNote]);
+  const folded = manual ?? !(items.some(isOpen) || hasNote);
   const fold = (v) => setManual(v);
   const [active, setActiveRaw] = useState(null);
   const setActive = useCallback((id) => { setActiveRaw(id); if (id) setManual(false); }, []);
@@ -329,7 +332,8 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
           <button type="button" className="icon" title={t("Sbalit panel revize", "Collapse the review panel")} onClick={() => fold(true)}><Ico name="chevR" /></button>
           <span className="mute bk-margin-count">{counts.open ? plural(counts.open, ["otevřený", "otevřené", "otevřených"], ["open", "open"]) : t("nic otevřeného", "nothing open")}{counts.all > counts.open ? ` · ${plural(counts.all - counts.open, ["vyřešený", "vyřešené", "vyřešených"], ["resolved", "resolved"])}` : ""}</span>
         </div>
-        {!counts.all && !draft && <p className="mute bk-margin-empty">{t("Označte text v náhledu sekce a přidejte komentář nebo návrh úpravy, nebo ho zvýrazněte barvou.", "Select text in a section preview to add a comment or a suggested edit, or highlight it.")}</p>}
+        {pageNote}
+        {!counts.all && !draft && !pageNote && <p className="mute bk-margin-empty">{t("Označte text v náhledu sekce a přidejte komentář nebo návrh úpravy, nebo ho zvýrazněte barvou.", "Select text in a section preview to add a comment or a suggested edit, or highlight it.")}</p>}
         {orphans.length > 0 && (
           <div className="bk-orphans">
             <div className="mute bk-orphans-head">{t("Bez místa v textu", "Not in the text")} ({orphans.length})</div>

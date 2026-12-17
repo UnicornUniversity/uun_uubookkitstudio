@@ -11,6 +11,8 @@ import { Shown, Paper, pageFingerprint, pageInBookKit, PageLink } from "./PageVi
 import { hasText } from "./textBlocks.js";
 import { BookRefsScope } from "./BookRefsUi.jsx";
 import { ReviewLayer, isOpen } from "./Review.jsx";
+import { CommentBox } from "./BookComment.jsx";
+import { useNotes, notesList } from "./bookNotes.js";
 
 const bookmarksKey = (dir) => `bkstudio.bookmarks:${dir}`;
 const placeKey = (dir) => `bkstudio.readAt:${dir}`;
@@ -57,6 +59,7 @@ export default function BookReader({ dir, book, lang, languages = [], onLang, st
   const toggleMark = () => { if (code) setMarks(marked ? marks.filter((m) => m.code !== code) : [...marks, { code, at: new Date().toISOString() }]); };
   const reviewed = code ? review?.reviewed?.[code] : null;
   const fresh = Boolean(reviewed && data && reviewed.fingerprint === pageFingerprint(data.sections, lang));
+  const notes = useNotes(dir); // the comments for the agent (a comment on the whole page here, as on the lesson in uuCourseKit Studio)
   const markReviewed = async (ok) => { try { await call("annotations:reviewed", dir, code, ok); } catch (e) { toast(e.message, { err: true }); } };
   const okAndNext = async () => { if (!code) return; if (!fresh) await markReviewed(true); go(1); };
   const nameOf = (p) => lsiText(p?.name, lang) || lsiText(p?.name, fallback) || p?.code;
@@ -81,6 +84,7 @@ export default function BookReader({ dir, book, lang, languages = [], onLang, st
       else if (code && e.key === "ArrowLeft") go(-1);
       else if (code && e.key.toLowerCase() === "b") toggleMark();
       else if (code && mode === "review" && e.key.toLowerCase() === "r") okAndNext();
+      else if (code && mode === "review" && e.key.toLowerCase() === "c") document.querySelector(".br-side .cp-review textarea")?.focus();
       else return;
       e.preventDefault();
     };
@@ -183,6 +187,10 @@ export default function BookReader({ dir, book, lang, languages = [], onLang, st
                       : <button type="button" className="primary" onClick={okAndNext} title={t("Označit jako v pořádku a jít na další (R)", "Mark as OK and go to the next one (R)")}>{t("✓ V pořádku", "✓ OK")} <kbd>R</kbd></button>}
                     {onEdit && <button type="button" onClick={() => onEdit(code)} title={t("Otevřít stránku v editoru", "Open the page in the editor")}><svg className="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9" /><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z" /></svg>{t("Upravit", "Edit")}</button>}
                   </div>
+                  <label className="cp-lab">{t("Komentář pro agenta", "Comment for the agent")} <kbd>C</kbd></label>
+                  <CommentBox dir={dir} k={`page/${code}`} meta={{ label: nameOf(page) }} note={notes[`page/${code}`]?.note} placeholder={t("Komentář k celé stránce: co doplnit, zkrátit, přeuspořádat…", "Comment on the whole page: what to add, shorten, reorder…")} />
+                  <p className="cp-hint mute">{notesList(notes).length ? t(`${plural(notesList(notes).length, ["komentář", "komentáře", "komentářů"], ["comment", "comments"])} čeká na odeslání agentovi: napište mu v chatu.`, `${plural(notesList(notes).length, ["comment", "comments"], ["comment", "comments"])} waiting to be sent to the agent: write to it in the chat.`) : t("Komentáře se pošlou agentovi s příští zprávou v chatu.", "Comments are sent to the agent with your next chat message.")}</p>
+                  <hr />
                   {review.onLanguageReview && <button type="button" className="link br-lang" onClick={() => review.onLanguageReview(code, nameOf(page))}><Ico name="sparkle" />{t("Jazyková kontrola stránky", "Language review of the page")}</button>}
                   {review.onCitationCheck && <button type="button" className="link br-lang" onClick={() => review.onCitationCheck(code, nameOf(page))}><Ico name="search" />{t("Zkontroluj citace", "Check citations")}</button>}
                   {review.onFactCheck && <button type="button" className="link br-lang" onClick={() => review.onFactCheck(code, nameOf(page))}><Ico name="check" />{t("Věcná kontrola stránky", "Fact review of the page")}</button>}
