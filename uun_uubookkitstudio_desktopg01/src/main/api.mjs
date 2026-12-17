@@ -113,13 +113,14 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     keyStore,
     save: async (dir, { buf, mime }) => `assets/${await saveAssetBuf(dir, buf, mime)}`,
     getModel: async () => (await readSettings()).imageGen?.model || process.env.STUDIO_IMAGE_MODEL || imageGen.DEFAULT_MODEL,
+    getQuality: async () => (await readSettings()).imageGen?.quality || "",
     isEnabled: async () => Boolean((await readSettings()).imageGen?.enabled),
     get settingsHint() { return L("uuBookKit Studio > Vložit obrázek > Nastavení generování", "uuBookKit Studio > Insert a picture > Generation settings"); },
   }) : null;
   const imageStatus = async () => {
-    if (!keyStore) return { enabled: false, hasKey: false, model: "", defaultModel: imageGen.DEFAULT_MODEL, models: imageGen.MODELS };
+    if (!keyStore) return { enabled: false, hasKey: false, model: "", quality: "", qualities: imageGen.QUALITIES, defaultQuality: imageGen.DEFAULT_QUALITY, defaultModel: imageGen.DEFAULT_MODEL, models: imageGen.MODELS };
     const x = (await readSettings()).imageGen ?? {};
-    return { enabled: Boolean(x.enabled), model: x.model || "", defaultModel: imageGen.DEFAULT_MODEL, models: imageGen.MODELS, ...(await keyStore.status()) };
+    return { enabled: Boolean(x.enabled), model: x.model || "", quality: x.quality || "", qualities: imageGen.QUALITIES, defaultQuality: imageGen.DEFAULT_QUALITY, defaultModel: imageGen.DEFAULT_MODEL, models: imageGen.MODELS, ...(await keyStore.status()) };
   };
   /** Downloads the pictures of the book into the project (after a download of the book); a failure does not spoil the download. */
   const logoTried = new Set();
@@ -384,12 +385,13 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       return pictureOf(dir, path.basename(r.file), alt);
     },
     "imagegen:status": imageStatus,
-    "imagegen:save": async ({ enabled, key, model } = {}) => {
+    "imagegen:save": async ({ enabled, key, model, quality } = {}) => {
       if (!keyStore) throw new Error("Picture generation is not available.");
       if (String(key ?? "").trim()) await keyStore.set(key);
       const m = String(model ?? "").trim();
       if (m && !imageGen.MODEL_RE.test(m)) throw new Error(L("Neplatný název modelu.", "Invalid model name."));
-      await writeSettings({ imageGen: { enabled: Boolean(enabled), model: m } });
+      const q = imageGen.QUALITIES.includes(quality) ? quality : "";
+      await writeSettings({ imageGen: { enabled: Boolean(enabled), model: m, quality: q } });
       return imageStatus();
     },
     "imagegen:clearKey": async () => { await keyStore?.clear(); return imageStatus(); },
