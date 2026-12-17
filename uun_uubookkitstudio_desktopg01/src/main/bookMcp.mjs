@@ -16,7 +16,7 @@ import { figuresForAgent, figureOf } from "./sourceFigures.mjs";
 import { listSources, readSource, searchSources, saveSources } from "@uun/uustudio-core/sources";
 import { readRules, readGlobalRules, appendRule, appendGlobalRule, writeRules, writeGlobalRules } from "@uun/uustudio-core/rules";
 import { parseRules, editItem } from "@uun/uustudio-core/rulesDoc";
-import { diagramFromMermaid, withDiagram, readDiagrams } from "@uun/uustudio-core/uubmlDiagram";
+import { diagramFromMermaid, withDiagram, readDiagrams, diagramIcons, iconRegister } from "@uun/uustudio-core/uubmlDiagram";
 import { quoteOf } from "../renderer/src/anchors.js";
 import { pageFingerprint } from "./annotations.mjs";
 import { sectionObjects, parseObjectRef } from "../renderer/src/sectionObjects.js";
@@ -302,13 +302,15 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
     })),
     tool("visibility_set", "Show or hide pages in the menu of the book (hidden pages stay in the book).", { codes: z.array(page).min(1), visible: z.boolean() },
       guard(async ({ codes, visible }) => done(await mutate("setVisible", codes, visible)))),
-    tool("diagram_set", "Draw a uuBml diagram (UuBml.Draw.Diagram) from Mermaid: the app lays it out (never write the diagram JSON yourself). Into the section `code` of `page` in the editing language (mode append | prepend | replace with `index` of the diagram there; for a section of several blocks give `block`), or, without `code`, as a new section at the end of the page. Mermaid kinds: flowchart/graph (TD|LR), stateDiagram-v2, classDiagram, erDiagram, C4Context/C4Container, mindmap, timeline. Shapes: [text] box, [(text)] database, ((text)) circle, {text} decision; edge labels -->|label|; subgraph = a group. Labels in the editing language. Returns the layout report: simplify the Mermaid when it warns.", {
+    tool("diagram_set", "Draw a uuBml diagram (UuBml.Draw.Diagram) from Mermaid: the app lays it out (never write the diagram JSON yourself). Into the section `code` of `page` in the editing language (mode append | prepend | replace with `index` of the diagram there; for a section of several blocks give `block`), or, without `code`, as a new section at the end of the page. Mermaid kinds: flowchart/graph (TD|LR), stateDiagram-v2, classDiagram, erDiagram, C4Context/C4Container, mindmap, timeline. Shapes: [text] box, [(text)] database, ((text)) circle, {text} decision; edge labels -->|label|; subgraph = a group. Labels in the editing language. ICONS: one thing has one icon in the whole book — a node with no icon of its own gets by itself the icon its thing (by its caption: \"EMBER\", \"HARDWARIO FIBER\", \"Notebook\") has in the other diagrams of the book (the report lists them in icons.sameAsElsewhere); give a node another icon only on purpose, in `overlay`: { \"nodes\": { \"<node id>\": { \"type\": … } } } where type is a key (server, notebook, router, antenna, uuGateway…), \"stencil/icon\" or { \"stencil\", \"icon\" } exactly as diagram_read gives it in its overlay for the icons of another diagram. Returns the layout report: simplify the Mermaid when it warns; icons.differentFromElsewhere = a node whose icon differs from the same thing elsewhere (make it the same unless the author wants otherwise).", {
       page, code: section.optional(), block: z.number().int().min(0).optional(), mermaid: z.string(), direction: z.enum(["TD", "LR", "BT", "RL"]).optional(), overlay: z.record(z.string(), z.any()).optional(),
       mode: z.enum(["append", "prepend", "replace"]).optional(), index: z.number().int().min(0).optional(), simpleMode: z.boolean().optional(),
     }, guard(async ({ page: pg, code, block = 0, mermaid, direction, overlay, mode, index, simpleMode = true }) => {
       const { model } = await pageOf(pg);
       let tag, report;
-      try { ({ tag, report } = diagramFromMermaid(mermaid, { direction, overlay, simpleMode })); } catch (e) { return fail(`The Mermaid could not be turned into a diagram: ${e?.message ?? e}`); }
+      // the icons of the things the book already draws (all its diagrams): the same thing gets the same icon
+      const icons = iconRegister(Object.values(model.section).flatMap((x) => diagramIcons(x?.content ?? "")));
+      try { ({ tag, report } = diagramFromMermaid(mermaid, { direction, overlay, simpleMode, icons })); } catch (e) { return fail(`The Mermaid could not be turned into a diagram: ${e?.message ?? e}`); }
       if (!code) { const r = await mutate("addSection", pg, { content: sectionText(`<uu5string/>${tag}`) }); return done(r, { page: pg, code: r.result, diagram: report }); }
       const before = model.section[`${pg}/${code}`]?.content;
       if (before == null) throw new Error(`No section ${code} on page ${pg}.`);
@@ -379,7 +381,7 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       tool("picture_download", "Download a picture by its address (a picture on the web, …/getBinaryData?code=… of a uuBookKit book or of a uuManagementKit document, with the author's sign-in) into the project: → `file`, its absolute path. Look at it with Read before you use it (is it the right thing, good enough?); then image_insert file, or image_insert prompt + from to generate a picture from it. Downloading changes nothing in the book.", { url: z.string().describe("the address of the picture (from pictures_find, or one you know)") },
         guard(async ({ url }) => text(await pictures.download(dir, url)))),
     ] : []),
-    tool("diagram_read", "The uuBml diagrams of a section as Mermaid (to check or change one: edit the Mermaid and write it back with diagram_set mode replace and its index).", { page, code: section },
+    tool("diagram_read", "The uuBml diagrams of a section as Mermaid with their `overlay` (the icons of its nodes): to check or change one, edit the Mermaid and write it back with diagram_set mode replace, its index and the overlay; to draw another diagram with the same icons, use the types of this overlay.", { page, code: section },
       guard(async ({ page: pg, code }) => {
         const { model } = await pageOf(pg);
         const s = model.section[`${pg}/${code}`]?.content;
