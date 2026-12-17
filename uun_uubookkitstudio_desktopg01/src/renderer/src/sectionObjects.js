@@ -102,7 +102,7 @@ function walk(s, out, mark) {
 }
 
 // ---- where an object comes from: a line "Zdroj: …" under it, a caption, a licence ------------------------------------------------
-const SOURCE = /((?:^|[^\p{L}])(?:zdroje?|zdroj obrázku|zdroj tabulky|source|sources|foto|photo|obr\.|autor(?:ka)?|author|credit|data)\s*:|převzat[oáýé]?\s+(?:z|ze|od|podle)\s|upraven[oáý]?\s+(?:podle|dle|z)\s|adapted from|reproduced from|courtesy of|vlastní\s+(?:zpracování|tvorba|obrázek|foto|ilustrace)|own (?:work|elaboration)|©|\(c\)\s|copyright|licen[cs]e\s*:|pod licencí|under (?:a|the) [\w ]{0,20}licen[cs]e|CC[ -]BY|CC0|public domain|volné dílo|wikimedia commons)/iu;
+const SOURCE = /((?:^|[^\p{L}])(?:zdroje?|zdroj obrázku|zdroj tabulky|source|sources|foto|photo|obr\.|autor(?:ka)?|author|credit|data)\s*:|převzat[oáýé]?\s+(?:z|ze|od|podle)\s|upraven[oáý]?\s+(?:podle|dle|z)\s|adapted from|reproduced from|courtesy of|vlastní\s+(?:zpracování|tvorba|obrázek|foto|ilustrace)|own (?:work|elaboration)|(?:vytvořen|vygenerován)\w*\s+(?:(?:s\s+)?pomocí\s+)?(?:nástroj\w*\s+)?umělou\s+inteligenc|vytvořen\w*\s+(?:s\s+pomocí|pomocí)\s+(?:nástroje\s+)?(?:umělé\s+inteligence|AI)|(?:generated|created|made)\s+(?:by|with)\s+(?:an?\s+)?(?:AI|artificial intelligence)|AI[- ]generated|©|\(c\)\s|copyright|licen[cs]e\s*:|pod licencí|under (?:a|the) [\w ]{0,20}licen[cs]e|CC[ -]BY|CC0|public domain|volné dílo|wikimedia commons)/iu;
 const WINDOW = 400;
 /** The text of a piece of a uu5string as the reader sees it, captions with their text. */
 const plainOf = (x) => projectUu5(String(x)
@@ -135,7 +135,10 @@ function sourcesOf(list) {
     const capBefore = [...above.matchAll(/<UuBookKit\.References\.Caption\b[^>]*?\/>/g)].at(-1);
     // a caption above counts only when nothing is written between it and the object
     const cap = capAfter ?? (capBefore && !plainOf(above.slice(capBefore.index + capBefore[0].length)) ? capBefore : null);
-    o.caption = cap && typeof attrs(cap[0]).content === "string" ? attrs(cap[0]).content : null;
+    const ca = cap ? attrs(cap[0]) : {};
+    o.caption = typeof ca.content === "string" ? ca.content : null;
+    o.captionType = o.caption != null && typeof ca.type === "string" ? ca.type : null;
+    o.captionCode = o.caption != null && typeof ca.code === "string" && ca.code ? ca.code : null;
   }
   return list;
 }

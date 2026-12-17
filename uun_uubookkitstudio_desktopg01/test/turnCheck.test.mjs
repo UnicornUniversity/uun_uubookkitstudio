@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { changedPages, turnFindings, findingsPrompt, findingsNote, addUsage } from "../src/main/turnCheck.mjs";
+import { changedPages, turnFindings, findingsPrompt, findingsNote, addUsage, ruleAsking } from "../src/main/turnCheck.mjs";
 import { writeModel, readModel } from "../src/main/bookStore.mjs";
 import { createAgentSessions } from "../src/main/agentSession.mjs";
 
@@ -98,4 +98,96 @@ test("agent session: nothing to fix, or Plan mode: one round and the result as i
     assert.equal(rounds, 2);
     assert.deepEqual(events.map((e) => e.type), ["result", "result"]);
   } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test("check after a request: the pictures it put in or moved keep the rules of the book — a caption, where they come from, a reference by number", () => {
+  const img = (file) => `<Uu5ImagingBricks.Image src=\\"app://studio/project-asset/k/${file}\\" alt=\\"x\\"/>`;
+  const cap = (text, code) => `<UuBookKit.References.Caption type=\\"figure\\" content=\\"${text}\\" code=\\"${code}\\"/>`;
+  const block = (inner) => `<uu5string/><Uu5Bricks.Section header="S" headerSeparator><Uu5RichTextBricks.Block uu5String="<uu5string/>${inner}"/></Uu5Bricks.Section>`;
+  const { model: before, add: addBefore } = book();
+  // the rest of the book: every picture has a caption with its origin, and the text refers to it by its number
+  addBefore("p1", [block(`<p>Jak ukazuje obrázek 1, brána…</p>${img("a.png")}${cap("Brána. Zdroj: HARDWARIO.", "k1")}`)]);
+  addBefore("p2", [block(`<p>Obrázek 2 ukazuje server.</p>${img("b.png")}${cap("Server. Zdroj: HARDWARIO.", "k2")}`)]);
+  addBefore("p3", [block("<p>Text bez obrázku.</p>")]);
+  const after = clone(before);
+  // the request: a generated picture with a caption without its origin, not referred to; a downloaded one with no caption at all
+  after.section["p3/s0"].content = lsi(block(`<p>Text bez obrázku.</p>${img("gen.png")}${cap("Hierarchie dashboardu", "k3")}<p>Další text.</p>${img("web.png")}`));
+  const f = turnFindings({ before, after, lang: "cs", generated: new Set(["gen.png"]) });
+  assert.equal(f.pictures.length, 1);
+  const lines = f.pictures[0].lines.join("\n");
+  assert.match(lines, /figure 3 "Hierarchie dashboardu".*generated.*caption/s);
+  assert.match(lines, /figure 3.*not referred to by its number/s);
+  assert.match(lines, /picture web\.png.*no caption/s);
+  assert.match(findingsPrompt(f), /rules of the book/i);
+  assert.match(findingsNote(f, { fixing: true }), /obrázk|picture/);
+  // all of it right: nothing to fix
+  after.section["p3/s0"].content = lsi(block(`<p>Text, obrázek 3 a obrázek 4.</p>${img("gen.png")}${cap("Hierarchie dashboardu. Zdroj: obrázek vytvořený umělou inteligencí.", "k3")}${img("web.png")}${cap("Stránka. Zdroj: HARDWARIO.", "k4")}`));
+  assert.equal(turnFindings({ before, after, lang: "cs", generated: new Set(["gen.png"]) }).pictures.length, 0);
+  // a book that does not caption its pictures is not held to it
+  const plain = book(), plainAfter = book();
+  plain.add("p3", [block("<p>Text.</p>")]); plainAfter.add("p3", [block(`<p>Text.</p>${img("web.png")}`)]);
+  assert.equal(turnFindings({ before: plain.model, after: plainAfter.model, lang: "cs" }).pictures.length, 0);
+});
+
+test("check after a request: a rule of the book about pictures holds even where the rest of the book breaks it", () => {
+  const img = (file) => `<Uu5ImagingBricks.Image src=\\"app://studio/project-asset/k/${file}\\" alt=\\"x\\"/>`;
+  const cap = (text, code) => `<UuBookKit.References.Caption type=\\"figure\\" content=\\"${text}\\" code=\\"${code}\\"/>`;
+  const block = (inner) => `<uu5string/><Uu5Bricks.Section header="S" headerSeparator><Uu5RichTextBricks.Block uu5String="<uu5string/>${inner}"/></Uu5Bricks.Section>`;
+  const rules = "## Vzhled\n\n- G-001 Každý obrázek opatři číslovaným titulkem a v textu na něj odkazuj jeho číslem.\n- G-002 U každého obrázku uveď v titulku jeho původ ve tvaru „Zdroj: …“.\n";
+  assert.equal(ruleAsking(rules, "caption"), "G-001");
+  assert.equal(ruleAsking(rules, "reference"), "G-001");
+  assert.equal(ruleAsking(rules, "source"), "G-002");
+  assert.equal(ruleAsking("- R-001 Kniha je pro studenty.", "source"), null);
+  const { model: before, add } = book();
+  add("p1", [block(`<p>Text.</p>${img("a.png")}${cap("Brána", "k1")}`)]); // the book itself keeps neither
+  const after = clone(before);
+  after.section["p1/s0"].content = lsi(block(`<p>Jiný text.</p>${img("a.png")}${cap("Brána", "k1")}${img("new.png")}${cap("Nový", "k2")}`));
+  const lines = turnFindings({ before, after, lang: "cs", rules }).pictures.flatMap((p) => p.lines).join("\n");
+  assert.match(lines, /figure 2 "Nový" does not say where it comes from \(rule G-002\)/);
+  assert.match(lines, /figure 1 "Brána" is not referred to by its number.*\(rule G-001\)/);
+  assert.match(lines, /figure 2 "Nový" is not referred to/);
+  assert.doesNotMatch(lines, /figure 1 "Brána" does not say where/); // not new: its origin is not guessed
+  assert.equal(turnFindings({ before, after, lang: "cs" }).pictures.length, 0); // no rule, no practice: nothing
+});
+
+test("agent session: a request that changed content is followed by the review of the rules (when the book has rules; not in Economy)", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "bkturn-"));
+  const root = await mkdtemp(path.join(os.tmpdir(), "bkroot-"));
+  try {
+    await writeModel(dir, book().model);
+    const run = async ({ economy = false, rules = true } = {}) => {
+      const { writeFile } = await import("node:fs/promises");
+      await writeFile(path.join(dir, "rules.md"), rules ? "# Pravidla knihy\n\n## Vzhled\n\n- R-001 Cvičení odliš neutrálním informačním blokem.\n" : "# Pravidla knihy\n");
+      const prompts = [], events = [];
+      let round = 0;
+      const makeClaude = ({ onEvent }) => ({
+        async send(text) {
+          prompts.push(text);
+          if (++round === 1) { const m = await readModel(dir); m.section["c2/s1"].content = lsi(sec(`Text c2 ${Math.random()}`)); await writeModel(dir, m); }
+          await onEvent({ type: "result", isError: false, text: "", usage: null });
+        },
+        stop() {},
+      });
+      const sessions = createAgentSessions({ changes: {}, root, emit: (ch, p) => ch === "agent:event" && events.push(p.ev), makeClaude });
+      await sessions.send(dir, { prompt: "Uprav text", economy });
+      return { prompts, events };
+    };
+    const a = await run();
+    assert.equal(a.prompts.length, 2);
+    assert.match(a.prompts[1], /the rules of the book/);
+    assert.match(a.prompts[1], /page c2 "c2": s1/);
+    assert.deepEqual(a.events.map((e) => e.type), ["note", "result"]);
+    assert.match(a.events[0].text, /Kontrola pravidel|Rules check/);
+    assert.equal((await run({ economy: true })).prompts.length, 1);
+    assert.equal((await run({ rules: false })).prompts.length, 1);
+  } finally { await rm(dir, { recursive: true, force: true }); await rm(root, { recursive: true, force: true }); }
+});
+
+test("prompt: the brief for a resumed Codex conversation keeps the rules, the mode and what is open, and is much shorter", async () => {
+  const { bookAgentPrompt, bookAgentBrief } = await import("../src/main/agentPrompt.mjs");
+  const a = { bookName: "K", rules: "## Vzhled\n\n- R-001 Pravidlo knihy.", globalRules: "- G-001 Pravidlo všech knih.", context: "stránka X", plan: false };
+  const full = bookAgentPrompt(a), brief = bookAgentBrief(a);
+  for (const x of ["R-001 Pravidlo knihy", "G-001 Pravidlo všech knih", "stránka X", "MODE NOW: Agent", "APPLYING THE RULES", "RECORDING RULES"]) { assert.ok(full.includes(x), x); assert.ok(brief.includes(x), x); }
+  assert.ok(brief.length * 4 < full.length);
+  assert.match(bookAgentBrief({ ...a, plan: true }), /book-plan/);
 });
