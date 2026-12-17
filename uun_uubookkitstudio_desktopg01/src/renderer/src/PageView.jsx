@@ -267,7 +267,7 @@ function WideIco({ on }) {
 }
 
 /** The texts and headers of the section in `lang` (or of no language), each with the components it sits in; columns of a row side by side. */
-function PartsEditor({ content, latest, lang, img, onChange, toEdit }) {
+export function PartsEditor({ content, latest, lang, img, onChange, toEdit }) {
   const all = textParts(content);
   const langs = [...new Set(all.map((p) => p.lang).filter(Boolean))];
   const shownLang = langs.includes(lang) ? lang : langs[0] ?? null;

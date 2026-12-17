@@ -35,6 +35,7 @@ import RulesDialog from "./RulesDialog.jsx";
 import { roleOf, rightsOf } from "./rights.js";
 import { useNotes } from "./bookNotes.js";
 import { setDragItem } from "./dragItem.js";
+import { logoIcon } from "./logoIcon.js";
 
 const STEP = { comments: t("komentáře", "comments"), dictionary: t("slovník", "dictionary"), book: t("kniha", "book"), structure: t("struktura", "structure"), pages: t("stránky", "pages"), write: t("ukládám", "saving"), share: t("sdílená data", "shared data"), done: t("hotovo", "done") };
 
@@ -85,6 +86,9 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
   const loadRights = useCallback(() => call("book:rights", dir).then((r) => setRights(rightsOf(roleOf(r?.profiles))), () => {}), [dir]);
   useEffect(() => { loadRights(); }, [loadRights, account?.signedIn]);
   const [logo, setLogo] = useState(null);
+  // the icon of the header: the picture of the logo found and centred (logoIcon.js); until then, or without one, the logo is cropped
+  const [logoIco, setLogoIco] = useState(null);
+  useEffect(() => { let live = true; setLogoIco(null); if (logo) logoIcon(logo).then((i) => live && setLogoIco(i), () => {}); return () => { live = false; }; }, [logo]);
   const [srcCount, setSrcCount] = useState(null);
   useEffect(() => { call("projects:logo", dir).then(setLogo, () => setLogo(null)); call("sources:list", dir).then((l) => setSrcCount(l.length), () => {}); }, [dir, book?.remote?.pulledAt]);
   // the book switcher in the header (as the course switcher of uuCourseKit Studio)
@@ -462,12 +466,12 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
           <div className="dash-tools">
             <div id="projpick" className="tbgroup" role="group" aria-label={t("Kniha", "Book")}>
               <button id="projbtn" type="button" aria-haspopup="menu" aria-expanded={Boolean(projMenu)} title={t(`Kniha: ${name}`, `Book: ${name}`)} onClick={toggleProj}>
-                {logo ? <span className="proj-logo bk-proj-logo" style={{ backgroundImage: `url("${logo}")` }} aria-hidden="true" /> : <Ico name="book" />}<span id="projname">{name}</span><svg className="zcar" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" /></svg>
+                {logo ? <span className={`proj-logo bk-proj-logo${logoIco ? " is-icon" : ""}`} style={{ backgroundImage: `url("${logoIco ?? logo}")` }} aria-hidden="true" /> : <Ico name="book" />}<span id="projname">{name}</span><svg className="zcar" viewBox="0 0 10 6" aria-hidden="true"><path d="M1 1l4 4 4-4" /></svg>
               </button>
               {projMenu && (
                 <div id="projmenu" role="menu" aria-label={t("Kniha", "Book")}>
                   <div className="pm-course">
-                    {logo ? <span className="pm-av pm-logo" style={{ backgroundImage: `url("${logo}")` }} aria-hidden="true" /> : <span className="pm-av" aria-hidden="true">{(name || "?").trim()[0]?.toUpperCase()}</span>}
+                    {logo ? <span className={`pm-av pm-logo${logoIco ? " is-icon" : ""}`} style={{ backgroundImage: `url("${logoIco ?? logo}")` }} aria-hidden="true" /> : <span className="pm-av" aria-hidden="true">{(name || "?").trim()[0]?.toUpperCase()}</span>}
                     <span className="pm-cn"><b title={name}>{name}</b><small>{pulled ? t(`staženo ${formatTs(book?.remote?.pulledAt)}`, `downloaded ${formatTs(book?.remote?.pulledAt)}`) : t("zatím nestaženo", "not downloaded yet")}{changes ? t(` · ${changes} změn`, ` · ${changes} changes`) : ""} · {ROLE_LABEL[rights.role] ?? ""}</small></span>
                   </div>
                   <div className="pm-grp">

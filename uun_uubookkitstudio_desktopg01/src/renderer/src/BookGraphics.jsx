@@ -9,6 +9,7 @@ import { t } from "@uun/uustudio-ui/i18n.js";
 import { useBookImages } from "./useBookImages.js";
 import LogoDesigner from "./LogoDesigner.jsx";
 import PageTemplates from "./PageTemplates.jsx";
+import BookAbout from "./BookAbout.jsx";
 import { themeOf, themeFromDesign, dominantColor, toHex, parseColor, fontColorFor } from "./bookTheme.js";
 
 const noAlt = (p) => !String(p.alt ?? "").trim();
@@ -289,6 +290,8 @@ export default function BookGraphics({ dir, book, lang, page = null, onOpenPage,
         ? <LogoDesigner dir={dir} book={book} lang={lang} canPublish={canPublish} onAsk={onAsk} onClose={() => setDesigning(false)} />
         : <LogoCard dir={dir} name={bookName} onDesign={() => setDesigning(true)} />}
       {!designing && <ThemeCard dir={dir} name={bookName} theme={book?.book?.theme} mutate={mutate} />}
+      {/* what the book shows outside its pages: the description, the intro, the name, copyright, ISBN, tags (…/aboutBook, …/book/intro) */}
+      {!designing && <BookAbout book={book} lang={lang} mutate={mutate} />}
       {/* the style of formatting from other books: the agent studies them and proposes rules of the look (Rules, "Look from a book") */}
       {!designing && onLookFromBooks && (
         <div className="cv-card bt-card">

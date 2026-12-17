@@ -2462,6 +2462,8 @@ body[data-glass] #bookreader .fsbtn.on{background:var(--acc);color:#fff}
    the window of the crop is centred on the picture (about 70×162 of a 512×288 logo, 120 px wide); the id selector so that
    #projmenu .pm-av{background:…} does not reset its size and position (it showed only the top left corner, the bare colour) */
 #dash-top .bk-proj-logo,#dash-top #projmenu .pm-av.pm-logo{background-repeat:no-repeat;background-size:420% auto;background-position:4% 63%;background-color:#e6e9ee;color:transparent}
+/* the picture of the logo found and centred (logoIcon.js): the whole square, no crop */
+#dash-top .bk-proj-logo.is-icon,#dash-top #projmenu .pm-av.pm-logo.is-icon{background-size:cover;background-position:center}
 #dash-top #projmenu .pm-av.pm-logo{padding:0}
 .bk-rules h2{margin:0 0 6px;font-size:18px}
 .bk-rules textarea{width:100%;box-sizing:border-box}
@@ -2879,3 +2881,15 @@ body[data-glass] #chat #form #mentions button.on .mn-k,body[data-glass] #chat #f
 .bk-area-new { border-style: dashed; }
 .bk-area-del { position: absolute; top: -1px; right: -1px; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 0 2px 0 4px; background: var(--accent, #2563eb); color: #fff; font-size: 13px; line-height: 18px; cursor: pointer; }
 .bk-area-hint { font-size: 12px; margin-top: 4px; line-height: 1.35; }
+
+/* the card About the book in Look (BookAbout.jsx) */
+.ab .ed-head{margin-bottom:12px}
+.ab .ab-langs button{display:inline-flex;align-items:center}
+.ab .ab-miss{display:inline-block;margin-left:4px;color:var(--warn,#d97706);font-weight:700}
+.ab .ab-note{margin:-4px 0 10px}
+.ab .ed-form+.ed-form{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.ab .ab-empty{padding:8px 0}
+.ab .ab-empty .link{display:inline-flex;align-items:center;gap:4px}
+.ab .ab-preview{min-width:0;max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+.ab .ef-uu5.preview{grid-template-columns:1fr}
+.ab .cv-warn{margin-bottom:12px}
