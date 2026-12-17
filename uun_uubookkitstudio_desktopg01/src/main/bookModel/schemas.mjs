@@ -163,6 +163,8 @@ export const annotationSchema = z
     thread: z.array(messageSchema).default([]),
     status: z.enum(ANNOTATION_STATUS).default("open"),
     visibility: z.enum(["me", "team", "agent"]).default("team"),
+    // a comment on a picture: the areas the author marked on it (fractions from its top left) and the address it was shown from
+    area: nullish(z.object({ src: nullish(z.string()), rects: z.array(z.object({ x: z.number().min(0).max(1), y: z.number().min(0).max(1), w: z.number().min(0).max(1), h: z.number().min(0).max(1) })).max(4) })),
     origin: nullish(z.looseObject({ bookThreadId: nullish(z.string()), commentPoint: nullish(z.string()) })),
     createdAt: z.string(),
     updatedAt: nullish(z.string()),

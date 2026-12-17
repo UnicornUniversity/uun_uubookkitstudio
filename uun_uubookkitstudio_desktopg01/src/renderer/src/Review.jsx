@@ -48,6 +48,7 @@ export function askText(a, pageName, question) {
   return [
     `The annotation ${a.id} (${a.kind}) on the page ${a.page} „${pageName}“, section ${a.section}, ${a.target ? `on the ${a.target.type} ${a.target.n}${a.target.label ? ` „${a.target.label}“` : ""} of the section (page_get lists its objects; read the component with section_get)${a.target.gone ? " — it is no longer in the section" : ""}` : `over the text ${a.anchor ? quoteOf(a.anchor) : "(orphaned)"}`}.`,
     a.replacement != null ? `It suggests replacing the text with: „${a.replacement}“.` : "",
+    a.area?.rects?.length ? `The author marked ${a.area.rects.length > 1 ? "areas" : "an area"} of the picture to change (fractions of its width and height from the top left): ${a.area.rects.map((r) => `{ x: ${r.x.toFixed(3)}, y: ${r.y.toFixed(3)}, w: ${r.w.toFixed(3)}, h: ${r.h.toFixed(3)} }`).join(", ")}. Change only there with image_edit_area (picture = the src of the picture in the section, areas = these), unless the comment asks for something else.` : "",
     thread ? `Its thread:\n${thread}` : "",
     question ? `The author asks: ${question}` : "Answer it.",
     "Reply in its thread with annotation_reply. If you change the section because of it, say what you changed there and resolve it with annotation_resolve.",
@@ -242,7 +243,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
     const where = b.target ? { target: b.target } : { anchor: b.anchor };
     if (what === "highlight") return add({ kind: "highlight", section: b.section, ...where, color });
     if (folded) fold(false);
-    setDraft({ section: b.section, ...where, kind: what === "suggestion" && !b.target ? "suggestion" : "comment", body: what === "agent" ? "@agent " : "", replacement: what === "suggestion" && !b.target ? b.anchor.exact : null });
+    setDraft({ section: b.section, ...where, ...(b.img ? { img: b.img } : {}), kind: what === "suggestion" && !b.target ? "suggestion" : "comment", body: what === "agent" ? "@agent " : "", replacement: what === "suggestion" && !b.target ? b.anchor.exact : null });
   };
   const saveDraft = async () => {
     const d = draft;
@@ -250,7 +251,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
     const body = d.body.replace(/^\s*@agent\b\s*/i, "").trim();
     if (d.kind === "suggestion" && (d.replacement ?? "") === d.anchor?.exact) { toast(t("Návrh je stejný jako text.", "The suggestion is the same as the text."), { err: true }); return; }
     if (d.kind === "comment" && !body && !agent) return;
-    const a = await add({ kind: d.kind, section: d.section, ...(d.target ? { target: d.target } : { anchor: d.anchor }), body: body || (agent ? t("(otázka pro agenta)", "(a question for the agent)") : undefined), replacement: d.replacement ?? undefined });
+    const a = await add({ kind: d.kind, section: d.section, ...(d.target ? { target: d.target } : { anchor: d.anchor }), ...(d.area?.length ? { area: { src: d.img, rects: d.area } } : {}), body: body || (agent ? t("(otázka pro agenta)", "(a question for the agent)") : undefined), replacement: d.replacement ?? undefined });
     setDraft(null);
     if (a && agent) onAsk?.(a, body);
   };
@@ -266,7 +267,8 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
     const o = objectOfElement(h.el);
     if (!o) return;
     // "Komentovat obrázek" opens the comment at once (no second bar with Komentovat again)
-    fromBubble("comment", null, { section: h.section, target: o, object: true });
+    const img = o.type === "image" ? (h.el.tagName === "IMG" ? h.el : h.el.querySelector("img")) : null;
+    fromBubble("comment", null, { section: h.section, target: o, object: true, img: img?.currentSrc || img?.src || null });
   };
 
   // the cards follow their lines, pushed down so they do not overlap; the active one keeps its place
@@ -344,6 +346,36 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
   );
 }
 
+/**
+ * A picture with the areas marked on it: with `onChange`, dragging over it marks an area (at most 4) and × takes one away. Areas are
+ * fractions of the picture ({ x, y, w, h } from the top left), what image_edit_area of the agent takes.
+ */
+const MAX_AREAS = 4;
+function AreaPicker({ src, rects, onChange = null }) {
+  const box = useRef(null);
+  const [drag, setDrag] = useState(null); // { x0, y0, x1, y1 } while dragging
+  const at = (ev) => { const b = box.current.getBoundingClientRect(); return { x: Math.min(1, Math.max(0, (ev.clientX - b.left) / b.width)), y: Math.min(1, Math.max(0, (ev.clientY - b.top) / b.height)) }; };
+  const rectOf = (d) => ({ x: Math.min(d.x0, d.x1), y: Math.min(d.y0, d.y1), w: Math.abs(d.x1 - d.x0), h: Math.abs(d.y1 - d.y0) });
+  const down = (ev) => { if (!onChange || ev.button !== 0 || rects.length >= MAX_AREAS || ev.target.closest(".bk-area-del")) return; ev.preventDefault(); const p = at(ev); box.current.setPointerCapture(ev.pointerId); setDrag({ x0: p.x, y0: p.y, x1: p.x, y1: p.y }); };
+  const move = (ev) => { if (drag) { const p = at(ev); setDrag({ ...drag, x1: p.x, y1: p.y }); } };
+  const up = () => { if (!drag) return; const r = rectOf(drag); setDrag(null); if (r.w >= 0.02 && r.h >= 0.02) onChange([...rects, r]); };
+  const pct = (r) => ({ left: `${r.x * 100}%`, top: `${r.y * 100}%`, width: `${r.w * 100}%`, height: `${r.h * 100}%` });
+  return (
+    <div className="bk-area">
+      <div ref={box} className={`bk-area-pic${onChange ? " bk-area-edit" : ""}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={() => setDrag(null)}>
+        <img src={src} alt="" draggable={false} />
+        {rects.map((r, i) => (
+          <div key={i} className="bk-area-rect" style={pct(r)}>
+            {onChange && <button type="button" className="bk-area-del" title={t("Zrušit oblast", "Remove the area")} onClick={() => onChange(rects.filter((_, j) => j !== i))}>×</button>}
+          </div>
+        ))}
+        {drag && <div className="bk-area-rect bk-area-new" style={pct(rectOf(drag))} />}
+      </div>
+      {onChange && <div className="mute bk-area-hint">{rects.length ? t(`Vyznačeno: ${plural(rects.length, ["oblast", "oblasti", "oblastí"], ["area", "areas"])}. Agent změní jen tam, zbytek obrázku zůstane.`, `Marked: ${plural(rects.length, ["area", "areas"], ["area", "areas"])}. The agent changes only there, the rest of the picture stays.`) : t("Tažením vyznačte, co se má na obrázku změnit (nepovinné).", "Drag over the picture to mark what should change (optional).")}</div>}
+    </div>
+  );
+}
+
 function Draft({ draft, top, setDraft, onSave, onCancel }) {
   const ref = useRef(null), cardRef = useRef(null);
   // the card gets its place in the margin only after it renders (the layout effect of the margin): focus without the jump of the
@@ -357,6 +389,7 @@ function Draft({ draft, top, setDraft, onSave, onCancel }) {
   return (
     <div className="bk-card bk-active bk-draft" data-top={top} ref={cardRef}>
       <div className="bk-quote">{draft.target ? <span className="bk-objname"><Ico name="layers" /> {objectName(draft.target, uiLang)}</span> : `„${draft.anchor.exact}“`}</div>
+      {draft.img && <AreaPicker src={draft.img} rects={draft.area ?? []} onChange={(area) => setDraft({ ...draft, area })} />}
       {draft.kind === "suggestion" && <textarea ref={ref} className="bk-repl" rows={2} value={draft.replacement} aria-label={t("Nový text", "New text")} onChange={(e) => setDraft({ ...draft, replacement: e.target.value })} onKeyDown={key} />}
       <textarea ref={draft.kind === "suggestion" ? null : ref} rows={2} value={draft.body} placeholder={draft.kind === "suggestion" ? t("Proč (nepovinné)", "Why (optional)") : t("Komentář… (@agent pošle otázku agentovi)", "Comment… (@agent asks the agent)")} onChange={(e) => setDraft({ ...draft, body: e.target.value })} onKeyDown={key} />
       <div className="bk-card-actions">
@@ -382,6 +415,12 @@ function Card({ a, dir, labels, top, active, setActive, onAsk, orphan = false, m
     if (await run(call("annotations:reply", dir, a.id, body || text))) { setReply(""); if (agent) onAsk?.(a, body); }
   };
   const set = (patch) => run(call("annotations:update", dir, a.id, patch));
+  /** Předat agentovi: the comment, its quote and thread go to the agent's chat at once; a reply typed in the box goes along (and into the thread). */
+  const toAgent = async () => {
+    const text = reply.trim().replace(/^@agent\b\s*/i, "");
+    if (text && !(await run(call("annotations:reply", dir, a.id, text)))) return;
+    setReply(""); onAsk(a, text || null);
+  };
   const accept = async () => { const r = await run(call("annotations:accept", dir, a.id)); if (r) { toast(t("Návrh je v textu (⌘Z vrátí).", "The suggestion is in the text (⌘Z undoes it).")); mutateDone?.(r); } };
   const quote = onObject(a) ? "" : a.anchor?.exact ?? a.lastAnchor?.exact ?? "";
   const msgs = active || a.thread.length < 3 ? a.thread : [a.thread[0], a.thread.at(-1)];
@@ -394,17 +433,17 @@ function Card({ a, dir, labels, top, active, setActive, onAsk, orphan = false, m
         {!isOpen(a) && <span className="mute"> · {STATUS[a.status]}</span>}
         <span className="grow" />
         <button type="button" className="icon sm bk-del" title={t("Smazat", "Delete")} onClick={(e) => { e.stopPropagation(); if (a.thread.length < 2 || window.confirm(t("Smazat i s odpověďmi?", "Delete with its replies?"))) run(call("annotations:remove", dir, a.id)); }}><Ico name="trash" /></button>
-        <button type="button" className="icon sm" title={t("Další", "More")} onClick={(e) => { e.stopPropagation(); setMenu(!menu); }}><Ico name="more" /></button>
+        {a.kind !== "suggestion" && <button type="button" className="icon sm" title={t("Další", "More")} onClick={(e) => { e.stopPropagation(); setMenu(!menu); }}><Ico name="more" /></button>}
       </div>
       {menu && (
         <div className="bk-card-menu" onMouseLeave={() => setMenu(false)}>
           {a.kind === "comment" && <button type="button" className="link" onClick={() => { setMenu(false); set({ kind: "task" }); }}>{t("Udělat z toho úkol", "Make it a task")}</button>}
           {a.kind === "task" && <button type="button" className="link" onClick={() => { setMenu(false); set({ kind: "comment" }); }}>{t("Jen komentář", "Just a comment")}</button>}
-          {onAsk && <button type="button" className="link" title={t("Poslat vlákno agentovi", "Send the thread to the agent")} onClick={() => { setMenu(false); onAsk(a, reply.trim() || null); }}><Ico name="sparkle" /> {t("Poslat agentovi", "Send to the agent")}</button>}
         </div>
       )}
       {onObject(a) && <div className={`bk-quote bk-objname bk-card-obj${orphan ? " bk-gone" : ""}`} title={orphan ? t("Objekt už v sekci není", "The object is no longer in the section") : objectName(a.target, uiLang)}>{objectName(a.target, uiLang)}</div>}
       {quote && <div className={`bk-quote${orphan ? " bk-gone" : ""}`} title={orphan ? t("Text, ke kterému se vztahuje, už na stránce není", "Its text is no longer on the page") : undefined}>„{quote.length > 140 ? `${quote.slice(0, 140)}…` : quote}“</div>}
+      {a.area?.rects?.length > 0 && a.area.src && <AreaPicker src={a.area.src} rects={a.area.rects} />}
       {a.kind === "suggestion" && <div className="bk-sugg"><del>{quote}</del> <ins>{a.replacement}</ins></div>}
       {msgs.map((m) => (
         <div key={m.id} className={`bk-msg${m.agent ? " bk-agent" : ""}`}>
@@ -427,6 +466,7 @@ function Card({ a, dir, labels, top, active, setActive, onAsk, orphan = false, m
           <div className="bk-card-actions">
             <span className="grow" />
             {reply.trim() && <button type="button" onClick={send}>{t("Odpovědět", "Reply")}</button>}
+            {onAsk && isOpen(a) && <button type="button" className={a.kind === "suggestion" ? undefined : "primary"} title={t("Pošle komentář s citovaným místem a vláknem agentovi do chatu; napsaná odpověď jde s ním", "Sends the comment with the quoted place and the thread to the agent in the chat; a reply you typed goes along")} onClick={toAgent}><Ico name="sparkle" /> {t("Předat agentovi", "Pass to the agent")}</button>}
             {a.kind !== "suggestion" && (isOpen(a)
               ? <button type="button" className="bk-resolve" onClick={() => set({ status: "resolved" })}><Ico name="check" /> {t("Vyřešit", "Resolve")}</button>
               : <button type="button" onClick={() => set({ status: "open" })}>{t("Znovu otevřít", "Reopen")}</button>)}

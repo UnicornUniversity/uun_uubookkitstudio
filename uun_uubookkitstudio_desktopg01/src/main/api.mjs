@@ -58,7 +58,7 @@ import { listProjects, createProject, linkedBook, projectsRoot, setProjectOrder,
  * auth: { status(), login(), logout(), tokenFor(uri, { interactive }), peekToken?(uri), cancel?(), reopen?(), photo?() } (plus4uAuth of the core).
  * emit(channel, payload) sends an event to the window.
  */
-export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = () => ({}), root = projectsRoot(), clientFor = null, pickFiles = async () => [], pickImage = async () => null, pickRulesFile = async () => null, saveFile = async () => null, userDataDir = null, safeStorage = null, openPath = async () => "", openUrl = () => false, pageShot = async () => null, pageView = null, imagePalette = async () => [], coursesRoot = null, trash = null, onAgents = () => {}, agentList = listAgents, limits = readLimits, agents = null }) {
+export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = () => ({}), root = projectsRoot(), clientFor = null, pickFiles = async () => [], pickImage = async () => null, pickRulesFile = async () => null, saveFile = async () => null, userDataDir = null, safeStorage = null, openPath = async () => "", openUrl = () => false, pageShot = async () => null, pageView = null, imagePalette = async () => [], imaging = null, coursesRoot = null, trash = null, onAgents = () => {}, agentList = listAgents, limits = readLimits, agents = null }) {
   const tokenOf = async (baseUri) => {
     // no token for this book yet: the sign-in may open the browser; the window shows a strip meanwhile
     const signing = !(await auth.peekToken?.(baseUri).catch(() => null));
@@ -114,6 +114,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     save: async (dir, { buf, mime }) => `assets/${await saveAssetBuf(dir, buf, mime)}`,
     getModel: async () => (await readSettings()).imageGen?.model || process.env.STUDIO_IMAGE_MODEL || imageGen.DEFAULT_MODEL,
     getQuality: async () => (await readSettings()).imageGen?.quality || "",
+    imaging, // pixels of pictures (Electron): a part of a picture made again (image_edit_area)
     isEnabled: async () => Boolean((await readSettings()).imageGen?.enabled),
     get settingsHint() { return L("uuBookKit Studio > Vložit obrázek > Nastavení generování", "uuBookKit Studio > Insert a picture > Generation settings"); },
   }) : null;

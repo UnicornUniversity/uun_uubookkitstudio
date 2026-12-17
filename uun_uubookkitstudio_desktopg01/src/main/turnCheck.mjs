@@ -169,13 +169,13 @@ export function rulesReviewPrompt(changed) {
     "[Check of the app — the rules of the book. Before you finish, go through what you changed in this request rule by rule (the rules of all books and of this book in your instructions; rules_get gives them).]",
     "The sections you changed:",
     ...changed.map((p) => `- page ${p.page} "${p.name}": ${p.sections.join(", ")}`),
-    "Read each of them (section_get) and check every rule that concerns its content: the components and boxes for definitions, warnings, examples and exercises, the order of the parts of the page, pictures with their numbered caption, origin and the reference by number in the text, the language and style rules. Fix only what breaks a rule, with the book-studio tools; change nothing that keeps them and nothing the author did not ask for. Where you broke a rule because its wording is unclear, make it more exact with rules_update. Then say in one sentence what you fixed (with the ids of the rules), or that the changes keep the rules.",
+    "Read each of them (section_get) and check every rule that concerns its content: the components and boxes for definitions, warnings, examples and exercises, the order of the parts of the page, pictures with their numbered caption, origin and the reference by number in the text, the language and style rules. Fix only what breaks a rule, with the book-studio tools; change nothing that keeps them and nothing the author did not ask for. A result of yours that breaks a rule is fixed, never taken out: correct the wrong place and check it again, round by round, another way when one fails twice (FIX WHAT A CHECK FINDS in your instructions). Where you broke a rule because its wording is unclear, make it more exact with rules_update. Then say in one sentence what you fixed (with the ids of the rules), or that the changes keep the rules.",
   ].join("\n");
 }
 
 /** The message to the agent: what to fix now, in this request. */
 export function findingsPrompt(f) {
-  const out = ["[Check of the app — the pages you changed in this request, against the rest of the book. Fix this now with the book-studio tools before you finish.]"];
+  const out = ["[Check of the app — the pages you changed in this request, against the rest of the book. Fix this now with the book-studio tools before you finish: correct what is found, never take your work out instead.]"];
   if (f.style.length) {
     out.push("", "Looks other than the rest of the book (style_usage shows how the book writes it):");
     for (const s of f.style) out.push(`- page ${s.page} "${s.name}", section ${s.section}: ${s.lines.join("; ")}`);

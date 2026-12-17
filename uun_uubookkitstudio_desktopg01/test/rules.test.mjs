@@ -83,3 +83,12 @@ test("rules mode: the agent only reads the guide and answers with a course-rules
   assert.match(p, /```course-rules/);
   assert.match(p, /RULES FOR ALL BOOKS[^\n]*\n<global-rules>[\s\S]*G-001 Česky/);
 });
+
+test("the agent fixes what a check finds instead of taking its work out (whole instructions and the brief of a resumed conversation)", async () => {
+  const { bookAgentPrompt, bookAgentBrief } = await import("../src/main/agentPrompt.mjs");
+  for (const p of [bookAgentPrompt({ bookName: "K" }), bookAgentBrief({ bookName: "K" })]) {
+    assert.match(p, /FIX WHAT A CHECK FINDS, DO NOT GIVE UP/);
+    assert.match(p, /image_edit_area/);
+  }
+  assert.doesNotMatch(bookAgentPrompt({ bookName: "K", rulesOnly: true }), /DO NOT GIVE UP/);
+});

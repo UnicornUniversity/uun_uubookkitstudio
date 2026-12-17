@@ -36,7 +36,7 @@ const fail = (t) => ({ content: [{ type: "text", text: t }], isError: true });
 const lsi = (v, lang) => (v && typeof v === "object" ? v[lang] ?? Object.values(v).find(Boolean) ?? "" : v ?? "");
 
 /** Tools that change the book: taken away in Plan mode (reading and the rules stay). */
-export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_set", "page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "image_insert", "source_figure_insert", "coverage_set", "logo_set", "book_theme_set", "book_style_from", "fact_record", "fact_remove"];
+export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_set", "page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "image_insert", "image_edit_area", "source_figure_insert", "coverage_set", "logo_set", "book_theme_set", "book_style_from", "fact_record", "fact_remove"];
 export const writeToolNames = () => WRITE_TOOLS.map((t) => `mcp__${SERVER}__${t}`);
 export const RULE_WRITE_TOOLS = ["rules_add", "rules_update", "style_rule_set"].map((t) => `mcp__${SERVER}__${t}`);
 
@@ -349,6 +349,30 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       } else next = `${before}${tag}`;
       return done(await mutate("updateSection", pg, code, next), { page: pg, code, picture: name });
     })),
+    ...(images?.canEdit ? [
+      tool("image_edit_area", "Change only a PART of a picture of the book with the image model (when the author marks an area of a picture, or a picture is right except for one place: a cable, a device, a label). The marked `areas` are made again as `prompt` says, everything else stays as it was, pixel for pixel, so the rest of a good picture is never lost. Prefer it to generating the whole picture again. `picture` = the src of the picture as it is in the section (or assets/… of the project); `areas` = rectangles in fractions of the picture's width and height from its top left ({ x, y, w, h }, 0–1; at most 4), taken from the area the author marked or from looking at the picture; make an area a little larger than the thing to change. `prompt` = what the areas must show (concrete: what is there, how it is connected, where it leads). The new picture replaces the old one wherever it is on the page (or only in section `code`); its alt and caption stay. Look at the result before you report it.", {
+        page, code: section.optional(), picture: z.string(), areas: z.array(z.object({ x: z.number(), y: z.number(), w: z.number(), h: z.number() })).min(1).max(4), prompt: z.string(),
+      }, guard(async ({ page: pg, code, picture, areas, prompt }) => {
+        const { model } = await pageOf(pg);
+        const base = await modelPicture(picture);
+        const r = await images.edit(dir, { base, areas, prompt, name: base.name.replace(/\.[^.]*$/, "") });
+        if (!r.file) return fail(r.message ?? "The picture was not changed.");
+        const name = path.basename(r.file);
+        const src = /^assets\//.test(picture.trim()) ? assetUrl(dir, path.basename(picture.trim())) : picture.trim();
+        const next = assetUrl(dir, name);
+        const keys = Object.keys(model.section).filter((k) => k.startsWith(`${pg}/`) && (!code || k === `${pg}/${code}`));
+        const changed = [];
+        let last = null;
+        for (const k of keys) {
+          const content = model.section[k].content ?? "";
+          if (!content.includes(src)) continue;
+          last = await mutate("updateSection", pg, k.slice(pg.length + 1), content.split(src).join(next));
+          changed.push(k.slice(pg.length + 1));
+        }
+        if (!changed.length) return text({ ok: true, picture: `assets/${name}`, note: `The picture is made (assets/${name}) but ${src} is in no section of the page${code ? ` ${code}` : ""}: put it in with image_insert file or section_update.` });
+        return done(last, { page: pg, sections: changed, picture: `assets/${name}`, reused: Boolean(r.reused) });
+      })),
+    ] : []),
     ...(pictures ? [
       tool("pictures_find", "The pictures of a page elsewhere, to take one into the book: a web page (e.g. the product page of a device), a page of a uuBookKit book (…/book/page?code=…) or a uuManagementKit document (…?oid=…, its page with pageOid), read with the author's sign-in. → the addresses of its pictures (src) with their alt texts (and width/height when the page gives them), in the order of the page; the first ones of a web page are often its main picture (meta). Then picture_download the one you want and look at it, or give its address to image_insert url.", { url: z.string().describe("the address of the page") },
         guard(async ({ url }) => text(await pictures.find(url)))),

@@ -147,3 +147,30 @@ test("annotations: the agent marks a page checked (page_checked); the mark recor
     assert.notEqual(d.agentChecked[page].fingerprint, pageFingerprint(await readModel(dir), page));
   } finally { await done(); }
 });
+
+test("a part of a picture: the areas marked on a comment go with it; image_edit_area puts the new picture in place of the old one", async () => {
+  const { dir, ann, changes, page, section, done } = await setup();
+  try {
+    const { mkdir, writeFile } = await import("node:fs/promises");
+    const { assetUrl } = await import("../src/main/bookAssets.mjs");
+    await mkdir(path.join(dir, "assets"), { recursive: true });
+    await writeFile(path.join(dir, "assets", "old.png"), Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"));
+    const old = assetUrl(dir, "old.png");
+    const body = `<uu5string/><UU5.Bricks.Lsi><UU5.Bricks.Lsi.Item language="cs"><Uu5ImagingBricks.Image src=\\"${old}\\" alt=\\"Sestava\\"/></UU5.Bricks.Lsi.Item></UU5.Bricks.Lsi>`;
+    await changes.mutate(dir, "updateSection", page, section, body.replaceAll('\\"', '"'));
+    const a = await ann.add(dir, { kind: "comment", page, section, lang: "cs", target: { type: "image", n: 1 }, area: { src: old, rects: [{ x: 0.6, y: -0.1, w: 0.5, h: 0.4 }] }, body: "Kabel do switche" });
+    assert.deepEqual(a.area.rects, [{ x: 0.6, y: 0, w: 0.4, h: 0.4 }]);
+    const asked = [];
+    const images = { canEdit: true, edit: async (d, x) => { asked.push(x); await writeFile(path.join(d, "assets", "new.png"), x.base.buf); return { file: "assets/new.png" }; } };
+    const { tools } = createBookTools({ dir, lang: () => "cs", mutate: (op, ...args) => changes.mutate(dir, op, ...args), annotations: ann, images });
+    const r = JSON.parse((await tools.find((x) => x.name === "image_edit_area").handler({ page, picture: old, areas: a.area.rects, prompt: "a cable" })).content[0].text);
+    assert.deepEqual([r.picture, r.sections], ["assets/new.png", [section]]);
+    assert.equal(asked[0].base.mime, "image/png");
+    const m = await readModel(dir);
+    assert.ok(m.section[`${page}/${section}`].content.includes(assetUrl(dir, "new.png")));
+    assert.ok(!m.section[`${page}/${section}`].content.includes(old));
+    // without the pixels of the app the tool is not offered
+    assert.equal(createBookTools({ dir, lang: () => "cs", mutate: () => {}, images: { generate: async () => ({}) } }).tools.some((x) => x.name === "image_edit_area"), false);
+    await settle();
+  } finally { await done(); }
+});

@@ -13,6 +13,7 @@ import { annotationSchema } from "./bookModel/schemas.mjs";
 import { readModel } from "./bookStore.mjs";
 import { projectUu5, reanchor, makeAnchor, sentenceAround, fingerprint, locate } from "../renderer/src/anchors.js";
 import { sectionObjects, findObject, targetOf, objectName } from "../renderer/src/sectionObjects.js";
+import { normalizeAreas } from "@uun/uustudio-core/imageGen";
 
 export const ANNOTATIONS_FILE = "annotations.json";
 /** The colours of highlights: highlighters with no meaning of their own (the reviewer picks any; what it is about is in the comment). */
@@ -113,6 +114,7 @@ export function createAnnotations({ onChanged = () => {}, whoAmI = async () => (
         const at = now();
         const a = check({
           id: newId(), kind: input.kind ?? "comment", page: input.page, section: input.section, lang: input.lang ?? null, anchor, ...(target ? { target } : {}),
+          ...(target?.type === "image" && input.area?.rects?.length ? { area: { src: typeof input.area.src === "string" ? input.area.src : null, rects: normalizeAreas(input.area.rects) } } : {}),
           color: input.color ?? (input.kind === "highlight" ? "yellow" : null), label: input.label ?? null, replacement: input.replacement ?? null,
           thread: input.body ? [{ id: newId(), author: me.uuIdentity, authorName: input.agent ? "Agent" : me.name, agent: Boolean(input.agent), body: String(input.body), at }] : [],
           status: "open", visibility: input.visibility ?? "team", createdAt: at, updatedAt: at,

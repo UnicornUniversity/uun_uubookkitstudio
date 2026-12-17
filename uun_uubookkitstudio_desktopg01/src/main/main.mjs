@@ -122,6 +122,17 @@ app.whenReady().then(async () => {
     pageView: (dir, page, opts) => capturePageView(BrowserWindow, { origin: ORIGIN, preload: path.join(import.meta.dirname, "preload.cjs"), dir, page, ...opts }),
     // the colours of a model logo (PNG, JPG, WebP: SVG has none to read here)
     imagePalette: async (buf, ext, opts) => { if (ext === "svg") return []; const img = nativeImage.createFromBuffer(buf); if (img.isEmpty()) return []; return paletteOf(img.resize({ width: 64 }).toBitmap(), opts); },
+    // the pixels of a picture (BGRA) and back to PNG: a part of a picture made again by the image model (image_edit_area)
+    imaging: {
+      decode: async (buf, size) => {
+        let img = nativeImage.createFromBuffer(buf);
+        if (img.isEmpty()) throw new Error("The picture cannot be read.");
+        if (size) { const s = img.getSize(); if (s.width !== size.width || s.height !== size.height) img = img.resize({ width: size.width, height: size.height, quality: "best" }); }
+        const { width, height } = img.getSize();
+        return { width, height, data: img.toBitmap() };
+      },
+      encode: async ({ width, height, data }) => nativeImage.createFromBitmap(data, { width, height }).toPNG(),
+    },
     openPath: (p) => shell.openPath(p),
     openUrl: (u) => { if (/^https:\/\//.test(u)) { shell.openExternal(u); return true; } return false; },
     onAgents: (r) => { const ok = Boolean(r?.any); win?.webContents.send("agent:availability", r); if (ok !== agentsOk) { agentsOk = ok; rebuildMenu().catch(() => {}); } },
