@@ -56,6 +56,9 @@ export function pageFingerprint(model, page) {
   return fingerprint((model.page[page]?.sectionOrderList ?? []).map((c) => sectionText(model.section[`${page}/${c}`]?.content ?? "", lang)).join("\n"));
 }
 
+/** The state of a review mark (of an author or the agent) against the page now: "checked", "changed" (the text changed since) or null. */
+export const markState = (mark, fp) => (!mark ? null : !mark.fingerprint || mark.fingerprint === fp ? "checked" : "changed");
+
 /**
  * The annotations of a book; every change is written at once and announced by `onChanged({ dir, pages })`.
  * `whoAmI()` → { name, uuIdentity } of the author.

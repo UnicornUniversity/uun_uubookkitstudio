@@ -7,7 +7,7 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "uu5g05";
 import { call, lsiText } from "./api.js";
 import { Ico, useToast } from "@uun/uustudio-ui/ui.jsx";
 import { t, plural } from "@uun/uustudio-ui/i18n.js";
-import { Shown, Paper, pageFingerprint, pageInBookKit, PageLink } from "./PageView.jsx";
+import { Shown, Paper, pageInBookKit, PageLink } from "./PageView.jsx";
 import { hasText } from "./textBlocks.js";
 import { BookRefsScope } from "./BookRefsUi.jsx";
 import { ReviewLayer, isOpen } from "./Review.jsx";
@@ -19,10 +19,10 @@ const placeKey = (dir) => `bkstudio.readAt:${dir}`;
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* per viewer */ } };
 
-function Progress({ ok, all, open = 0, small }) {
+function Progress({ ok, all, changed = 0, open = 0, small }) {
   if (!all) return null;
   return (
-    <span className={`cp-prog${small ? " small" : ""}`} title={t(`Zrevidováno ${ok} z ${all}`, `Reviewed ${ok} of ${all}`)}>
+    <span className={`cp-prog${small ? " small" : ""}`} title={t(`Zrevidováno ${ok} z ${all}${changed ? `, ${changed} změněno po revizi` : ""}`, `Reviewed ${ok} of ${all}${changed ? `, ${changed} changed after review` : ""}`)}>
       <i style={{ "--p": `${(100 * ok) / all}%` }} /><span>{ok}/{all}</span>{open > 0 && <b className="cp-nc">💬 {open}</b>}
     </span>
   );
@@ -58,13 +58,16 @@ export default function BookReader({ dir, book, lang, languages = [], onLang, st
   const marked = Boolean(code) && marks.some((m) => m.code === code);
   const toggleMark = () => { if (code) setMarks(marked ? marks.filter((m) => m.code !== code) : [...marks, { code, at: new Date().toISOString() }]); };
   const reviewed = code ? review?.reviewed?.[code] : null;
-  const fresh = Boolean(reviewed && data && reviewed.fingerprint === pageFingerprint(data.sections, lang));
+  // the mark as the main process counts it (the text in the primary language): "checked", or "changed" when the page changed since
+  const rvOf = (c) => (review?.state ? review.state(c) : review?.reviewed?.[c] ? "checked" : null);
+  const fresh = Boolean(code && rvOf(code) === "checked");
   const notes = useNotes(dir); // the comments for the agent (a comment on the whole page here, as on the lesson in uuCourseKit Studio)
   const markReviewed = async (ok) => { try { await call("annotations:reviewed", dir, code, ok); } catch (e) { toast(e.message, { err: true }); } };
   const okAndNext = async () => { if (!code) return; if (!fresh) await markReviewed(true); go(1); };
   const nameOf = (p) => lsiText(p?.name, lang) || lsiText(p?.name, fallback) || p?.code;
   const openOf = (c) => (review?.items ?? []).filter((a) => a.page === c && isOpen(a)).length;
-  const doneOf = (list) => list.filter((p) => review?.reviewed?.[p.code]).length;
+  const doneOf = (list) => list.filter((p) => rvOf(p.code) === "checked").length;
+  const changedOf = (list) => list.filter((p) => rvOf(p.code) === "changed").length;
   const openAll = (review?.items ?? []).filter(isOpen).length;
 
   // the chapters: a page without indent and the pages under it
@@ -104,11 +107,12 @@ export default function BookReader({ dir, book, lang, languages = [], onLang, st
     </nav>
   );
   const PageTile = ({ p }) => (
-    <button type="button" className={`br-item${review?.reviewed?.[p.code] && mode === "review" ? " done" : ""}`} onClick={() => setCode(p.code)}>
+    <button type="button" className={`br-item${mode === "review" && rvOf(p.code) ? (rvOf(p.code) === "checked" ? " done" : " changed") : ""}`} onClick={() => setCode(p.code)}>
       <span className="grow">{nameOf(p)}</span>
       {marks.some((m) => m.code === p.code) && <span className="br-mk" title={t("Záložka", "Bookmark")}><BookmarkIco on /></span>}
       {mode === "review" && openOf(p.code) > 0 && <b className="cp-nc">💬 {openOf(p.code)}</b>}
-      {mode === "review" && review?.reviewed?.[p.code] && <span className="br-ok" title={t("Zrevidováno", "Reviewed")}>✓</span>}
+      {mode === "review" && rvOf(p.code) === "checked" && <span className="br-ok" title={t("Zrevidováno", "Reviewed")}>✓</span>}
+      {mode === "review" && rvOf(p.code) === "changed" && <span className="br-ok changed" title={t("Změněno po revizi: projděte znovu", "Changed after review: check again")}>⚠</span>}
     </button>
   );
 
@@ -117,7 +121,7 @@ export default function BookReader({ dir, book, lang, languages = [], onLang, st
     <section id="bookreader" className={`mode-${mode}`} aria-label={mode === "review" ? t("Revize knihy", "Book review") : t("Náhled knihy", "Book preview")}>
       {/* as uuCourseKit Studio: the whole window, the controls float in the top right corner */}
       <div id="fsctl">
-        <span className="cp-total" title={t("Zrevidované stránky knihy", "Reviewed pages of the book")}><Progress ok={doneOf(pages)} all={pages.length} open={openAll} /></span>
+        <span className="cp-total" title={t("Zrevidované stránky knihy", "Reviewed pages of the book")}><Progress ok={doneOf(pages)} all={pages.length} changed={changedOf(pages)} open={openAll} /></span>
         {languages.length > 1 && <select className="cp-lang" value={lang} onChange={(e) => onLang(e.target.value)} aria-label={t("Jazyk", "Language")}>{languages.map((l) => <option key={l} value={l}>{l.toUpperCase()}</option>)}</select>}
         {code && <button id="fsmark" type="button" className={`fsbtn${marked ? " on" : ""}`} aria-pressed={marked} aria-label={marked ? t("Odebrat záložku", "Remove the bookmark") : t("Přidat záložku", "Add a bookmark")} data-tip={marked ? t("Odebrat záložku (B)", "Remove the bookmark (B)") : t("Přidat záložku (B)", "Add a bookmark (B)")} onClick={toggleMark}><BookmarkIco on={marked} /></button>}
         {mode !== "review" && bookKitUrl && <button id="fsbookkit" type="button" className="fsbtn" aria-label={t("Otevřít stránku v uuBookKit", "Open the page in uuBookKit")} data-tip={t("Otevřít stránku v uuBookKit", "Open the page in uuBookKit")} onClick={() => call("help:openUrl", bookKitUrl).catch(() => {})}><Ico name="open" /></button>}
@@ -144,7 +148,7 @@ export default function BookReader({ dir, book, lang, languages = [], onLang, st
               const all = [ch.head, ...ch.pages];
               return (
                 <section key={ch.head.code} className="cp-block">
-                  <h3><button type="button" className="link" onClick={() => setCode(ch.head.code)}>{nameOf(ch.head)}</button>{ch.pages.length > 0 && <small className="mute">{plural(ch.pages.length, ["stránka", "stránky", "stránek"], ["page", "pages"])}</small>}{mode === "review" && <Progress ok={doneOf(all)} all={all.length} small />}</h3>
+                  <h3><button type="button" className="link" onClick={() => setCode(ch.head.code)}>{nameOf(ch.head)}</button>{ch.pages.length > 0 && <small className="mute">{plural(ch.pages.length, ["stránka", "stránky", "stránek"], ["page", "pages"])}</small>}{mode === "review" && <Progress ok={doneOf(all)} all={all.length} changed={changedOf(all)} small />}</h3>
                   {ch.pages.length > 0 && <div className="br-list">{ch.pages.map((p) => <PageTile key={p.code} p={p} />)}</div>}
                 </section>
               );

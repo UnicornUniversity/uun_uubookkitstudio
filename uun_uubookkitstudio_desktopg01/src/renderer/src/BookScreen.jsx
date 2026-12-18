@@ -233,16 +233,18 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     call("annotations:update", dir, a.id, { sentAt: new Date().toISOString() }).catch(() => {}); // not offered in the chat chip again
   } : null;
   // "Předat agentovi všechny otevřené" in the review (as in uuCourseKit Studio): the agent resolves them and replies in their threads
-  // the review state of the pages (by an author, by the agent; "changed" since the check) for the Review: again when they change
+  // the review state of the pages (by an author, by the agent; "changed" since the check), for the tree, the preview and the Review:
+  // again when they change (a page edited after its review shows ⚠ "changed after review", as an item in uuCourseKit Studio)
   const [pageStates, setPageStates] = useState({});
   useEffect(() => {
-    if (view !== "review") return undefined;
     let live = true;
     const load = () => call("annotations:pageStates", dir).then((s) => { if (live) setPageStates(s); }, () => {});
     load();
     const off1 = on("annotations:changed", (e) => { if (e?.dir === dir) load(); }), off2 = on("book:changed", (e) => { if (e?.dir === dir) load(); });
     return () => { live = false; off1?.(); off2?.(); };
-  }, [dir, view]);
+  }, [dir]);
+  /** The review mark of a page by an author: "checked", "changed" (edited since the mark) or null. */
+  const rvOf = (c) => (pageStates[c] ? pageStates[c].author : ann.reviewed?.[c] ? "checked" : null);
   const askAll = hasAgent && rights.agent ? (items) => {
     if (!items.length) return;
     openChat();
@@ -268,7 +270,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
   };
   /** The language review of many pages: the agent in the chat, page by page, suggestions only. */
   const bookReview = (scope) => {
-    const list = (book?.pages ?? []).filter((p) => scope === "all" || !ann.reviewed?.[p.code]).filter((p) => p.sections > 0);
+    const list = (book?.pages ?? []).filter((p) => scope === "all" || rvOf(p.code) !== "checked").filter((p) => p.sections > 0);
     if (!list.length) return;
     openChat();
     setSendReq({ n: Date.now(), text: `Do a language review of ${list.length} pages of the book, one page at a time, in this order: ${list.map((p) => `${p.code} „${lsiText(p.name, lang) || p.code}“`).join(", ")}. For each page: page_get (text: true), then one annotation_add (kind suggestion, quote = the exact wrong text, replacement = the corrected text, body = a short reason in the author's language) per finding: spelling, grammar, punctuation, style, terminology (glossary_get) and consistency with the rules of the book. Do NOT change the sections. Skip findings that are already open suggestions (annotations_list). When a page is done (also with no findings) call page_checked (page, check language). After every page say in one line how many suggestions it got; at the end give the totals and the pages with the most findings.`, display: t(`Jazyková kontrola knihy (${list.length} stránek)`, `Language review of the book (${list.length} pages)`) });
@@ -302,7 +304,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
   const recordFacts = () => { const list = bookPages(); if (!list.length) return; openChat(); setSendReq({ n: Date.now(), text: factsRecordRequest(list), display: t(`Zapsat fakta knihy (${list.length} stránek)`, `Record the facts of the book (${list.length} pages)`) }); };
   const fixFacts = (conflicts) => { openChat(); setSendReq({ n: Date.now(), text: factsFixRequest(conflicts, Object.fromEntries((book?.pages ?? []).map((p) => [p.code, lsiText(p.name, lang) || p.code]))), display: t(`Sjednotit rozporná fakta (${conflicts.length})`, `Settle contradicting facts (${conflicts.length})`) }); };
   const bookPages = () => (book?.pages ?? []).filter((p) => p.sections > 0).map((p) => ({ code: p.code, name: lsiText(p.name, lang) || p.code }));
-  const review = { items: ann.items, labels: ann.labels, reviewed: ann.reviewed, focus, onAsk: askAgent, onLanguageReview: languageReview, onCitationCheck: pageCitationCheck, onFactCheck: (code, name) => factCheck([{ code, name }]), onPersonaCheck: (code, name) => personaCheck([{ code, name }]), persona: personas.list.find((p) => p.id === personas.active)?.name ?? null, wide, onWide: setWide };
+  const review = { items: ann.items, labels: ann.labels, reviewed: ann.reviewed, state: rvOf, focus, onAsk: askAgent, onLanguageReview: languageReview, onCitationCheck: pageCitationCheck, onFactCheck: (code, name) => factCheck([{ code, name }]), onPersonaCheck: (code, name) => personaCheck([{ code, name }]), persona: personas.list.find((p) => p.id === personas.active)?.name ?? null, wide, onWide: setWide };
 
   // ---- the layout of uuCourseKit Studio: the switcher in the header, the structure pinned or folded to a rail, the views as tabs
   const views = [
@@ -341,11 +343,12 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     for (let k = j - 1, d = ps[j].indent; k >= 0 && d > 0; k--) if (ps[k].indent < d) { out.unshift(ps[k]); d = ps[k].indent; }
     return out;
   })();
-  const reviewedCount = (book?.pages ?? []).filter((p) => ann.reviewed?.[p.code]).length;
-  /** Continue the review: the preview in review mode at the first page not reviewed, from the open one on. */
+  const reviewedCount = (book?.pages ?? []).filter((p) => rvOf(p.code) === "checked").length;
+  const changedCount = (book?.pages ?? []).filter((p) => rvOf(p.code) === "changed").length;
+  /** Continue the review: the preview in review mode at the first page not reviewed (or changed since), from the open one on. */
   const resumeReview = () => {
     const ps = book?.pages ?? [], from = Math.max(0, ps.findIndex((p) => p.code === current));
-    const next = [...ps.slice(from), ...ps.slice(0, from)].find((p) => !ann.reviewed?.[p.code]);
+    const next = [...ps.slice(from), ...ps.slice(0, from)].find((p) => rvOf(p.code) !== "checked");
     try { localStorage.setItem("bkstudio.readMode", "review"); } catch { /* per viewer */ }
     setReading({ start: next?.code ?? null, n: Date.now() });
   };
@@ -368,7 +371,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
             <span className="ct-tw"><Ico name="eye" /></span>
             <span className="ct-label">{reviewedCount === 0 ? t("Začít revizi", "Start review") : reviewedCount === book.pages.length ? t("Revize hotová", "Review done") : t("Pokračovat v revizi", "Continue review")}</span>
             <span className="ct-rvbar" aria-hidden="true"><i style={{ width: `${book.pages.length ? (100 * reviewedCount) / book.pages.length : 0}%` }} /></span>
-            <span className="ct-n">{reviewedCount}/{book.pages.length}</span>
+            <span className="ct-n" title={changedCount ? t(`Zrevidováno ${reviewedCount} z ${book.pages.length}, ${changedCount} změněno po revizi`, `Reviewed ${reviewedCount} of ${book.pages.length}, ${changedCount} changed after review`) : undefined}>{changedCount > 0 && <b className="ct-rvw">⚠</b>}{reviewedCount}/{book.pages.length}</span>
           </button>
         )}
         {!book ? <p className="mute" style={{ padding: "4px 10px" }}>{t("Načítám…", "Loading…")}</p> : !pulled ? <p className="mute" style={{ padding: "4px 10px" }}>{t("Strom se zobrazí po stažení knihy.", "The tree appears once the book is downloaded.")}</p> : shownPages.map(([p, j]) => (
@@ -395,7 +398,8 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
             {!p.visible && <Ico name="hidden" />}
             {Object.keys(notes).some((k) => k === `page/${p.code}` || k.startsWith(`section/${p.code}/`)) && <span className="ct-note" title={t("Má komentář pro agenta (pošle se s příští zprávou)", "Has a comment for the agent (sent with the next message)")}><Ico name="comment" /></span>}
             {cons?.pages?.[p.code] && <span className="ct-cons" title={t(`Nejednotné s knihou: ${pageIssueText(cons.pages[p.code])} (Revize → Konzistence)`, `Inconsistent with the book: ${pageIssueText(cons.pages[p.code])} (Review → Consistency)`)}><Ico name="layers" /></span>}
-            {ann.reviewed?.[p.code] && <span className="ct-reviewed" title={t("Zrevidováno", "Reviewed")}><Ico name="check" /></span>}
+            {rvOf(p.code) === "checked" && <span className="ct-reviewed" title={t("Zrevidováno", "Reviewed")}><Ico name="check" /></span>}
+            {rvOf(p.code) === "changed" && <span className="ct-rv changed" title={t("Změněno po revizi: projděte znovu", "Changed after review: check again")}>⚠</span>}
             {openByPage[p.code] ? <span className="ct-ann" title={t(`Otevřené komentáře: ${openByPage[p.code]}`, `Open comments: ${openByPage[p.code]}`)}>{openByPage[p.code]}</span> : <span className="ct-n">{p.sections}</span>}
           </button>
         ))}
@@ -434,7 +438,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     if (!book) return <div className="cs-loading" role="status"><span className="cs-spin" aria-hidden="true" /><span>{t("Otevírám knihu…", "Opening the book…")}</span></div>;
     if (!pulled && view !== "sources") return <div className="cv-card">{t("Kniha zatím není stažená. Přihlaste se do Plus4U a stáhněte ji tlačítkem „Stáhnout knihu“. Uloží se do počítače a můžete s ní pracovat offline.", "The book isn’t downloaded yet. Sign in to Plus4U and download it with the “Download book” button. It’s saved to your computer and you can work with it offline.")}</div>;
     switch (view) {
-      case "overview": return <BookOverview dir={dir} book={book} lang={lang} ann={ann} onOpenPage={openPage} onOpenView={setView} />;
+      case "overview": return <BookOverview dir={dir} book={book} lang={lang} ann={ann} reviewOf={rvOf} onOpenPage={openPage} onOpenView={setView} />;
       case "structure": return <BookStructureView book={book} lang={lang} mutate={rights.edit ? mutate : null} onOpenPage={openPage} issues={cons?.pages ?? null} />;
       case "about": return <div className="graphics-view"><BookAbout book={book} lang={lang} mutate={rights.edit ? mutate : null} /></div>;
       case "graphics": return <BookGraphics dir={dir} book={book} lang={lang} page={current} onOpenPage={openPage} onAsk={ask} onLookFromBooks={hasAgent && rights.agent ? () => { setReading(null); setRulesScope({ scope: null, look: true, n: Date.now() }); setView("rules"); } : null} canPublish={rights.publish} mutate={rights.edit ? mutate : null} />;

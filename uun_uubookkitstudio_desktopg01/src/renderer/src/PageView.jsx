@@ -104,7 +104,8 @@ export default function PageView({ dir, code, lang, book, mutate, review = null,
   };
 
   const reviewed = review?.reviewed?.[code];
-  const fresh = reviewed && reviewed.fingerprint === pageFingerprint(sections, lang);
+  // the mark as the main process counts it (the text in the primary language): stale once the page changed since the review
+  const fresh = reviewed && (review.state ? review.state(code) === "checked" : reviewed.fingerprint === pageFingerprint(sections, lang));
   const pageName = lsiText(page.name, lang) || page.code;
   const bookKitUrl = pageInBookKit(book, data.meta, code);
 

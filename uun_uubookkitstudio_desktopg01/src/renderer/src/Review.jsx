@@ -619,7 +619,7 @@ export function ReviewPanel({ ann, pages, lang, onOpen, states = {}, onAskAll = 
       <div className="bk-bookrev">
         <Ico name="sparkle" />
         <span className="grow">{t("Agent projde stránky jednu po druhé (pravopis, gramatika, styl, terminologie podle pravidel knihy) a nálezy zapíše jako návrhy úprav. Mezitím můžete dál pracovat.", "The agent goes through the pages one by one (spelling, grammar, style, terminology by the rules of the book) and writes the findings as suggested edits. You can keep working meanwhile.")}</span>
-        <button type="button" className="secondary" onClick={() => onBookReview("unreviewed")} disabled={reviewed >= pages.length}>{t(`Nezrevidované (${pages.length - reviewed})`, `Not reviewed (${pages.length - reviewed})`)}</button>
+        <button type="button" className="secondary" onClick={() => onBookReview("unreviewed")} disabled={reviewed - authorChanged >= pages.length}>{t(`Nezrevidované (${pages.length - reviewed + authorChanged})`, `Not reviewed (${pages.length - reviewed + authorChanged})`)}</button>
         <button type="button" className="secondary" onClick={() => onBookReview("all")}>{t(`Všechny stránky (${pages.length})`, `All pages (${pages.length})`)}</button>
       </div>
     ),

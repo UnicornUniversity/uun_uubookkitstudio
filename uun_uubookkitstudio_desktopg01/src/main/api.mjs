@@ -34,7 +34,7 @@ import { copyToBook } from "./sync/copyToBook.mjs";
 import { readTranslations, recordTranslation, remapTranslations, readGlossary, setGlossaryTerm } from "./translations.mjs";
 import { coverage, sectionLangLines, sectionStatus } from "../renderer/src/translation.js";
 import { createBookChanges } from "./bookChanges.mjs";
-import { createAnnotations, pageFingerprint } from "./annotations.mjs";
+import { createAnnotations, pageFingerprint, markState } from "./annotations.mjs";
 import { replaceAnchored } from "../renderer/src/anchors.js";
 import { bookImage } from "./bookImages.mjs";
 import { bookRefs, captionWithoutCode } from "../renderer/src/bookRefs.js";
@@ -1035,8 +1035,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       const out = {};
       for (const code of Object.keys(model.page)) {
         const fp = pageFingerprint(model, code), rv = d.reviewed?.[code], ag = d.agentChecked?.[code];
-        const state = (m) => (!m ? null : !m.fingerprint || m.fingerprint === fp ? "checked" : "changed");
-        out[code] = { author: state(rv), agent: state(ag), agentAt: ag?.at ?? null, checks: ag?.checks ?? {} };
+        out[code] = { author: markState(rv, fp), agent: markState(ag, fp), agentAt: ag?.at ?? null, checks: ag?.checks ?? {} };
       }
       return out;
     },

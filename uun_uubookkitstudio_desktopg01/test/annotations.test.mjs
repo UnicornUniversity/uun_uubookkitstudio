@@ -148,6 +148,23 @@ test("annotations: the agent marks a page checked (page_checked); the mark recor
   } finally { await done(); }
 });
 
+test("annotations: a page marked reviewed by the author shows as changed after an edit (as an item in uuCourseKit Studio), until marked again", async () => {
+  const { dir, ann, changes, page, section, content, done } = await setup();
+  try {
+    const { pageFingerprint, markState } = await import("../src/main/annotations.mjs");
+    const fp = async () => pageFingerprint(await readModel(dir), page);
+    await ann.setReviewed(dir, page, true, await fp());
+    assert.equal(markState((await ann.list(dir)).reviewed[page], await fp()), "checked");
+    await changes.mutate(dir, "updateSection", page, section, content.replace("Token bucket", "Leaky bucket"));
+    await settle();
+    assert.equal(markState((await ann.list(dir)).reviewed[page], await fp()), "changed");
+    await ann.setReviewed(dir, page, true, await fp());
+    assert.equal(markState((await ann.list(dir)).reviewed[page], await fp()), "checked");
+    assert.equal(markState({ at: "x" }, await fp()), "checked"); // an old mark without a fingerprint stays reviewed
+    assert.equal(markState(undefined, await fp()), null);
+  } finally { await done(); }
+});
+
 test("a part of a picture: the areas marked on a comment go with it; image_edit_area puts the new picture in place of the old one", async () => {
   const { dir, ann, changes, page, section, done } = await setup();
   try {

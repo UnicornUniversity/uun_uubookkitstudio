@@ -64,7 +64,7 @@ function StateBar({ states, onClick }) {
   );
 }
 
-export default function BookOverview({ dir, book, lang, ann, onOpenPage, onOpenView }) {
+export default function BookOverview({ dir, book, lang, ann, reviewOf, onOpenPage, onOpenView }) {
   const [sources, setSources] = useState(null);
   const [trans, setTrans] = useState(null);
   const pages = book?.pages ?? [];
@@ -81,7 +81,8 @@ export default function BookOverview({ dir, book, lang, ann, onOpenPage, onOpenV
   const states = useMemo(() => pages.reduce((a, p) => ((a[st(p)] = (a[st(p)] ?? 0) + 1), a), {}), [pages]);
   const sections = pages.reduce((a, p) => a + (p.sections ?? 0), 0);
   const hiddenPages = pages.filter((p) => p.visible === false).length;
-  const reviewed = pages.filter((p) => ann?.reviewed?.[p.code]).length;
+  const rv = (c) => (reviewOf ? reviewOf(c) : ann?.reviewed?.[c] ? "checked" : null);
+  const reviewed = pages.filter((p) => rv(p.code) === "checked").length, changedRv = pages.filter((p) => rv(p.code) === "changed").length;
   const open = (ann?.items ?? []).filter(isOpen).length;
 
   // translation: per other language the pages done, in all of them together a share
@@ -101,7 +102,7 @@ export default function BookOverview({ dir, book, lang, ann, onOpenPage, onOpenV
     <div className="od">
       <div className="od-tiles">
         <Tile label={t("Obsah", "Content")} value={pages.length} unit={t("stránek", "pages")} sub={t(`${sections} sekcí · ${chapters.length} kapitol${hiddenPages ? ` · ${hiddenPages} skrytých` : ""}`, `${sections} sections · ${chapters.length} chapters${hiddenPages ? ` · ${hiddenPages} hidden` : ""}`)} onClick={onOpenView ? () => onOpenView("structure") : undefined} />
-        <Tile label={t("Revize", "Review")} value={`${Math.round((reviewed / pages.length) * 100)} %`} sub={[t(`${reviewed} z ${pages.length} stránek zrevidováno`, `${reviewed} of ${pages.length} pages reviewed`), open ? t(`${open} otevřených komentářů`, `${open} open comments`) : null].filter(Boolean).join(" · ")} warn={open > 0} onClick={onOpenView ? () => onOpenView("review") : undefined} />
+        <Tile label={t("Revize", "Review")} value={`${Math.round((reviewed / pages.length) * 100)} %`} sub={[t(`${reviewed} z ${pages.length} stránek zrevidováno`, `${reviewed} of ${pages.length} pages reviewed`), changedRv ? t(`${changedRv} změněno po revizi`, `${changedRv} changed after review`) : null, open ? t(`${open} otevřených komentářů`, `${open} open comments`) : null].filter(Boolean).join(" · ")} warn={open > 0 || changedRv > 0} onClick={onOpenView ? () => onOpenView("review") : undefined} />
         <Tile label={t("Překlad", "Translation")} value={transValue} unit={t("jazyků", "languages")} sub={transSub} warn={transWarn} onClick={onOpenView ? () => onOpenView("translation") : undefined} />
         <Tile label={t("Materiály", "Materials")} value={sources ?? "…"} sub={sources === 0 ? t("žádné podklady", "no materials") : null} onClick={onOpenView ? () => onOpenView("sources") : undefined} />
       </div>
