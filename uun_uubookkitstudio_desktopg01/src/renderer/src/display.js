@@ -5,7 +5,7 @@
 //  - UuBookKit.Bricks.GoToPageLink becomes a link #bk-page=<code> (Uu5 of PageView opens the page in the studio)
 //  - the table of contents, the lists of captions and the quotations are drawn by BookRefsUi.jsx; written inside a text (an attribute
 //    of another component) they become a note
-import { attrs, topLevelTags } from "./bookRefs.js";
+import { attrs, topLevelTags, captionTypeName } from "./bookRefs.js";
 
 const LABEL = {
   cs: { figure: "Obrázek", diagram: "Diagram", table: "Tabulka", video: "Video", index: "Seznam", contents: "Obsah (skládá uuBookKit)", quote: "citace ze slovníku", app: "komponenta aplikace, zobrazí ji uuBookKit" },
@@ -13,8 +13,24 @@ const LABEL = {
 };
 const labels = (lang) => LABEL[lang === "cs" ? "cs" : "en"];
 
-/** "Obrázek 3" / "Table 2" (without the number when it is not known). */
-export const captionLabel = (type, lang, n = null) => `${labels(lang)[type] ?? labels(lang).figure}${n ? ` ${n}` : ""}`;
+/**
+ * "Obrázek 3" / "Table 2" / "Ukázka kódu 1" (without the number when it is not known). `types` = the types of captions of the book
+ * (book.captionTypes): their names win; a type the book does not have shows only its number, as in uuBookKit.
+ */
+export const captionLabel = (type, lang, n = null, types = null) => {
+  const word = types ? captionTypeName(types, type, lang) : (labels(lang)[type] ?? labels(lang).figure);
+  return [word ?? (types ? null : labels(lang).figure), n || null].filter(Boolean).join(" ");
+};
+
+/**
+ * The text of a UuBookKit.References.Caption as the book shows it: "Diagram 11: <content>", numbered by `captions` ([{ code, type, n }]
+ * of the language; the caption is found by its code). Used by the preview (forDisplay) and by the editor (the Caption of BookRefsUi).
+ */
+export function captionText({ code, type, content } = {}, captions = [], lang = "cs", types = null) {
+  const c = typeof code === "string" && code ? (captions ?? []).find((x) => x.code === code) : null;
+  const label = captionLabel(c?.type ?? (typeof type === "string" && type ? type : "figure"), lang, c?.n, types);
+  return `${label ? `${label}: ` : ""}${typeof content === "string" ? content : ""}`;
+}
 
 const esc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 
@@ -34,7 +50,7 @@ export function imagesBack(text, { baseUri, awid } = {}) {
 const quoteOf = (tag) => (/=\s*(\\*)"/.exec(tag)?.[1] ?? "") + '"';
 
 /**
- * `refs` = { captions: [{ code, type, n }] of the language, pages: [{ code, name }], lang, fallback } (BookRefsUi; without it the captions
+ * `refs` = { captions: [{ code, type, n }] of the language, types (book.captionTypes), pages: [{ code, name }], lang, fallback } (BookRefsUi; without it the captions
  * have no numbers and the links to pages no names).
  */
 export function forDisplay(text, { baseUri, awid, lang = "cs", refs = null } = {}) {
@@ -46,15 +62,13 @@ export function forDisplay(text, { baseUri, awid, lang = "cs", refs = null } = {
     if (top.has(at)) return tag;
     const a = attrs(tag);
     if (name === "Bricks.Contents") return `<em>[${esc(L.contents)}]</em>`;
-    if (name === "References.CaptionIndex") return `<em>[${esc(L.index)}: ${esc(L[a.type] ?? "")}]</em>`;
+    if (name === "References.CaptionIndex") return `<em>[${esc(L.index)}: ${esc((refs?.types ? captionTypeName(refs.types, a.type, lang) : null) ?? L[a.type] ?? "")}]</em>`;
     return `<em>[${esc(L.quote)}: ${esc(typeof a.code === "string" ? a.code : "")}]</em>`;
   });
-  const byCode = new Map((refs?.captions ?? []).filter((c) => c.code).map((c) => [c.code, c]));
   s = s.replace(/<UuBookKit\.References\.Caption\b([^>]*?)\/>/g, (tag) => {
-    const a = attrs(tag), c = typeof a.code === "string" ? byCode.get(a.code) : null;
     // a paragraph of its own (as uuBookKit draws it), so the text after a picture or diagram does not stick to its caption
     const q = quoteOf(tag);
-    return `<p className=${q}bk-caption${q}><em>${esc(captionLabel(c?.type ?? a.type, lang, c?.n))}: ${esc(typeof a.content === "string" ? a.content : "")}</em></p>`;
+    return `<p className=${q}bk-caption${q}><em>${esc(captionText(attrs(tag), refs?.captions, lang, refs?.types ?? null))}</em></p>`;
   });
   // a link to a page of the book: opened in the studio (#bk-page=<code>, Uu5 of PageView catches the click)
   const pageName = (code) => { const p = refs?.pages?.find((x) => x.code === code); const n = p?.name; return (n && typeof n === "object" ? n[refs?.lang] || n[refs?.fallback] || Object.values(n).find(Boolean) : n) || code; };

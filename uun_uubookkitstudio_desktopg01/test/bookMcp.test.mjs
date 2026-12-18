@@ -148,3 +148,20 @@ test("book-studio: style_exception_set records a section as an exception from a 
     assert.deepEqual((await readStyleProfile(dir)).allowed, {});
   } finally { await done(); }
 });
+
+test("book-studio: caption_type_set adds a type of captions (one journal entry), caption_types lists it with its captions", async () => {
+  const { dir, call, done } = await setup();
+  try {
+    assert.deepEqual((await call("caption_types")).types.map((x) => x.code), ["figure", "table", "diagram"]);
+    const r = await call("caption_type_set", { code: "code", name: { en: "Code sample" } });
+    assert.equal(r.ok, true, JSON.stringify(r));
+    assert.deepEqual((await readModel(dir)).book.captionTypes.code, { en: "Code sample" });
+    assert.match((await call("caption_type_set", { code: "x", name: { en: "X" } })).error, /3 to 64/);
+    const t = (await call("caption_types")).types.find((x) => x.code === "code");
+    assert.deepEqual(t, { code: "code", name: { en: "Code sample" }, captions: 0 });
+    assert.ok((await call("book_outline")).book.captionTypes.code);
+    const j = (await readJournal(dir)).entries;
+    assert.equal(j.filter((e) => e.group === "agent:t1").length, 1);
+    assert.equal((await call("caption_type_set", { code: "code", remove: true })).ok, true);
+  } finally { await done(); }
+});

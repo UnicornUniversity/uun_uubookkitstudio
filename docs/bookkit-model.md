@@ -159,6 +159,14 @@ pages read. Pages 56486211, 85417830, 68416411, 49289762, 31400904, 16564478 and
 - **Captions:** `<UuBookKit.References.Caption type="figure|diagram|table" content="<text>" code="<hexa32>"/>` right after
   the picture or table; `UuBookKit.References.CaptionIndex type=…` builds the indexes, `UuBookKit.Bricks.Contents` the
   table of contents. Caption `content` is translatable text in an attribute.
+- **Types of captions** (…/book/captionManager, "Rejstřík titulků"; read from the public bundle of uuBookKit 10.40.33):
+  `getCaptionTypeMap` (GET, {}) → `{ typeMap: { <code>: { name: { <lang>: text | null } } } }`; `setCaptionTypeMap` (POST,
+  `{ typeMap }`) replaces the **whole map** (its add / rename / delete forms send the full map with one key changed). A code is
+  `^[A-Za-z0-9_]{3,64}$` and never changes (captions point at it), a name ≤ 256 per language. A new book has `figure`, `table`,
+  `diagram`. `getCaptionMap` → `{ captionMap: { <captionCode>: { type, order, content, page } }, typeMap }` feeds Caption and
+  CaptionIndex: the Caption shows `<name of its type> <order> – …`; a type missing in the typeMap shows the number alone;
+  `CaptionIndex type="all"` (or without type) lists the types in the order of the typeMap. The studio keeps the types as
+  `book.captionTypes` `{ <code>: { <lang>: name } }` (pull, publish op `captionTypes` type by type, `caption_type_set` of the agent).
 - **Diagrams:** `UuBml.Draw.Diagram` with uu5json data (vendor uubml generator from uuCourseKit Studio).
 - **Links:** `UuContentKit.Links.Link` is what the uuBookKit editor writes, for external links (`code="<url>"`) and for
   pages: `src="<base>/book/page?code=<pageCode>" target="_self|_blank" [rel="noopener"] [code="<same url>"]`, or the

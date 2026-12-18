@@ -15,7 +15,48 @@ export function attrs(tag) {
   return out;
 }
 
-export const CAPTION_TYPES = ["figure", "diagram", "table", "video"];
+
+// ---- the types of captions of the book (uuBookKit …/book/captionManager: getCaptionTypeMap / setCaptionTypeMap) ----------------------
+// uuBookKit keeps them as typeMap { <code>: { name: { <lang>: text | null } } }; the studio keeps book.captionTypes { <code>: { <lang>: text } }.
+// A Caption of a type the book does not have shows no word before its number in uuBookKit ("3 – …"), so a type is created before it is used.
+/** The code of a type of captions as uuBookKit takes it. */
+export const CAPTION_TYPE_CODE = /^[A-Za-z0-9_]{3,64}$/;
+/** What a new book of uuBookKit has. */
+export const DEFAULT_CAPTION_TYPES = {
+  figure: { cs: "Obrázek", en: "Figure" },
+  table: { cs: "Tabulka", en: "Table" },
+  diagram: { cs: "Diagram", en: "Diagram" },
+};
+/** The types of captions of the book: { <code>: { <lang>: name } } (the defaults of uuBookKit when the book has not been read with them). */
+export const captionTypesOf = (book) => (book?.captionTypes && typeof book.captionTypes === "object" && Object.keys(book.captionTypes).length ? book.captionTypes : DEFAULT_CAPTION_TYPES);
+/** The name of a type in `lang` (another language of the type, then the code, when it has none). */
+export function captionTypeName(types, code, lang, fallback = null) {
+  const n = (types ?? DEFAULT_CAPTION_TYPES)[code] ?? DEFAULT_CAPTION_TYPES[code];
+  if (!n) return null;
+  return n[lang] || (fallback && n[fallback]) || n.en || Object.values(n).find(Boolean) || code;
+}
+/** typeMap of uuBookKit → { <code>: { <lang>: name } } (empty names left out); null when there is no map. */
+export function captionTypesFromMap(typeMap) {
+  if (!typeMap || typeof typeMap !== "object") return null;
+  const out = {};
+  for (const [code, v] of Object.entries(typeMap)) {
+    const name = v?.name && typeof v.name === "object" ? v.name : {};
+    out[code] = Object.fromEntries(Object.entries(name).filter(([, x]) => typeof x === "string" && x.trim()).map(([l, x]) => [l, x.trim()]));
+  }
+  return out;
+}
+/** { <code>: { <lang>: name } } → typeMap of uuBookKit (every language of the book, null where a name is missing, as its form sends it). */
+export function captionTypeMap(types, languages = []) {
+  const out = {};
+  for (const [code, names] of Object.entries(types ?? {})) {
+    const name = {};
+    for (const l of new Set([...languages, ...Object.keys(names ?? {})])) name[l] = typeof names?.[l] === "string" && names[l].trim() ? names[l].trim() : null;
+    out[code] = { name };
+  }
+  return out;
+}
+/** The types the captions of a text use: Set of codes. */
+export const captionTypesUsed = (text) => new Set([...String(text ?? "").matchAll(CAPTION)].map((m) => attrs(m[0]).type).filter((x) => typeof x === "string" && x));
 const CAPTION = /<UuBookKit\.References\.Caption\b([^>]*?)\/>/g;
 const QUOTATION = /<UuBookKit\.References\.Quotation\b([^>]*?)\/>/g;
 
@@ -41,7 +82,8 @@ export function captionsOf(model, lang, fallback = null) {
   for (const s of sectionsInOrder(model)) {
     for (const m of inLanguage(s.content, lang, fallback).matchAll(CAPTION)) {
       const a = attrs(m[0]);
-      const type = CAPTION_TYPES.includes(a.type) ? a.type : "figure";
+      // numbered by the type as written (uuBookKit numbers each type of its typeMap on its own); no type = a figure
+      const type = typeof a.type === "string" && a.type ? a.type : "figure";
       counts[type] = (counts[type] ?? 0) + 1;
       out.push({ code: typeof a.code === "string" ? a.code : null, type, content: typeof a.content === "string" ? a.content : "", page: s.page, n: counts[type] });
     }

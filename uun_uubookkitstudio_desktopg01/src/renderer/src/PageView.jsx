@@ -20,7 +20,7 @@ import { projectUu5, fingerprint } from "./anchors.js";
 import PictureDialog from "./PictureDialog.jsx";
 import { useComment } from "./BookComment.jsx";
 import { dragProps } from "./dragItem.js";
-import EccSection, { EccToolbarProvider, EccToolbar } from "./EccSection.jsx";
+import EccSection, { EccToolbarProvider, EccToolbar, EccBoundary } from "./EccSection.jsx";
 import { useBookRefs, captionsIn, BookRefsScope } from "./BookRefsUi.jsx";
 
 const MODES = [["view", t("Náhled", "Preview")], ["edit", t("Upravit", "Edit")], ["source", t("Zdroj", "Source")]];
@@ -250,7 +250,7 @@ function SectionView({ dir, pageName, page, section, objects = false, lang, fall
       {mode === "edit" && (rich
         ? <><PartsEditor content={content} latest={latest} lang={lang} img={img} onChange={change} toEdit={() => setMode("source")} />
           <div className="bk-ip-foot"><button type="button" className="link" onClick={() => setRich(false)}>{t("Upravovat komponenty na místě", "Edit the components in place")}</button></div></>
-        : <><EccSection content={content} img={img} lang={lang} onChange={change} />
+        : <><EccBoundary content={content} toSource={() => setMode("source")}><EccSection content={content} img={img} lang={lang} onChange={change} /></EccBoundary>
           <div className="bk-ip-foot mute">{t("Klikněte na komponentu, nástroje má lišta nahoře. Texty jeden po druhém:", "Click a component, its tools are in the bar at the top. The texts one by one:")}{" "}
             <button type="button" className="link" onClick={() => setRich(true)}>{t("editor formátování", "formatting editor")}</button></div></>)}
       {mode === "source" && <SourceEditor original={section.content ?? ""} content={content} onChange={change} toast={toast} />}
@@ -440,7 +440,7 @@ function SourceEditor({ original, content, onChange }) {
 export function Shown({ text, img, lang, fallback, objects = false }) {
   const { shown } = useBookImages(text, img);
   const ctx = useBookRefs();
-  const refs = ctx ? { pages: ctx.pages, captions: captionsIn(ctx, lang), lang, fallback: fallback ?? ctx.fallback } : null;
+  const refs = ctx ? { pages: ctx.pages, captions: captionsIn(ctx, lang), types: ctx.types, lang, fallback: fallback ?? ctx.fallback } : null;
   const one = inLanguage(shown, lang, fallback);
   return <Uu5 text={forDisplay(objects ? markObjects(one) : one, { lang, refs })} />;
 }

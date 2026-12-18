@@ -159,6 +159,10 @@ export function createBookKitClient({ baseUri, token, fetch: fetchRaw = globalTh
     updateBook: (dtoIn) => post("updateBook", dtoIn),
     // the page About the book (…/aboutBook): its authors (leadingAuthorList, otherAuthorList), as the uuBookKit editor of the authors sends them
     getAboutBook: () => get("getAboutBook"),
+    // the types of captions of the book (…/book/captionManager): { typeMap: { <code>: { name: { <lang>: text | null } } } }; the set
+    // replaces the whole map, as the forms of uuBookKit send it
+    getCaptionTypeMap: () => get("getCaptionTypeMap"),
+    setCaptionTypeMap: (typeMap) => post("setCaptionTypeMap", { typeMap }),
     setAboutBook: (dtoIn) => post("setAboutBook", dtoIn),
     updateBookStructure: (itemMap, rev) => post("updateBookStructure", { itemMap, sys: { rev } }),
     addPage: (dtoIn) => post("addPage", dtoIn),

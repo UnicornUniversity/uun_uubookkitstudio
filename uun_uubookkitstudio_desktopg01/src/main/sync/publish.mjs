@@ -18,6 +18,7 @@ import { readModel, writeModel, readRemote, writeRemote, readProject, CONTENT_PA
 import { checkEdit } from "../uu5String.mjs";
 import { fetchRemote } from "./pull.mjs";
 import { newLocalId } from "../bookModel/edit.mjs";
+import { captionTypeMap, captionTypesFromMap } from "../../renderer/src/bookRefs.js";
 
 export { baseEntry };
 export const isLocal = (code) => String(code ?? "").startsWith("local:");
@@ -28,7 +29,7 @@ const same = (a, b) => hashOf(a ?? null) === hashOf(b ?? null);
 export const PAGE_FIELDS = ["name", "state"];
 const BOOK_FIELD_LABEL = { theme: "barvy", name: "název", languages: "jazyky", primaryLanguage: "hlavní jazyk", home: "domovská stránka", technologyType: "technologie", useCustomMenu: "vlastní menu", leadingAuthorList: "hlavní autoři", otherAuthorList: "další autoři", aboutDesc: "popis na stránce O knize", colophon: "tiráž" };
 const BOOK_TEXT_LABEL = { desc: "popis", intro: "úvod pro čtenáře bez přístupu", textPageTested: "text stránky v testování", textPageUnderConstruction: "text rozpracované stránky", textPageClosed: "text uzavřené stránky", textPageNotFound: "text nenalezené stránky" };
-export const OPS = ["addPage", "trashPage", "move", "pageFields", "states", "updateSection", "pageDesc", "addSection", "trashSection", "orderSections", "book", "bookText", "aboutBook"];
+export const OPS = ["captionTypes", "addPage", "trashPage", "move", "pageFields", "states", "updateSection", "pageDesc", "addSection", "trashSection", "orderSections", "book", "bookText", "aboutBook"];
 
 /** Three-way of one value: "same" | "push" | "incoming" | "conflict". `base` undefined = not known (local vs remote only). */
 export function three(base, local, remote) {
@@ -246,6 +247,19 @@ export function planPublish({ local, remote, base = {}, resolutions = {}, full =
         if (f === "colophon") Object.assign(about, colophonDto(cleanColophon(local.book[f])));
         else about[aboutCmdField(f)] = local.book[f];
       }
+    }
+    // the types of captions (setCaptionTypeMap with the whole map): type by type, so a type added here and another added in uuBookKit
+    // both stay; first of all items, a caption of a new type then shows its name. Only when uuBookKit gave its map (getCaptionTypeMap)
+    if (local.book.captionTypes && R.book.captionTypes) {
+      const bt = base.book?.base?.captionTypes, lt = local.book.captionTypes, rt = R.book.captionTypes, changes = {};
+      for (const code of new Set([...Object.keys(lt), ...Object.keys(rt), ...Object.keys(bt ?? {})])) {
+        // a book downloaded before the studio read its types: what it lacks here is not a removal
+        if (!bt && !(code in lt)) continue;
+        // null, not undefined: a type that was not there is a known base (three() takes undefined for "base not known")
+        const how = three((bt ? bt[code] : rt[code]) ?? null, lt[code] ?? null, rt[code] ?? null);
+        if (decide(`book#captionTypes.${code}`, how, { what: "field", field: "captionTypes", label: `Kniha — typ titulků ${code}`, local: lt[code] ?? null, remote: rt[code] ?? null }) === "push") changes[code] = lt[code] ?? null;
+      }
+      if (Object.keys(changes).length) push({ op: "captionTypes", key: "book#captionTypes", label: `Kniha — typy titulků (${Object.keys(changes).join(", ")})`, changes });
     }
     if (Object.keys(about).length) push({ op: "aboutBook", key: "book#about", label: `Kniha — ${[...new Set(Object.keys(about).map((f) => BOOK_FIELD_LABEL[f === "desc" ? "aboutDesc" : ["publisher", "yearOfPublishing", "edition", "isbn"].includes(f) ? "colophon" : f]))].join(", ")}`, fields: about });
   }
@@ -515,6 +529,13 @@ export async function runPlan({ plan, dir, client, onProgress = () => {}, onRema
           const warn = Object.values(r?.uuAppErrorMap ?? {}).map((w) => w?.message).filter(Boolean).join("; ");
           throw new Error(`uuBookKit změnu nepřevzal (${notTaken.map((f) => BOOK_FIELD_LABEL[f] ?? f).join(", ")})${warn ? `: ${warn}` : ""}.`);
         }
+        written.add("book");
+      } else if (it.op === "captionTypes") {
+        // the map as uuBookKit has it now with the types changed here (null = removed), sent whole as its caption manager sends it
+        const now = captionTypesFromMap((await client.getCaptionTypeMap()).typeMap) ?? {};
+        for (const [code, names] of Object.entries(it.changes)) { if (names == null) delete now[code]; else now[code] = names; }
+        const m = await readModel(dir);
+        await client.setCaptionTypeMap(captionTypeMap(now, m.book?.languages?.length ? m.book.languages : [m.book?.primaryLanguage ?? "cs"]));
         written.add("book");
       } else if (it.op === "aboutBook") {
         // as the page About the book of uuBookKit sends them: the whole list of authors (name, role, desc, uuIdentity or code), its desc

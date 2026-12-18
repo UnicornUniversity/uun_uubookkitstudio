@@ -42,6 +42,10 @@ export function fakeBookKit({ me = "6-11-1", data = { workspace, structure, page
       // as uuBookKit validates it: edition and isbn are uu5strings (an Lsi) or "", not maps
       const bad = ["edition", "isbn"].filter((k) => k in dto && typeof dto[k] !== "string");
       if (bad.length) throw Object.assign(new Error(`DtoIn is not valid. [$, ${bad.join(", ")}]`), { code: "uu-bookkit-main/setAboutBook/invalidDtoIn" }); for (const [k, v] of Object.entries(dto)) api.about[k] = structuredClone(v); api.about.sys.rev++; return structuredClone(api.about); },
+    // the types of captions (…/book/captionManager): the whole map is set at once, as the forms of uuBookKit send it
+    typeMap: { figure: { name: { en: "Figure" } }, table: { name: { en: "Table" } }, diagram: { name: { en: "Diagram" } } },
+    getCaptionTypeMap: async () => ({ typeMap: structuredClone(api.typeMap) }),
+    setCaptionTypeMap: async (typeMap) => { log("setCaptionTypeMap", { typeMap }); api.typeMap = structuredClone(typeMap); return { typeMap: structuredClone(api.typeMap) }; },
     getBookStructure: async () => {
       const itemMap = {};
       order.forEach((o, i) => { const p = pg[o.code]; itemMap[o.code] = { previous: order[i - 1]?.code ?? "", next: order[i + 1]?.code ?? "", label: p.name, state: p.state, visible: o.visible, indent: o.indent }; });

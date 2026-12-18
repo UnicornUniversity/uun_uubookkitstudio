@@ -211,3 +211,43 @@ test("prompt: the brief for a resumed Codex conversation keeps the rules, the mo
   assert.ok(brief.length * 4 < full.length);
   assert.match(bookAgentBrief({ ...a, plan: true }), /book-plan/);
 });
+
+test("check after a request: captions of a type the book does not have, numbers written by hand, code samples the book captions", () => {
+  const code = (v) => `<Uu5CodeKitBricks.Code codeStyle=\\"js\\" value=\\"${v}\\"/>`;
+  const cap = (type, text, k) => `<UuBookKit.References.Caption type=\\"${type}\\" content=\\"${text}\\" code=\\"${k}\\"/>`;
+  const block = (inner) => `<uu5string/><Uu5RichTextBricks.Block uu5String="<uu5string/>${inner}"/>`;
+  const { model: before, add } = book();
+  before.book.captionTypes = { figure: { cs: "Obrázek" }, code: { cs: "Ukázka kódu" } };
+  add("p1", [block(`<p>Text</p>${code("a")}${cap("code", "Server", "k1")}`)]);
+  add("p2", [block(`<p>Text</p>${code("b")}${cap("code", "Klient", "k2")}`)]);
+  add("p3", [block("<p>Text.</p>")]);
+  const after = clone(before);
+  after.section["p3/s0"].content = lsi(block(`<p>Ukázka 3: Konfigurace</p>${code("c")}<p>Dál.</p>${code("d")}${cap("listing", "Ukázka kódu 4: Klient", "k4")}`));
+  const lines = turnFindings({ before, after, lang: "cs" }).pictures.flatMap((p) => p.lines).join("\n");
+  assert.match(lines, /type "listing", which the book does not have.*caption_type_set/);
+  assert.match(lines, /"Ukázka 3:…" is a number written by hand/);
+  assert.match(lines, /caption "Ukázka kódu 4:…" has its number written by hand/);
+  assert.match(lines, /code sample 1.*no caption.*type="code"/s);
+  // right: captions of the type of the book, no hand numbers
+  after.section["p3/s0"].content = lsi(block(`<p>Konfigurace:</p>${code("c")}${cap("code", "Konfigurace", "k3")}<p>Dál.</p>${code("d")}${cap("code", "Klient", "k4")}`));
+  assert.equal(turnFindings({ before, after, lang: "cs" }).pictures.length, 0);
+});
+
+test("check after a request: the first captions of a new type need their list in an index that lists the types one by one", () => {
+  const code = `<Uu5CodeKitBricks.Code codeStyle=\\"js\\" value=\\"a\\"/>`;
+  const capCode = `<UuBookKit.References.Caption type=\\"code\\" content=\\"Server\\" code=\\"k1\\"/>`;
+  const block = (inner) => `<uu5string/><Uu5RichTextBricks.Block uu5String="<uu5string/>${inner}"/>`;
+  const { model: before, add } = book();
+  add("p1", [block("<p>Text.</p>")]);
+  add("idx", ['<uu5string/><UuBookKit.References.CaptionIndex type="figure"/>', '<uu5string/><UuBookKit.References.CaptionIndex type="table"/>']);
+  const after = clone(before);
+  after.book.captionTypes = { figure: { cs: "Obrázek" }, table: { cs: "Tabulka" }, code: { cs: "Ukázka kódu" } };
+  after.section["p1/s0"].content = lsi(block(`<p>Text.</p>${code}${capCode}`));
+  const f = turnFindings({ before, after, lang: "cs" }).pictures.find((p) => p.page === "idx");
+  assert.equal(f?.section, "s1");
+  assert.match(f.lines.join("\n"), /no list of "code" \(Ukázka kódu, 1 caption\).*CaptionIndex type="code"/);
+  // with the list of the type, or an index of all types: nothing
+  after.page.idx.sectionOrderList.push("s2");
+  after.section["idx/s2"] = { page: "idx", code: "s2", content: lsi('<uu5string/><UuBookKit.References.CaptionIndex type="code"/>') };
+  assert.equal(turnFindings({ before, after, lang: "cs" }).pictures.filter((p) => p.page === "idx").length, 0);
+});

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { forDisplay, imagesToApp, imagesBack } from "../src/renderer/src/display.js";
+import { forDisplay, imagesToApp, imagesBack, captionText } from "../src/renderer/src/display.js";
 
 const AWID = "8962d5830fac414698f0d1ade5b2ca2c", baseUri = `https://uuapp.plus4u.net/uu-bookkit-maing01/${AWID}`;
 
@@ -40,4 +40,30 @@ test("imagesToApp / imagesBack: the editor round trip keeps the text", () => {
   const shown = imagesToApp(s, { baseUri, awid: AWID });
   assert.doesNotMatch(shown, /getBinaryData/);
   assert.equal(imagesBack(shown, { baseUri, awid: AWID }), s);
+});
+
+test("captionText: the caption as the editor and the preview show it, numbered by its code", () => {
+  const captions = [{ code: "c1", type: "diagram", n: 11 }, { code: "c2", type: "figure", n: 3 }];
+  assert.equal(captionText({ code: "c1", type: "figure", content: "MQTT" }, captions, "cs"), "Diagram 11: MQTT");
+  assert.equal(captionText({ code: "c2", content: "Map" }, captions, "en"), "Figure 3: Map");
+  assert.equal(captionText({ code: "unknown", type: "table", content: "T" }, captions, "en"), "Table: T");
+  assert.equal(captionText({ type: "video" }, null, "cs"), "Video: ");
+  assert.equal(captionText(undefined, undefined, "en"), "Figure: ");
+});
+
+test("captions of a type of the book: its name in the language, a type the book does not have shows only the number", async () => {
+  const { captionsOf, captionTypeMap, captionTypesFromMap, captionTypesOf, DEFAULT_CAPTION_TYPES } = await import("../src/renderer/src/bookRefs.js");
+  const types = { ...DEFAULT_CAPTION_TYPES, code: { cs: "Ukázka kódu", en: "Code sample" } };
+  const captions = [{ code: "k1", type: "code", n: 2 }, { code: "k2", type: "odd", n: 1 }];
+  assert.equal(captionText({ code: "k1", content: "Konfigurace" }, captions, "cs", types), "Ukázka kódu 2: Konfigurace");
+  assert.equal(captionText({ code: "k1", content: "Config" }, captions, "en", types), "Code sample 2: Config");
+  assert.equal(captionText({ code: "k2", content: "X" }, captions, "cs", types), "1: X");
+  // numbered by type as written
+  const model = { book: {}, structure: [{ code: "p" }], page: { p: { sectionOrderList: ["s"] } }, section: { "p/s": { content: '<uu5string/><UuBookKit.References.Caption type="code" content="A" code="a"/><UuBookKit.References.Caption content="B" code="b"/><UuBookKit.References.Caption type="code" content="C" code="c"/>' } } };
+  assert.deepEqual(captionsOf(model, "cs").map((c) => `${c.type}${c.n}`), ["code1", "figure1", "code2"]);
+  // the typeMap of uuBookKit and back
+  const map = { figure: { name: { cs: "Obrázek", en: null } }, code: { name: { cs: "Ukázka kódu", en: "Code sample" } } };
+  assert.deepEqual(captionTypesFromMap(map), { figure: { cs: "Obrázek" }, code: { cs: "Ukázka kódu", en: "Code sample" } });
+  assert.deepEqual(captionTypeMap(captionTypesFromMap(map), ["cs", "en"]), map);
+  assert.equal(captionTypesOf({}), DEFAULT_CAPTION_TYPES);
 });

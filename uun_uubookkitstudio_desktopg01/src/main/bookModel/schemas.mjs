@@ -44,6 +44,8 @@ export const bookSchema = z
     useCustomMenu: nullish(z.boolean()),
     hidePagesAccordingToProfile: nullish(z.boolean()),
     uuFlsBaseUri: nullish(z.string()),
+    // the types of captions (uuBookKit captionManager): { <code>: { <lang>: name } }
+    captionTypes: nullish(z.record(z.string().regex(/^[A-Za-z0-9_]{3,64}$/), z.record(z.string(), z.string().max(256)))),
   })
   .refine((b) => !b.primaryLanguage || !b.languages.length || b.languages.includes(b.primaryLanguage), {
     message: "primaryLanguage must be one of languages",

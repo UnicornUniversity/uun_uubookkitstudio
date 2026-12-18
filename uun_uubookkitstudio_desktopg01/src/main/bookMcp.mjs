@@ -21,6 +21,7 @@ import { diagramFromMermaid, withDiagram, readDiagrams, diagramIcons, iconRegist
 import { quoteOf } from "../renderer/src/anchors.js";
 import { pageFingerprint } from "./annotations.mjs";
 import { sectionObjects, parseObjectRef } from "../renderer/src/sectionObjects.js";
+import { captionTypesOf, captionsOf } from "../renderer/src/bookRefs.js";
 import { coverage, pageStatus, sectionStatus, setTranslation } from "../renderer/src/translation.js";
 import { readTranslations, recordTranslation, readGlossary, setGlossaryTerm } from "./translations.mjs";
 import { readFile, readdir, mkdir, writeFile } from "node:fs/promises";
@@ -37,7 +38,7 @@ const fail = (t) => ({ content: [{ type: "text", text: t }], isError: true });
 const lsi = (v, lang) => (v && typeof v === "object" ? v[lang] ?? Object.values(v).find(Boolean) ?? "" : v ?? "");
 
 /** Tools that change the book: taken away in Plan mode (reading and the rules stay). */
-export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_set", "book_text_set", "book_info_set", "book_authors_set", "book_colophon_set", "book_feedback_set", "page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "image_insert", "image_edit_area", "source_figure_insert", "coverage_set", "logo_set", "book_theme_set", "book_style_from", "fact_record", "fact_remove"];
+export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_set", "book_text_set", "book_info_set", "book_authors_set", "book_colophon_set", "book_feedback_set", "caption_type_set", "page_add", "page_update", "page_move", "page_remove", "section_add", "section_update", "section_move", "section_remove", "state_set", "visibility_set", "diagram_set", "image_insert", "image_edit_area", "source_figure_insert", "coverage_set", "logo_set", "book_theme_set", "book_style_from", "fact_record", "fact_remove"];
 export const writeToolNames = () => WRITE_TOOLS.map((t) => `mcp__${SERVER}__${t}`);
 export const RULE_WRITE_TOOLS = ["rules_add", "rules_update", "style_rule_set", "style_exception_set"].map((t) => `mcp__${SERVER}__${t}`);
 
@@ -155,7 +156,7 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
         const model = await readModel(dir), lang = langOf();
         const pages = model.structure.map((s) => { const p = model.page[s.code] ?? {}; return { code: s.code, name: lsi(p.name, lang), indent: s.indent, state: p.state, visible: s.visible !== false, sections: p.sectionOrderList?.length ?? 0 }; });
         const states = pages.reduce((a, p) => { a[p.state] = (a[p.state] ?? 0) + 1; return a; }, {});
-        return text({ book: { name: lsi(model.book?.name, lang), languages: model.book?.languages, primaryLanguage: model.book?.primaryLanguage, editingLanguage: lang }, states, pages });
+        return text({ book: { name: lsi(model.book?.name, lang), languages: model.book?.languages, primaryLanguage: model.book?.primaryLanguage, editingLanguage: lang, captionTypes: captionTypesOf(model.book) }, states, pages });
       })),
     tool("page_get", "A page: name, perex (desc), state, and its sections in order with code, languages and the uu5string content. With `text: true` the sections come as plain text only (cheaper, for reading or a review). `objects` of a section lists its pictures, diagrams, tables, code samples, videos, charts and formulas (\"image 1\", \"diagram 2\"…), which annotation_add can comment on; `source` is the line next to the object that says where it comes from (\"Zdroj: …\", \"vlastní zpracování\", a licence), null when the app found none.", { code: page, text: z.boolean().optional() },
       guard(async ({ code, text: plain }) => {
@@ -336,6 +337,16 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
         flsBaseUri: z.string(), productCode: z.string(),
       },
       guard(async (a) => done(await mutate("setBookFeedback", a), { feedback: feedbackOf((await readModel(dir)).book?.aboutDesc) }))),
+    tool("caption_types", "The TYPES OF CAPTIONS of the book (uuBookKit caption manager): { code, name: { <language>: text }, captions: how many captions of the book have it }. uuBookKit numbers the captions (<UuBookKit.References.Caption type=\"<code>\" content=\"…\"/>) of each type on its own (\"Obrázek 3\", \"Ukázka kódu 2\") and lists them in the index of captions; a caption whose type the book does not have shows no name.", {},
+      guard(async () => {
+        const model = await readModel(dir), types = captionTypesOf(model.book);
+        const used = captionsOf(model, langOf(), model.book?.primaryLanguage ?? null).reduce((a, c) => { a[c.type] = (a[c.type] ?? 0) + 1; return a; }, {});
+        return text({ types: Object.entries(types).map(([code, name]) => ({ code, name, captions: used[code] ?? 0 })), unknown: Object.keys(used).filter((c) => !(c in types)) });
+      })),
+    tool("caption_type_set", "Add or rename a TYPE OF CAPTIONS of the book (e.g. code \"code\", name { cs: \"Ukázka kódu\", en: \"Code sample\" } for code samples, \"equation\" for formulas): `code` 3–64 letters, digits or _ (never changes: the captions point at it), `name` in EVERY language of the book. With remove: true the type goes away (refused while a caption has it). Create the type BEFORE the first caption of it; read caption_types first and reuse a type the book has.", {
+        code: z.string(), name: z.record(z.string(), z.string()).optional(), remove: z.boolean().optional(),
+      },
+      guard(async ({ code, name, remove }) => (remove ? done(await mutate("removeCaptionType", code), { code }) : done(await mutate("setCaptionType", code, name ?? {}), { code, types: captionTypesOf((await readModel(dir)).book) })))),
     tool("glossary_get","The terminology of the book: terms with their text in each language, a note, and keep = not translated (a product name, a term kept in English). Follow it when translating and reviewing.", {},
       guard(async () => text(await readGlossary(dir)))),
     tool("glossary_set", "Add or change a term of the glossary (text = { <lang>: term }; a term matching an existing one in any language changes it), or remove one (id + remove). Add terms the author confirms or that the book uses consistently.", { id: z.string().optional(), text: z.record(z.string(), z.string()).optional(), note: z.string().optional(), keep: z.boolean().optional(), remove: z.boolean().optional() },

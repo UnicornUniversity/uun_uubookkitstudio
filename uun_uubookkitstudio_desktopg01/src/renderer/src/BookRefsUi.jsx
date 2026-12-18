@@ -7,20 +7,20 @@ import React from "react";
 import { useContext, useState, useEffect, useMemo, Utils } from "uu5g05";
 import { call, lsiText } from "./api.js";
 import { t } from "@uun/uustudio-ui/i18n.js";
-import { contentsOf, CAPTION_TYPES } from "./bookRefs.js";
+import { contentsOf, captionTypesOf, captionTypeName } from "./bookRefs.js";
 import { Uu5 } from "./PageView.jsx";
-import { forDisplay, captionLabel } from "./display.js";
+import { forDisplay, captionLabel, captionText } from "./display.js";
 import { inLanguage } from "./translation.js";
 
 const Ctx = React.createContext(null);
-/** The context of the book for the components: { dir, pages, captions: { <lang>: [...] }, lang, fallback, page, openPage }. */
+/** The context of the book for the components: { dir, pages, captions: { <lang>: [...] }, types (of captions), lang, fallback, page, openPage }. */
 export const useBookRefs = () => useContext(Ctx);
 
 /** Over the window of a book: the refs of the book (book:refs, again when the book changes). */
 export function BookRefsProvider({ dir, book, lang, openPage, children }) {
   const [captions, setCaptions] = useState({});
   useEffect(() => { if (dir && book) call("book:refs", dir).then((r) => setCaptions(r?.captions ?? {}), () => {}); }, [dir, book]);
-  const value = useMemo(() => ({ dir, pages: book?.pages ?? [], captions, lang, fallback: book?.book?.primaryLanguage ?? null, page: null, openPage, dict: new Map() }), [dir, book, captions, lang, openPage]);
+  const value = useMemo(() => ({ dir, pages: book?.pages ?? [], captions, types: captionTypesOf(book?.book), lang, fallback: book?.book?.primaryLanguage ?? null, page: null, openPage, dict: new Map() }), [dir, book, captions, lang, openPage]);
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
 }
 
@@ -79,23 +79,29 @@ function Contents({ subtree, page }) {
 Contents.uu5Tag = "UuBookKit.Bricks.Contents";
 
 const INDEX_TITLE = { figure: t("Seznam obrázků", "List of figures"), diagram: t("Seznam diagramů", "List of diagrams"), table: t("Seznam tabulek", "List of tables") };
+const indexTitle = (ctx, ty) => INDEX_TITLE[ty] ?? `${t("Seznam", "List")}: ${captionTypeName(ctx?.types, ty, ctx?.lang, ctx?.fallback) ?? ty}`;
 
-/** UuBookKit.References.CaptionIndex: the captions of one type (or of all types, by type) with the pages they are on. */
+/**
+ * UuBookKit.References.CaptionIndex: the captions of one type (or of all types of the book, by type, in the order of its types, as
+ * uuBookKit lists them) with the pages they are on.
+ */
 function CaptionIndex({ type }) {
   const ctx = useBookRefs();
   const all = captionsIn(ctx, ctx?.lang);
-  const types = CAPTION_TYPES.includes(type) ? [type] : CAPTION_TYPES.filter((ty) => all.some((c) => c.type === ty));
+  const known = Object.keys(ctx?.types ?? {});
+  const one = typeof type === "string" && type && type !== "all";
+  const types = one ? [type] : [...known, ...new Set(all.map((c) => c.type).filter((ty) => !known.includes(ty)))].filter((ty) => all.some((c) => c.type === ty));
   const list = (ty) => all.filter((c) => c.type === ty);
   return (
-    <Box kind="index" title={types.length === 1 ? INDEX_TITLE[types[0]] : t("Seznam obrázků, diagramů a tabulek", "List of figures, diagrams and tables")}>
+    <Box kind="index" title={types.length === 1 ? indexTitle(ctx, types[0]) : t("Rejstřík titulků", "Index of captions")}>
       {!types.length || !types.some((ty) => list(ty).length) ? <p className="bkx-none">{t("V knize zatím nejsou žádné popisky tohoto typu.", "The book has no captions of this type yet.")}</p>
         : types.map((ty) => (
           <div key={ty} className="bkx-group">
-            {types.length > 1 && <h4>{INDEX_TITLE[ty]}</h4>}
+            {types.length > 1 && <h4>{indexTitle(ctx, ty)}</h4>}
             <ul className="bkx-list">
               {list(ty).map((c, i) => (
                 <li key={`${c.code ?? i}`}>
-                  <PageLinkTo code={c.page}><span className="bkx-n">{captionLabel(c.type, ctx?.lang, c.n)}:</span> {c.content || t("(bez textu)", "(no text)")}</PageLinkTo>
+                  <PageLinkTo code={c.page}><span className="bkx-n">{captionLabel(c.type, ctx?.lang, c.n, ctx?.types)}:</span> {c.content || t("(bez textu)", "(no text)")}</PageLinkTo>
                   <span className="bkx-page">{nameOf(ctx, c.page)}</span>
                 </li>
               ))}
@@ -134,4 +140,42 @@ function Quotation({ code, baseUri }) {
 }
 Quotation.uu5Tag = "UuBookKit.References.Quotation";
 
-for (const C of [Contents, CaptionIndex, Quotation]) Utils.LibraryRegistry.registerComponent(C);
+/**
+ * UuBookKit.References.Caption in the editor (Ecc): the caption numbered as in the book, the same paragraph as the preview draws
+ * (display.js). Without it the uu5 loader would fetch the component of uuBookKit, which fails without the context of its app.
+ */
+function Caption({ code, type, content, children }) {
+  const ctx = useBookRefs();
+  // uu5 gives the attribute content as children
+  const text = typeof content === "string" ? content : null;
+  return <p className="bk-caption"><em>{captionText({ code, type, content: text ?? "" }, captionsIn(ctx, ctx?.lang), ctx?.lang ?? "cs", ctx?.types ?? null)}{text == null && children}</em></p>;
+}
+Caption.uu5Tag = "UuBookKit.References.Caption";
+
+/** UuBookKit.Bricks.GoToPageLink in the editor: a link with the name of the page; a click selects it in Ecc, it does not leave the page. */
+function GoToPageLink({ page, children }) {
+  const ctx = useBookRefs();
+  const code = typeof page === "string" ? page.trim() : "";
+  const name = nameOf(ctx, code);
+  return <a href={`#bk-page=${code}`} className={name ? undefined : "bkx-gone"} title={name ?? t("Stránka v knize není", "The page is not in the book")} onClick={(e) => e.preventDefault()}>{children ?? name ?? code}</a>;
+}
+GoToPageLink.uu5Tag = "UuBookKit.Bricks.GoToPageLink";
+
+/** A component the studio draws for uuBookKit that fails shows a quiet note with its tag, never the error card of uu5 or a broken section. */
+class Quiet extends React.Component {
+  constructor(props) { super(props); this.state = { error: null }; }
+  static getDerivedStateFromError(error) { return { error }; }
+  componentDidCatch(error) { console.warn(`[${this.props.tag}]`, error?.message ?? error); }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return <span className="bkx-broken" contentEditable={false} title={String(this.state.error?.message ?? this.state.error)}>[{this.props.tag}: {t("nejde zobrazit, upravte ho ve Zdroji", "cannot be shown, edit it in Source")}]</span>;
+  }
+}
+const quiet = (C) => {
+  const Safe = (props) => <Quiet tag={C.uu5Tag}><C {...props} /></Quiet>;
+  Safe.uu5Tag = C.uu5Tag;
+  Safe.displayName = C.name;
+  return Safe;
+};
+
+for (const C of [Contents, CaptionIndex, Quotation, Caption, GoToPageLink]) Utils.LibraryRegistry.registerComponent(quiet(C));

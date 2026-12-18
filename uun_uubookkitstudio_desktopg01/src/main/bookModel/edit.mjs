@@ -2,7 +2,7 @@
 // and returns what it made (a code); bookChanges.mjs writes only the entities that changed, records undo and the journal.
 // New pages and sections get local ids (local:<12 hex>) until the publish gives them their codes in uuBookKit.
 import { cleanTheme } from "../../renderer/src/bookTheme.js";
-import { codeCaptions } from "../../renderer/src/bookRefs.js";
+import { codeCaptions, captionTypesOf, captionTypesUsed, CAPTION_TYPE_CODE } from "../../renderer/src/bookRefs.js";
 import { withFeedback } from "../../renderer/src/feedbackButton.js";
 import { randomBytes } from "node:crypto";
 import { PAGE_STATES } from "./schemas.mjs";
@@ -161,6 +161,36 @@ export function setBookLanguages(model, languages, primary) {
   if (!list.includes(p)) throw new Error(`The primary language ${p} must be one of the languages.`);
   model.book = { ...(model.book ?? {}), languages: list, primaryLanguage: p };
   return list;
+}
+
+/**
+ * A type of captions of the book (uuBookKit …/book/captionManager), new or renamed: `code` (3–64 letters, digits, _; it never changes,
+ * the captions point at it), `names` = { <lang>: name } (≤256 characters; every language of the book). A book read before the studio
+ * knew its types starts from the defaults of uuBookKit (figure, table, diagram).
+ */
+export function setCaptionType(model, code, names) {
+  const c = String(code ?? "").trim();
+  if (!CAPTION_TYPE_CODE.test(c)) throw new Error(`The code of a type of captions has 3 to 64 letters, digits or _ (${c || "empty"}).`);
+  const clean = Object.fromEntries(Object.entries(names ?? {}).map(([l, x]) => [String(l).trim(), String(x ?? "").replace(/\s+/g, " ").trim()]).filter(([l, x]) => l && x));
+  if (!Object.keys(clean).length) throw new Error(`The type of captions ${c} needs a name.`);
+  if (Object.values(clean).some((x) => x.length > 256)) throw new Error("The name of a type of captions has at most 256 characters.");
+  const langs = model.book?.languages?.length ? model.book.languages : [model.book?.primaryLanguage ?? "cs"];
+  const missing = langs.filter((l) => !clean[l]);
+  if (missing.length) throw new Error(`The type of captions ${c} needs a name in every language of the book (missing: ${missing.join(", ")}).`);
+  model.book = { ...(model.book ?? {}), captionTypes: { ...structuredClone(captionTypesOf(model.book)), [c]: clean } };
+  return c;
+}
+
+/** Removes a type of captions; refused while a caption of the book is of that type (uuBookKit would show it without a name). */
+export function removeCaptionType(model, code) {
+  const types = captionTypesOf(model.book);
+  if (!(code in types)) throw new Error(`The book has no type of captions ${code}.`);
+  const used = Object.values(model.section ?? {}).filter((s) => captionTypesUsed(s.content).has(code)).length;
+  if (used) throw new Error(`The type of captions ${code} is used in ${used} section${used === 1 ? "" : "s"}: change those captions first.`);
+  const next = structuredClone(types);
+  delete next[code];
+  model.book = { ...(model.book ?? {}), captionTypes: next };
+  return code;
 }
 
 /** The colours of the book (uuBookKit settings: the main colour of its bars and the text on it); `theme` = { main, fontColor? }. */
@@ -332,4 +362,4 @@ export function setBookFeedback(model, fls) {
   return "aboutDesc";
 }
 
-export const MUTATIONS = { setBookLanguages, setBookTheme, setBookText, setBookInfo, setBookAuthors, setBookColophon, setBookFeedback, addPage, updatePage, movePage, indentPage, setVisible, setStates, removePage, addSection, updateSection, moveSection, removeSection, updateSections };
+export const MUTATIONS = { setBookLanguages, setBookTheme, setCaptionType, removeCaptionType, setBookText, setBookInfo, setBookAuthors, setBookColophon, setBookFeedback, addPage, updatePage, movePage, indentPage, setVisible, setStates, removePage, addSection, updateSection, moveSection, removeSection, updateSections };

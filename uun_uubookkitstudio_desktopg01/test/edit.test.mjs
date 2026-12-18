@@ -118,3 +118,22 @@ test("addSection / updateSection: a caption without a code gets a hexa32 code, k
   Edit.updateSection(model, "p", s, "<uu5string/>text");
   assert.equal(model.section[`p/${s}`].content, "<uu5string/>text");
 });
+
+test("edit: types of captions — the defaults of uuBookKit, a new type in every language, a rename, removal refused while used", () => {
+  const m = fresh();
+  // a book read before the studio knew its types starts from figure, table, diagram
+  assert.equal(Edit.setCaptionType(m, "code", { en: "Code sample" }), "code");
+  assert.deepEqual(Object.keys(m.book.captionTypes), ["figure", "table", "diagram", "code"]);
+  assert.ok(validateEntity("book", m.book).ok);
+  assert.throws(() => Edit.setCaptionType(m, "c", { en: "X" }), /3 to 64/);
+  assert.throws(() => Edit.setCaptionType(m, "kód", { en: "X" }), /3 to 64/);
+  assert.throws(() => Edit.setCaptionType(m, "equation", { cs: "Rovnice" }), /every language.*en/);
+  Edit.setCaptionType(m, "code", { en: "Listing" });
+  assert.deepEqual(m.book.captionTypes.code, { en: "Listing" });
+  const [page, sc] = Object.keys(m.section)[0].split("/");
+  Edit.updateSection(m, page, sc, `${m.section[`${page}/${sc}`].content}<UuBookKit.References.Caption type="code" content="Config"/>`);
+  assert.throws(() => Edit.removeCaptionType(m, "code"), /used in 1 section/);
+  assert.equal(Edit.removeCaptionType(m, "table"), "table");
+  assert.ok(!("table" in m.book.captionTypes));
+  assert.throws(() => Edit.removeCaptionType(m, "nope"), /no type/);
+});

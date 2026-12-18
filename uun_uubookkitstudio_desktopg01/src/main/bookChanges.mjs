@@ -10,7 +10,7 @@ import { readModel, writeEntity } from "./bookStore.mjs";
 
 const LABELS = {
   setBookLanguages: "Jazyky knihy", setBookTheme: "Barvy knihy", setBookText: "Popis a úvod knihy", setBookInfo: "O knize", setBookAuthors: "Autoři knihy", setBookColophon: "Tiráž knihy",
-  setBookFeedback: "Tlačítko zpětné vazby (uuFls)",
+  setBookFeedback: "Tlačítko zpětné vazby (uuFls)", setCaptionType: "Typ titulků", removeCaptionType: "Odebrání typu titulků",
   addPage: "Nová stránka", updatePage: "Úprava stránky", movePage: "Přesun stránky", indentPage: "Odsazení stránky", setVisible: "Viditelnost stránek",
   setStates: "Stav stránek", removePage: "Odebrání stránky", addSection: "Nová sekce", updateSection: "Úprava sekce", moveSection: "Přesun sekce", removeSection: "Odebrání sekce", updateSections: "Sjednocení vzhledu",
 };

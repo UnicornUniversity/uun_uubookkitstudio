@@ -108,7 +108,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     const scoped = o.only ? scopePlan(p.plan, o.only, p.local) : { plan: p.plan, added: [], selected: null };
     prepared.set(dir, { ...p, opts: o, scoped: scoped.plan });
     // the settings of the book changed here (colours, name, texts…): shown as their own card, as the logo of a course in uuCourseKit Studio
-    const bookFields = p.plan.items.flatMap((i) => (i.op === "book" ? Object.keys(i.fields ?? {}) : i.op === "aboutBook" ? [...new Set(Object.keys(i.fields ?? {}).map((f) => (f === "desc" ? "aboutDesc" : ["publisher", "yearOfPublishing", "edition", "isbn"].includes(f) ? "colophon" : f)))] : i.op === "bookText" ? [i.field] : []));
+    const bookFields = p.plan.items.flatMap((i) => (i.op === "book" ? Object.keys(i.fields ?? {}) : i.op === "aboutBook" ? [...new Set(Object.keys(i.fields ?? {}).map((f) => (f === "desc" ? "aboutDesc" : ["publisher", "yearOfPublishing", "edition", "isbn"].includes(f) ? "colophon" : f)))] : i.op === "bookText" ? [i.field] : i.op === "captionTypes" ? ["captionTypes"] : []));
     return { ...planView(scoped.plan), tree: planTree(p.plan, p.local), added: scoped.added, selected: scoped.selected, full: o.full, total: p.plan.items.length, bookFields };
   }
   /** The plan as the window shows it: no content of the remote model, conflicts with both texts. */

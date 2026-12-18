@@ -5,6 +5,7 @@
 // Page names and states live on the page only (uuBookKit repeats them as label/state in the structure; the publish fills them in).
 // What only uuBookKit needs (sys.rev, ids, locks, authors) goes to `meta`, kept in .studio/remote.json next to the hash of each entity.
 import { hashOf } from "@uun/uustudio-core/store";
+import { captionTypesFromMap } from "../../renderer/src/bookRefs.js";
 
 export { hashOf };
 
@@ -78,10 +79,15 @@ export function readingOrder(structure) {
 
 const pick = (o, keys) => Object.fromEntries(keys.filter((k) => o?.[k] !== undefined).map((k) => [k, o[k]]));
 
-/** The book from sys/uuAppWorkspace/load (`data`) and getAboutBook (`about`, its authors; null when it could not be read) → { book, meta }. */
-export function normalizeWorkspace(ws, about = null) {
+/**
+ * The book from sys/uuAppWorkspace/load (`data`), getAboutBook (`about`, its authors; null when it could not be read) and
+ * getCaptionTypeMap (`typeMap`, the types of its captions; null when it could not be read) → { book, meta }.
+ */
+export function normalizeWorkspace(ws, about = null, typeMap = null) {
   const d = ws?.data ?? ws ?? {};
   const book = pick(d, BOOK_FIELDS);
+  const types = captionTypesFromMap(typeMap);
+  if (types && Object.keys(types).length) book.captionTypes = types;
   if (about) {
     for (const f of ["leadingAuthorList", "otherAuthorList"]) book[f] = (about[f] ?? []).map(cleanAuthor);
     book.aboutDesc = typeof about.desc === "string" ? about.desc : "<uu5string/>";
@@ -126,9 +132,9 @@ export const emptyModel = () => ({ book: null, structure: [], page: {}, section:
  * The whole book: { workspace, structure (getBookStructure), pages: [loadPage dtoOut] } → { model, meta }.
  * `meta` maps entity keys to what the publish needs ({ rev, … }); pages missing in `pages` keep the label and state of the structure.
  */
-export function normalizeRemote({ workspace, about = null, structure, pages }) {
+export function normalizeRemote({ workspace, about = null, typeMap = null, structure, pages }) {
   const model = emptyModel(), meta = {};
-  const b = normalizeWorkspace(workspace, about);
+  const b = normalizeWorkspace(workspace, about, typeMap);
   model.book = b.book;
   meta.book = b.meta;
   const map = structure?.itemMap ?? {};

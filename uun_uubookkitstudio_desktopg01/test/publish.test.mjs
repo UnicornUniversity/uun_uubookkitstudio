@@ -399,3 +399,21 @@ test("unpublish: the page and its published subpages go to the trash of uuBookKi
     assert.deepEqual(next.incoming, []);
   } finally { await t.done(); }
 });
+
+test("publish: a type of captions added here goes with setCaptionTypeMap, first; one added in uuBookKit meanwhile stays", async () => {
+  const t = await setup();
+  try {
+    const { dir, changes, server } = t;
+    assert.deepEqual(Object.keys((await readModel(dir)).book.captionTypes), ["figure", "table", "diagram"]);
+    await changes.mutate(dir, "setCaptionType", "code", { en: "Code sample" });
+    server.typeMap.equation = { name: { en: "Equation" } };
+    const { plan } = await preparePublish({ dir, client: server });
+    assert.equal(plan.items[0].op, "captionTypes");
+    assert.deepEqual(plan.items[0].changes, { code: { en: "Code sample" } });
+    await publish({ dir, client: server, plan });
+    assert.deepEqual(Object.keys(server.typeMap), ["figure", "table", "diagram", "equation", "code"]);
+    assert.deepEqual(server.typeMap.code, { name: { en: "Code sample" } });
+    assert.ok((await readModel(dir)).book.captionTypes.equation);
+    assert.deepEqual((await preparePublish({ dir, client: server })).plan.items, []);
+  } finally { await t.done(); }
+});
