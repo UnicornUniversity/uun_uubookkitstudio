@@ -1,6 +1,6 @@
 {
   "name": "uun-uubookkitstudio-desktopg01",
-  "version": "0.7.1",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "uuBookKit Studio — desktop app for authoring and reviewing uuBookKit books with an AI model (Claude Code, Codex)",
