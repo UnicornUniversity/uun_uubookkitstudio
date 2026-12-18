@@ -85,7 +85,7 @@ function PageLink({ r, lang, onOpenPage }) {
       <StateDot state={r.state} />
       <button type="button" className={`link bsv-name${r.visible ? "" : " mute"}`} title={`${tr("Otevřít stránku", "Open the page")} · ${stateLabel(r.state ?? "initial")}${r.visible ? "" : tr(" · skrytá", " · hidden")}`} onClick={() => onOpenPage(r.code)}>{name}</button>
       {!r.visible && <span className="bsv-hidden" title={tr("Skrytá stránka", "Hidden page")}><Ico name="hidden" /></span>}
-      {issue && <span className="ct-cons" title={tr(`Nejednotné s knihou: ${pageIssueText(issue)} (Revize → Konzistence)`, `Inconsistent with the book: ${pageIssueText(issue)} (Review → Consistency)`)}><Ico name="layers" /></span>}
+      {issue && <span className="ct-cons" title="" data-hint={tr(`Nejednotné se zbytkem knihy: ${pageIssueText(issue)}. Podrobnosti v Revize → Konzistence.`, `Inconsistent with the rest of the book: ${pageIssueText(issue)}. Details in Review → Consistency.`)}><Ico name="layers" /></span>}
     </>
   );
 }

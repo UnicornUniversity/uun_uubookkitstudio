@@ -170,12 +170,31 @@ export function contradictionsIn(text, facts, page) {
   return out;
 }
 
-/** Whether a page still says the value of its fact (its number, or its words). */
+// small counts written as words ("pět kontrolních bodů", "five checkpoints"): their Czech and English forms, matched as whole words
+const COUNT_WORDS = [
+  [1, "jeden jedna jedno jednoho jednomu jednom jedne jedni jednu jednim one"], [2, "dva dve dvou dvema two"], [3, "tri trech trem tremi three"],
+  [4, "ctyri ctyr ctyrech ctyrem ctyrmi four"], [5, "pet peti five"], [6, "sest sesti six"], [7, "sedm sedmi seven"], [8, "osm osmi eight"],
+  [9, "devet deviti nine"], [10, "deset deseti ten"], [11, "jedenact jedenacti eleven"], [12, "dvanact dvanacti twelve"],
+].map(([n, w]) => [n, w.split(" ")]);
+const countsIn = (text) => {
+  const words = new Set(fold(text).split(/[^\p{L}]+/u).filter(Boolean));
+  return new Set(COUNT_WORDS.filter(([, forms]) => forms.some((w) => words.has(w))).map(([n]) => n));
+};
+/** The part of a word compared in an inflected text: Czech endings vary (doba / doby, zpráv / zprávy). */
+const stemOf = (w) => (w.length >= 6 ? w.slice(0, 5) : w.length >= 4 ? w.slice(0, w.length - 1) : w);
+const squash = (s) => fold(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+/**
+ * Whether a page still says its fact: the recorded sentence is on the page, or its value is (the number, also written as a word for a
+ * small count; or the words, by their stems).
+ */
 export function pageStates(text, fact) {
+  const st = squash(fact.statement);
+  if (st.length >= 12 && squash(text).includes(st)) return true;
   const v = normValue(fact.value);
-  if (v.q) return quantitiesOf(text).some((q) => q.dim === v.q.dim && near(q.base, v.q.base));
+  if (v.q) return quantitiesOf(text).some((q) => q.dim === v.q.dim && near(q.base, v.q.base)) || (!v.q.dim && Number.isInteger(v.q.n) && countsIn(text).has(v.q.n));
   const f = fold(text).replace(/[^\p{L}\p{N}.]+/gu, " ");
-  return v.text.split(" ").filter((w) => w.length >= 2).every((w) => f.includes(w.slice(0, 5)));
+  return v.text.split(" ").filter((w) => w.length >= 2).every((w) => f.includes(stemOf(w)));
 }
 
 /** A contradiction as one line for the agent. */

@@ -11,6 +11,7 @@ import UuEcc from "uu_editablecomponentcontentg04";
 import { Uu5String } from "uu5stringg01";
 import { useBookImages } from "./useBookImages.js";
 import { eccToUu5String } from "./eccContent.js";
+import { t } from "@uun/uustudio-ui/i18n.js";
 
 // level 1 as the page of uuBookKit gives it (the name of the page): a UU5.Bricks.Section of the section has level 2 (h2). Without
 // props Ecc puts an undefined level around the content and the bricks start again at level 1.
@@ -24,6 +25,26 @@ export function EccToolbarProvider({ children }) {
 }
 export function EccToolbar() {
   return <div className="bk-ecc-toolbar"><Uu5Elements.Toolbar /></div>;
+}
+
+/**
+ * Ecc draws each component inside its own boundary; this one catches what is left (Ecc itself), so the page and the other sections
+ * stay usable and the section can be edited in its source.
+ */
+export class EccBoundary extends React.Component {
+  constructor(props) { super(props); this.state = { error: null }; }
+  static getDerivedStateFromError(error) { return { error }; }
+  componentDidCatch(error) { console.warn("[ecc]", error?.message ?? error); }
+  componentDidUpdate(prev) { if (prev.content !== this.props.content && this.state.error) this.setState({ error: null }); }
+  render() {
+    if (!this.state.error) return this.props.children;
+    return (
+      <div className="bk-fallback" role="alert">
+        <div className="mute">{t("Sekci se v editoru nepodařilo vykreslit", "The editor could not render the section")}: {String(this.state.error?.message ?? this.state.error).split("\n")[0]}</div>
+        {this.props.toSource && <button type="button" className="link" onClick={this.props.toSource}>{t("Upravit ve Zdroji", "Edit in Source")}</button>}
+      </div>
+    );
+  }
 }
 
 export default function EccSection({ content, img, lang, onChange }) {

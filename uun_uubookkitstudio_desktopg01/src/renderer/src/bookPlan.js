@@ -3,6 +3,7 @@
 // the author (```book-questions), cut out of the answer; editing the tree; and the messages that answer the questions, approve the
 // (edited) plan or ask for a revision. Pure functions: the window, the main process and the tests use them.
 import { t } from "@uun/uustudio-ui/i18n.js";
+import { settlePlans } from "@uun/uustudio-core/planState";
 
 export const CHANGES = ["add", "modify", "keep", "remove", "move"];
 export const FENCE = { plan: "book-plan", questions: "book-questions" };
@@ -18,12 +19,12 @@ function cut(text, lang) {
 const str = (v) => (v == null ? "" : String(v)).trim();
 const change = (v) => (CHANGES.includes(v) ? v : undefined);
 
-/** A page of the plan: { name, code?, change?, goal?, sections: [{ title, note? }], sources?: [ids], children: [page] }. */
+/** A page of the plan: { name, code?, change?, goal?, sections: [{ title, note?, comment? }], sources?: [ids], children: [page] }. */
 function normalizePage(p, depth = 0) {
   return {
     name: str(p?.name), ...(p?.code ? { code: String(p.code) } : {}), ...(change(p?.change) ? { change: p.change } : {}),
     ...(str(p?.goal) ? { goal: str(p.goal) } : {}),
-    sections: (Array.isArray(p?.sections) ? p.sections : []).slice(0, 40).map((s) => (typeof s === "string" ? { title: s.trim() } : { title: str(s?.title ?? s?.name), ...(str(s?.note) ? { note: str(s.note) } : {}) })).filter((s) => s.title),
+    sections: (Array.isArray(p?.sections) ? p.sections : []).slice(0, 40).map((s) => (typeof s === "string" ? { title: s.trim() } : { title: str(s?.title ?? s?.name), ...(str(s?.note) ? { note: str(s.note) } : {}), ...(str(s?.comment) ? { comment: str(s.comment) } : {}) })).filter((s) => s.title),
     ...(Array.isArray(p?.sources) && p.sources.length ? { sources: p.sources.map(String).slice(0, 20) } : {}),
     ...(str(p?.comment) ? { comment: str(p.comment) } : {}),
     children: depth < 5 ? (Array.isArray(p?.children) ? p.children : Array.isArray(p?.pages) ? p.pages : []).map((c) => normalizePage(c, depth + 1)) : [],
@@ -146,12 +147,21 @@ export function approvalMessage(entry) {
   return parts.join("\n\n");
 }
 
-/** [{ path, label, comment }] of every commented page. */
+/** A change of one section of a page (its comment): `updateNode` for the sections of the page at `path`. */
+export function updateSection(plan, path, k, patch) {
+  const p = clone(plan), s = nodeAt(p, path).sections;
+  s[k] = { ...s[k], ...patch };
+  for (const key of Object.keys(patch)) if (s[k][key] === undefined) delete s[k][key];
+  return p;
+}
+
+/** [{ path, label, comment }] of every commented page and section (a section: `section` = its index). */
 export function planComments(plan) {
   const out = [];
   const walk = (list, path) => list.forEach((n, i) => {
-    const pth = [...path, i];
-    if (str(n.comment)) out.push({ path: pth, label: t(`Stránka „${n.name || "(bez názvu)"}“`, `Page “${n.name || "(untitled)"}”`), comment: str(n.comment) });
+    const pth = [...path, i], page = n.name || t("(bez názvu)", "(untitled)");
+    if (str(n.comment)) out.push({ path: pth, label: t(`Stránka „${page}“`, `Page “${page}”`), comment: str(n.comment) });
+    (n.sections ?? []).forEach((s, k) => { if (str(s.comment)) out.push({ path: pth, section: k, label: t(`Sekce „${s.title}“ (stránka „${page}“)`, `Section “${s.title}” (page “${page}”)`), comment: str(s.comment) }); });
     walk(n.children, pth);
   });
   walk(plan?.pages ?? [], []);
@@ -171,16 +181,7 @@ export function revisionMessage(entry, note) {
 /** A revision sent without the block keeps the structure of the plan before it. */
 export const inheritStructure = (text, prevPlan) => (prevPlan ? clone(prevPlan) : null);
 
-/** A proposed plan the author then had carried out (the agent worked after a message in Agent mode) is approved. */
-function settlePlans(list) {
-  let out = list;
-  list.forEach((e, i) => {
-    if (e.kind !== "plan" || e.state !== "proposed") return;
-    const after = list.slice(i + 1), u = after.findIndex((x) => x.kind === "user" && !x.plan && !x.rulesOnly);
-    if (u >= 0 && after.slice(u + 1).some((x) => x.kind === "steps")) { if (out === list) out = [...list]; out[i] = { ...e, state: "approved" }; }
-  });
-  return out;
-}
+// a plan carried out is approved, then done or unfinished: settlePlans of @uun/uustudio-core (the same in every studio)
 /** Answers of Plan mode in the history of a chat that look like plans become plan entries. */
 export function plansFromHistory(entries) {
   let lastUser = null, changed = false;

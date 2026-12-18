@@ -1,6 +1,6 @@
 // Revize → Konzistence: the consistency of the whole book (consistency.mjs) — the look of its sections, the make-up of its pages, its
 // facts and its terms. Built like the upkeep of uuCourseKit Studio (Kontrola → Report → Údržba kurzu): a card per kind with what is off,
-// "Zobrazit které" for the list, and on the right what fixes it — the app itself for the props of the look (picked, one step of undo),
+// the button "Zobrazit které" for the list (over the whole width of the card), and on the right what fixes it — the app itself for the props of the look (picked, one step of undo),
 // the agent for the rest.
 import React from "react";
 import { useState, useEffect, useCallback, useRef } from "uu5g05";
@@ -43,22 +43,32 @@ function devText(d) {
   return `${r.title}: ${t("kniha", "book")} ${none(d.expected)}, ${t("tady", "here")} ${none(d.found)}`;
 }
 
-function UpCard({ icon, title, text, list, actions }) {
+/** A card of one kind: what is off, the buttons under it (the list, more), on the right what fixes it; the list over the whole card. */
+function UpCard({ icon, title, text, list, more = null, actions }) {
   const [open, setOpen] = useState(false);
   return (
     <div className="cv-card au-upkeep" role="status">
-      <Ico name={icon} />
-      <div className="grow">
-        <b>{title}</b>
-        <div className="mute">{text} {list && <button type="button" className="link" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? t("Skrýt seznam", "Hide the list") : t("Zobrazit které", "Show which")}</button>}</div>
-        {open && list}
+      <div className="au-upkeep-head">
+        <Ico name={icon} />
+        <div className="grow">
+          <b>{title}</b>
+          <div className="mute">{text}</div>
+          {(list || more) && (
+            <div className="au-upkeep-btns">
+              {list && <button type="button" className="secondary sm" aria-expanded={open} onClick={() => setOpen(!open)}><Ico name={open ? "chevU" : "chevD"} />{open ? t("Skrýt seznam", "Hide the list") : t("Zobrazit které", "Show which")}</button>}
+              {more}
+            </div>
+          )}
+        </div>
+        {actions}
       </div>
-      {actions}
+      {open && list}
     </div>
   );
 }
+/** A row of a list: what (it may wrap) and where under it; a click opens the page. */
 const Row = ({ onClick, main, sub }) => (
-  <li><button type="button" onClick={onClick} title={t("Otevřít stránku", "Open the page")}><span className="grow">{main}</span>{sub && <span className="mute cs-sub">{sub}</span>}<Ico name="chevR" /></button></li>
+  <li><button type="button" onClick={onClick} title={t("Otevřít stránku", "Open the page")}><span className="grow cs-row"><span className="cs-main">{main}</span>{sub && <span className="mute cs-sub">{sub}</span>}</span><Ico name="chevR" /></button></li>
 );
 
 export default function ConsistencyPanel({ dir, lang, rep, nameOf = {}, onOpen, onAsk = null, onFacts = null, canEdit = false }) {
@@ -147,7 +157,8 @@ export default function ConsistencyPanel({ dir, lang, rep, nameOf = {}, onOpen, 
 
       {nFacts > 0 && (
         <UpCard icon="check" title={t("Fakta", "Facts")}
-          text={<>{[facts.conflicts.length ? plural(facts.conflicts.length, ["fakt má v knize dvě hodnoty", "fakta mají v knize dvě hodnoty", "faktů má v knize dvě hodnoty"], ["fact has two values in the book", "facts have two values in the book"]) : "", facts.stale.length ? plural(facts.stale.length, ["fakt už stránka neuvádí", "fakta už stránky neuvádějí", "faktů už stránky neuvádějí"], ["fact is no longer on its page", "facts are no longer on their pages"]) : ""].filter(Boolean).join(", ")}.{onFacts && <> <button type="button" className="link" onClick={onFacts}>{t("Fakta knihy", "Facts of the book")}</button></>}</>}
+          text={<>{[facts.conflicts.length ? plural(facts.conflicts.length, ["fakt má v knize dvě hodnoty", "fakta mají v knize dvě hodnoty", "faktů má v knize dvě hodnoty"], ["fact has two values in the book", "facts have two values in the book"]) : "", facts.stale.length ? plural(facts.stale.length, ["fakt už stránka neuvádí", "fakta už stránky neuvádějí", "faktů už stránky neuvádějí"], ["fact is no longer on its page", "facts are no longer on their pages"]) : ""].filter(Boolean).join(", ")}.</>}
+          more={onFacts && <button type="button" className="secondary sm" onClick={onFacts} title={t("Všechna fakta knihy (Revize → Věcná revize)", "All facts of the book (Review → Fact review)")}><Ico name="check" />{t("Fakta knihy", "Facts of the book")}</button>}
           list={<ul className="au-upkeep-list">
             {facts.conflicts.map((c) => <Row key={c.subject} onClick={() => onOpen(c.values[0].pages[0])} main={c.subject} sub={c.values.map((v) => `${v.value} (${v.pages.map(name).join(", ")})`).join(" × ")} />)}
             {facts.stale.map((f) => <Row key={f.id} onClick={() => onOpen(f.page)} main={`${f.subject} = ${f.value}`} sub={t(`stránka „${f.name}“ to už neuvádí`, `no longer on the page “${f.name}”`)} />)}

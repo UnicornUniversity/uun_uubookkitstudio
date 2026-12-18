@@ -94,3 +94,15 @@ test("facts: the write tools say a contradiction, page_get gives the facts of th
     assert.deepEqual(turnFindings({ before, after: longer, lang: "cs", facts }).facts.map((x) => [x.page, x.kind]), [["C", "unrecorded"]]);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("facts: a page still states its fact in its recorded sentence, as a count in words, or in other word forms", () => {
+  const count = { subject: "kontrolní body uplinku", value: "5", statement: "Tabulka 12 uvádí pět kontrolních bodů datové cesty.", page: "A" };
+  assert.ok(pageStates("Úvod. Tabulka 12 uvádí pět kontrolních bodů datové cesty. Další text.", count), "the recorded sentence");
+  assert.ok(pageStates("Cestu ověříte v pěti kontrolních bodech.", { ...count, statement: "" }), "a count written as a word");
+  assert.ok(!pageStates("Cestu ověříte ve čtyřech kontrolních bodech.", { ...count, statement: "" }), "another count");
+  assert.ok(!pageStates("Petr ověří cestu.", { ...count, statement: "" }), "a word that only starts like a count");
+  const words = { subject: "odhad využití rádiového času", value: "doba vysílání a četnost zpráv", statement: "", page: "A" };
+  assert.ok(pageStates("Z doby vysílání a četnosti zpráv odhadněte zatížení.", words), "other forms of the words");
+  assert.ok(!pageStates("Zatížení odhadněte z výkonu vysílače.", words));
+  assert.ok(!pageStates("Interval je 15 minut.", { subject: "interval", value: "30 min", statement: "Interval je 30 minut.", page: "A" }), "the sentence changed");
+});

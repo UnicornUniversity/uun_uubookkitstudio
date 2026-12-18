@@ -29,6 +29,24 @@ function objectElement(sectionEl, target) {
   const els = [...sectionEl.querySelectorAll("[data-annot-object]")].map((el) => ({ el, o: objectOfElement(el) })).filter((x) => x.o?.type === target.type);
   return (els.find((x) => x.o.key === target.key) ?? els.find((x) => x.o.n === target.n))?.el ?? null;
 }
+/**
+ * A floating bar (fixed, drawn above its point) kept whole inside the window: moved sideways from the edge, and under the point
+ * (`below`) when there is no room above it. A ref callback: runs after each drawing.
+ */
+const fitInView = (top, below) => (el) => {
+  if (!el) return;
+  el.style.top = `${top}px`; el.style.marginLeft = "0px"; el.style.removeProperty("transform");
+  const m = 8, w = window.innerWidth, h = window.innerHeight;
+  let r = el.getBoundingClientRect();
+  if (r.top < m) {
+    // no room above: under the point, or at the top of the window when the point is far below it too
+    const y = below != null && below + 8 + r.height < h - m ? below + 8 : m;
+    el.style.transform = "translate(-50%, 0)"; el.style.top = `${y}px`;
+    r = el.getBoundingClientRect();
+  }
+  if (r.left < m) el.style.marginLeft = `${m - r.left}px`;
+  else if (r.right > w - m) el.style.marginLeft = `${w - m - r.right}px`;
+};
 /** The box of a wrapper (display: contents has none of its own). */
 const boxOf = (el) => { const r = el.ownerDocument.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect(); };
 const labelOf = (labels, c) => (labels?.[c] && typeof labels[c] === "object" ? t(labels[c].cs, labels[c].en) : labels?.[c]) || c;
@@ -194,7 +212,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
       const anchor = s != null && e != null ? makeAnchor(proj.text, s, e) : null;
       if (!anchor) return;
       const rect = range.getBoundingClientRect();
-      setBubble({ x: rect.left + rect.width / 2, y: rect.top, section: el.dataset.annotSection, anchor });
+      setBubble({ x: rect.left + rect.width / 2, y: rect.top, bottom: rect.bottom, section: el.dataset.annotSection, anchor });
     }, 0);
     // a click on highlighted text opens its card
     const click = (ev) => {
@@ -224,7 +242,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
       if (ev?.relatedTarget?.closest?.(".bk-obj-btn")) { clearTimeout(hoverTimer.current); return; }
       clearTimeout(hoverTimer.current); hoverTimer.current = setTimeout(() => setHover(null), 350);
     };
-    const scrolled = () => setHover(null);
+    const scrolled = (ev) => { if (ev.target?.closest?.(".bk-bubble")) return; setHover(null); setBubble(null); setMarkPop(null); };
     root.addEventListener("mouseover", move);
     root.addEventListener("mouseleave", leave);
     window.addEventListener("scroll", scrolled, true);
@@ -297,7 +315,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
   return (
     <>
       {bubble && (
-        <div className="bk-bubble" role="toolbar" aria-label={t("Revize výběru", "Review the selection")} style={{ left: bubble.x, top: bubble.y }} onMouseDown={(e) => e.preventDefault()}>
+        <div className="bk-bubble" ref={fitInView(bubble.y, bubble.bottom)} role="toolbar" aria-label={t("Revize výběru", "Review the selection")} style={{ left: bubble.x }} onMouseDown={(e) => e.preventDefault()}>
           <button type="button" onClick={() => fromBubble("comment")}><Ico name="comment" /><span>{t("Komentovat", "Comment")}</span></button>
           <span className="bk-bubble-colors" title={t("Zvýraznit (jako zvýrazňovačem; barva nic neznamená)", "Highlight (as with a highlighter; the colour means nothing)")}>{COLORS.map((c) => <button key={c} type="button" className={`bk-dot bk-c-${c}`} title={t("Zvýraznit", "Highlight")} aria-label={t(`Zvýraznit (${labelOf(labels, c)})`, `Highlight (${labelOf(labels, c)})`)} onClick={() => fromBubble("highlight", c)} />)}</span>
           {!bubble.object && <button type="button" onClick={() => fromBubble("suggestion")}><Ico name="file" /><span>{t("Navrhnout úpravu", "Suggest an edit")}</span></button>}
@@ -305,7 +323,7 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
         </div>
       )}
       {mark && (
-        <div className="bk-bubble bk-markbar" role="toolbar" aria-label={t("Zvýraznění", "Highlight")} style={{ left: markPop.x, top: markPop.y - 8 }} onMouseDown={(e) => e.preventDefault()}>
+        <div className="bk-bubble bk-markbar" ref={fitInView(markPop.y - 8, markPop.y + 8)} role="toolbar" aria-label={t("Zvýraznění", "Highlight")} style={{ left: markPop.x }} onMouseDown={(e) => e.preventDefault()}>
           <span className="bk-bubble-colors">{COLORS.map((c) => <button key={c} type="button" className={`bk-dot bk-c-${c}${mark.color === c ? " on" : ""}`} title={t("Změnit barvu", "Change the colour")} aria-label={labelOf(labels, c)} aria-pressed={mark.color === c} onClick={() => setMark({ color: c })} />)}</span>
           {mark.anchor && <button type="button" onClick={() => { setMarkPop(null); fromBubble("comment", null, { section: mark.section, anchor: mark.anchor }); }}><Ico name="comment" /><span>{t("Komentovat", "Comment")}</span></button>}
           <button type="button" title={t("Odebrat zvýraznění", "Remove the highlight")} onClick={() => setMark(null)}><Ico name="trash" /><span>{t("Odebrat", "Remove")}</span></button>
@@ -570,8 +588,10 @@ export function FactsCard({ dir, lang, nameOf, onOpen, onRecord = null, onFix = 
   );
 }
 
-export function ReviewPanel({ ann, pages, lang, onOpen, states = {}, onAskAll = null, shareCard = null, onBookReview = null, onBookCitationCheck = null, onBookFactCheck = null, onBookPersonaCheck = null, personas = null, onPersonas = null, factsCard = null, consistency = null }) {
+export function ReviewPanel({ ann, pages, lang, onOpen, states = {}, onAskAll = null, shareCard = null, onBookReview = null, onBookCitationCheck = null, onBookFactCheck = null, onBookPersonaCheck = null, personas = null, onPersonas = null, factsCard = null, consistency = null, modeRequest = null }) {
   const [mode, setMode] = useState("report");
+  // a part of the review opened from elsewhere (the mark of inconsistency in the tree → Konzistence): { mode, n }
+  useEffect(() => { if (modeRequest?.mode) setMode(modeRequest.mode); }, [modeRequest?.n]);
   const [status, setStatus] = useState("open");
   const [kind, setKind] = useState("");
   const [opened, setOpened] = useState(() => new Set());

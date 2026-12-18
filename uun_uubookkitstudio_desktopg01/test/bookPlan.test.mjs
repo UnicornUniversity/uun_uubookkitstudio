@@ -52,3 +52,16 @@ test("bookPlan: approval of an edited plan, comments, history", () => {
   assert.equal(h[1].kind, "plan");
   assert.equal(h[1].state, "proposed");
 });
+
+test("a comment on a section of a page goes to the revision and not to the approval", async () => {
+  const { updateSection, revisionMessage, normalizePlan } = await import("../src/renderer/src/bookPlan.js");
+  const plan = normalizePlan({ pages: [{ name: "Úvod", sections: [{ title: "Cíl" }, { title: "Postup", note: "kroky" }], children: [] }] });
+  const c = updateSection(plan, [0], 1, { comment: "přidej příklad" });
+  assert.deepEqual(c.pages[0].sections[1], { title: "Postup", note: "kroky", comment: "přidej příklad" });
+  assert.equal(plan.pages[0].sections[1].comment, undefined, "the plan itself is not changed");
+  assert.deepEqual(planComments(c).map((x) => [x.section, x.comment]), [[1, "přidej příklad"]]);
+  assert.match(revisionMessage({ plan: c }, ""), /Sekce „Postup“ \(stránka „Úvod“\): přidej příklad/);
+  assert.equal(updateSection(c, [0], 1, { comment: undefined }).pages[0].sections[1].comment, undefined);
+  assert.equal(normalizePlan(c).pages[0].sections[1].comment, "přidej příklad");
+  assert.doesNotMatch(approvalMessage({ plan: c, original: { plan }, text: "", questions: [] }), /přidej příklad/);
+});
