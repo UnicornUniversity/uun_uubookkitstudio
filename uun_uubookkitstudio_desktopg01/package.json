@@ -8,12 +8,14 @@
   "scripts": {
     "test": "node --test \"test/*.test.mjs\"",
     "build:renderer": "vite build",
+    "build:native": "node scripts/build-native.mjs",
+    "postinstall": "node scripts/build-native.mjs",
     "start": "vite build && electron .",
     "dev": "STUDIO_DEBUG=1 npm start",
     "icon": "electron scripts/make-icon.mjs",
-    "pack": "vite build && electron-builder --config electron-builder.config.cjs --dir",
-    "dist:mac": "vite build && electron-builder --config electron-builder.config.cjs --mac --arm64",
-    "dist:mac:x64": "vite build && electron-builder --config electron-builder.config.cjs --mac --x64",
+    "pack": "node scripts/build-native.mjs --strict && vite build && electron-builder --config electron-builder.config.cjs --dir",
+    "dist:mac": "node scripts/build-native.mjs --strict && vite build && electron-builder --config electron-builder.config.cjs --mac --arm64",
+    "dist:mac:x64": "node scripts/build-native.mjs --strict && vite build && electron-builder --config electron-builder.config.cjs --mac --x64",
     "dist:win": "vite build && electron-builder --config electron-builder.config.cjs --win",
     "dist:linux": "vite build && electron-builder --config electron-builder.config.cjs --linux"
   },

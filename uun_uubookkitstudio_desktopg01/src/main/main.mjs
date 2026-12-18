@@ -16,6 +16,7 @@ import { buildMenuTemplate } from "./menu.mjs";
 import { createAppUpdater } from "./appUpdate.mjs";
 import { createSetup } from "./setup.mjs";
 import { authorizeRegistryCatalogue } from "./registryAuth.mjs";
+import { installHelpSearch } from "@uun/uustudio-core/helpSearch";
 
 const RENDERER = path.resolve(import.meta.dirname, "../renderer");
 const ORIGIN = "app://studio";
@@ -143,7 +144,15 @@ app.whenReady().then(async () => {
     const fn = api[ch];
     api[ch] = async (...a) => { const r = await fn(...a); api["agent:available"]?.(true)?.catch?.(() => {}); return r; };
   }
-  // a link in Settings (https only, in the browser)
+  // Help → User Guide…: the Markdown chapters of docs/user/<cs|en> (shown in HelpDialog.jsx of @uun/uustudio-ui)
+  const DOCS = path.resolve(import.meta.dirname, "../../docs");
+  api["help:docs"] = async (lang) => {
+    const { readdir, readFile } = await import("node:fs/promises");
+    const dir = path.join(DOCS, "user", lang === "en" ? "en" : "cs");
+    const names = (await readdir(dir)).filter((n) => /^[\w.-]+\.md$/.test(n));
+    return Promise.all(names.map(async (file) => ({ file, text: await readFile(path.join(dir, file), "utf8") })));
+  };
+  // a link in Settings or in the guide (https only, in the browser)
   api["help:openUrl"] = (url) => { if (typeof url !== "string" || !/^https:\/\//.test(url)) throw new Error("Only https links can be opened."); shell.openExternal(url); return true; };
   const updater = createAppUpdater({ app, net, shell, emit: (ch, payload) => win?.webContents.send(ch, payload), file: path.join(app.getPath("userData"), "update.json") });
   Object.assign(api, updater.channels);
@@ -160,7 +169,14 @@ app.whenReady().then(async () => {
     });
   }
   ipcMain.handle("app:menuContext", async (_e, dir) => { currentProject = typeof dir === "string" ? dir : null; await rebuildMenu(); return { ok: true, data: null }; });
-  ipcMain.handle("app:setLang", async (_e, l) => { uiLang = l === "en" ? "en" : "cs"; setUiLang(uiLang); await rebuildMenu(); return { ok: true, data: null }; });
+  // the user guide in the search field of the macOS Help menu: a Help Topic picked there opens the guide at that section
+  const helpSearch = () => {
+    try {
+      const r = installHelpSearch({ appPath: app.getAppPath(), lang: uiLang, onAction: (action) => { if (!win || win.isDestroyed()) return; if (win.isMinimized()) win.restore(); win.show(); win.focus(); win.webContents.send("menu:action", action); } });
+      if (r !== true && process.platform === "darwin") console.warn(`Help search: ${r}`);
+    } catch (e) { console.warn(`Help search: ${e.message}`); }
+  };
+  ipcMain.handle("app:setLang", async (_e, l) => { uiLang = l === "en" ? "en" : "cs"; setUiLang(uiLang); await rebuildMenu(); helpSearch(); return { ok: true, data: null }; });
   // versions of what the app is built from (the About dialog)
   const depVersion = (name) => { try { return JSON.parse(readFileSync(path.join(app.getAppPath(), "node_modules", name, "package.json"), "utf8")).version; } catch { return null; } };
   ipcMain.handle("app:meta", () => ({ ok: true, data: {
@@ -170,6 +186,7 @@ app.whenReady().then(async () => {
   } }));
   app.setAboutPanelOptions({ applicationName: APP_NAME, applicationVersion: app.getVersion(), copyright: "Unicorn" });
   await rebuildMenu();
+  helpSearch();
   ipcMain.handle("theme:set", (_e, pref) => { nativeTheme.themeSource = ["light", "dark"].includes(pref) ? pref : "system"; return { ok: true, data: null }; });
   createWindow();
   // debugging aid (as in uuCourseKit Studio): STUDIO_SCRIPT=<file.mjs> runs `export default async ({ win, js, capture, wait, api }) => …`

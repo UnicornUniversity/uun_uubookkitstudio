@@ -7,7 +7,7 @@ Pravidla výše platí pro celou rodinu studií. Níže jsou pravidla specifick�
 - **Aplikace:** `uun_uubookkitstudio_desktopg01`, verze v jejím `package.json`.
 - **Reference:** `../Misc/uun_uucoursekitstudio/uun_uucoursekitstudio_desktopg01`. Před každou změnou UI použij skill `coursekit-parity`.
 - **Repozitář:** `origin` = GitHub `UnicornUniversity/uun_uubookkitstudio`, odtud jdou releasy i self-update.
-- **Dokumenty:** `docs/plan.md` (návrh a fáze, česky), `docs/bookkit-model.md` (uuCmd uuBookKit, limity a zjištění; po zjištění nového příkazu nebo limitu ho doplň), `docs/release-notes/`.
+- **Dokumenty:** `docs/plan.md` (návrh a fáze, česky), `docs/bookkit-model.md` (uuCmd uuBookKit, limity a zjištění; po zjištění nového příkazu nebo limitu ho doplň), `docs/release-notes/`. Uživatelská příručka (Nápověda › Uživatelská příručka…) je v `uun_uubookkitstudio_desktopg01/docs/user/{cs,en}`; při změně UI ji uprav v obou jazycích, karty úvodní prohlídky jsou v `tourCards.jsx` (nové karty = zvýšit `TOUR_VERSION`).
 
 ## Příkazy (ve složce aplikace)
 

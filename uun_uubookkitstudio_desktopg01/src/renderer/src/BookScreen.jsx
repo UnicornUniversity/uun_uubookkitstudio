@@ -73,6 +73,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
   // only while reviewing a page, the saved layout is not touched
   const [wide, setWide] = useState(false);
   const openChat = () => { setChatOpen(true); setWide(false); };
+  const [plansReq, setPlansReq] = useState(null); // open the list of plans in the chat (menu Agent ▸ Plány agenta…)
   const wideRef = useRef(false);
   wideRef.current = wide;
   useEffect(() => { if (view !== "page" || reading) setWide(false); }, [view, reading]);
@@ -190,6 +191,9 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     else if (id === "book:publish" && pulled && rights.publish) { setReading(null); setView("publish"); }
     else if (id === "book:openRemote" && book?.project?.book?.baseUri) call("help:openUrl", book.project.book.url ?? `${book.project.book.baseUri}/book`).catch(() => {});
     else if (id === "chat:toggle" && rights.agent) { if (wideRef.current) openChat(); else setChatOpen((o) => !o); }
+    // the chat itself starts the new conversation (ChatPanel); here it only has to be open, as in uuCourseKit Studio
+    else if (id === "chat:new" && rights.agent && hasAgent) openChat();
+    else if (id === "agent:plans" && rights.agent && hasAgent) { openChat(); setPlansReq(Date.now()); }
   };
   useMenuAction((id) => menuRef.current?.(id), useRef, useEffect);
 
@@ -466,7 +470,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
     <BookRefsProvider dir={dir} book={book} lang={lang} openPage={openPageRef}>
     <div id="dash" className={`cs${withChat ? " with-chat" : ""}${docked ? " with-tree" : ""}`}>
       {reading && <BookReader key={reading.n ?? 0} dir={dir} book={book} lang={lang} languages={languages} onLang={pickLang} start={reading.start} review={rights.review ? review : null} onClose={(c) => { setReading(null); if (c && pageOf[c]) setCurrent(c); }} onEdit={rights.edit ? (c) => { setReading(null); openPage(c); } : null} />}
-      {withChat && <ChatPanel profile={bookChatProfile} onPlan={setPlanHandle} onPlansChanged={refreshPlans} openPlanRequest={planReq} sendRequest={sendReq} dir={dir} context={context} lang={lang} onClose={() => setChatOpen(false)} onOpenSources={() => { planHandle?.close(); setView("sources"); }} onOpenHistory={() => { planHandle?.close(); setView("history"); }} />}
+      {withChat && <ChatPanel profile={bookChatProfile} onPlan={setPlanHandle} onPlansChanged={refreshPlans} openPlanRequest={planReq} plansRequest={plansReq} sendRequest={sendReq} dir={dir} context={context} lang={lang} onClose={() => setChatOpen(false)} onOpenSources={() => { planHandle?.close(); setView("sources"); }} onOpenHistory={() => { planHandle?.close(); setView("history"); }} />}
       <section id="dash-pane">
         <header id="dash-top" className="drag">
           <span className="grow" />

@@ -75,7 +75,9 @@ export function buildMenuTemplate({ platform = process.platform, appName = "uuBo
   const chat = {
     label: "Agent",
     submenu: [
+      item(L("Nová konverzace", "New Chat"), "chat:new", { accelerator: "Shift+CmdOrCtrl+N", enabled: has && agents }),
       item(L("Zobrazit / skrýt agenta", "Show / Hide Agent"), "chat:toggle", { accelerator: "Shift+CmdOrCtrl+L", enabled: has && agents }),
+      item(L("Plány agenta…", "Agent Plans…"), "agent:plans", { accelerator: "Alt+CmdOrCtrl+P", enabled: has }),
     ],
   };
 
@@ -89,7 +91,7 @@ export function buildMenuTemplate({ platform = process.platform, appName = "uuBo
   };
 
   const windowMenu = { label: L("Okno", "Window"), submenu: [{ role: "minimize", label: L("Minimalizovat", "Minimize") }, ...(mac ? [{ role: "zoom", label: L("Zvětšit okno", "Zoom") }, sep, { role: "front", label: L("Vše do popředí", "Bring All to Front") }] : [{ role: "close", label: L("Zavřít", "Close") }])] };
-  const help = { label: L("Nápověda", "Help"), role: "help", submenu: [item(L("Zkontrolovat aktualizace…", "Check for Updates…"), "update:check"), ...(mac ? [] : [sep, item(L(`O aplikaci ${appName}`, `About ${appName}`), "app:about")])] };
+  const help = { label: L("Nápověda", "Help"), role: "help", submenu: [item(L("Uživatelská příručka…", "User Guide…"), "app:help", { accelerator: "CmdOrCtrl+Shift+/" }), item(L("Úvodní prohlídka…", "Welcome Tour…"), "app:tour"), sep, item(L("Zkontrolovat aktualizace…", "Check for Updates…"), "update:check"), ...(mac ? [] : [sep, item(L(`O aplikaci ${appName}`, `About ${appName}`), "app:about")])] };
 
   return [...(mac ? [appMenu] : []), file, edit, book, chat, view, windowMenu, help];
 }

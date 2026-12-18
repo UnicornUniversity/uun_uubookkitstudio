@@ -11,16 +11,19 @@ module.exports = {
   artifactName: "uuBookKit-Studio-${version}-${arch}.${ext}",
   // the license texts travel with every build (Contents/Resources on macOS); they sit in the repository root, next to this folder
   extraResources: [{ from: "../LICENSE", to: "LICENSE" }, { from: "../NOTICE", to: "NOTICE" }],
+  asarUnpack: ["native/**/*.node"], // a native module cannot be loaded from inside the asar archive
   files: [
     "package.json",
     "build/icon.png",
     "src/main/**/*",
+    "docs/user/**/*.md", // the user guide shown in the app (Help → User Guide…)
     // the window: the built bundle and the static files, not its sources
     "src/renderer/index.html", "src/renderer/styles.css",
     "src/renderer/assets/**/*", "src/renderer/dist/**/*",
     "!src/renderer/src/**",
     // the main process imports these modules of the window
     "src/renderer/src/*.js",
+    "native/*/build/*.node", // macOS: the user guide in the search field of the Help menu (scripts/build-native.mjs)
     // The Agent SDK ships a ~240 MB native `claude` per platform. The app drives the user's own Claude Code
     // (pathToClaudeCodeExecutable), so those binaries are never used — neither from the app nor from the shared core.
     "!node_modules/@anthropic-ai/claude-agent-sdk-*/**",
