@@ -62,6 +62,8 @@ export const bookChatProfile = {
   // the comments on pages and sections and the comments of the review in the text: a chip above the input, sent with the next message
   notes: { use: useAgentNotes, list: agentNotesList, message: agentNotesMessage, clear: clearAgentNotes, chip: agentNotesChip },
   itemDrag: { is: isItemDrag, attachment: itemAttachment },
+  // the materials the book takes (pickFiles in main.mjs; pdf is read by pdfSource.mjs), named in the tooltip of the attach button
+  attachFormats: "md, docx, pptx, pdf, html, txt",
   mentions: bookMentions, // "@" in a message: a page of the book ([#n] in the text), a look template or a material of the book
   webLinks: true, // a web page linked in a message is downloaded as a material (text and how it looks)
 };
