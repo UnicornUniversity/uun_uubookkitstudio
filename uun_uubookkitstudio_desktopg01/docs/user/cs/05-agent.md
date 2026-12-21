@@ -65,7 +65,7 @@ V režimu **Plán** agent odpoví plánem: navrženým stromem stránek (u každ
 
 - **Číst**: strom stránek plánu. Stránky přetahujete myší (na okraj jiné stránky před ni nebo za ni, doprostřed jako podstránku); bublinou u stránky nebo sekce napíšete komentář pro agenta.
 - **Upravit**: osnova s poli: **Název stránky**, cíl stránky, sekce (jedna na řádek), co plán se stránkou udělá (ponechat, nové, upravit, smazat, přesunout), přidávání, odsazení a odebírání stránek.
-- **Shrnutí a otázky**: shrnutí agenta a jeho otázky s možnostmi (**Jiné…** pro vlastní odpověď). **Upravit plán podle odpovědí** pošle odpovědi a agent plán přepracuje.
+- **Shrnutí a otázky** jsou na začátku plánu, nad jeho strukturou: nejdřív shrnutí agenta (**Upravit text**), pod ním jeho otázky s možnostmi (**Jiné…** pro vlastní odpověď). **Upravit plán podle odpovědí** pošle odpovědi a agent plán přepracuje. Na obě části skočíte z obsahu vlevo; nezodpovězené otázky ukazuje i tlačítko **Otázky** v záhlaví.
 
 Dole jsou akce **Revize** (pošle plán zpět s komentáři a obecnou poznámkou: **Poslat k přepracování**), **Zahodit plán**, **Návrh agenta** (zahodí vaše úpravy) a **Provést plán**, po úpravách **Provést upravený plán**. Agent pak plán provede v režimu Agent. Esc nebo křížek plán zavře. Plán, jehož provádění skončilo chybou nebo bylo zastaveno, je *nedokončený* a nabídne **Dokončit plán**.
 

@@ -65,7 +65,7 @@ In **Plan** mode the agent answers with a plan: a proposed tree of pages (for ea
 
 - **Read**: the tree of pages of the plan. Drag pages with the mouse (to the edge of another page to put it before or after it, to the middle to make it a subpage); the bubble next to a page or section adds a comment for the agent.
 - **Edit**: an outline with fields: **Page name**, the goal of the page, sections (one per line), what the plan does with the page (keep, new, modify, delete, move), adding, indenting and removing pages.
-- **Summary and questions**: the agent's summary and its questions with options (**Other…** for your own answer). **Update plan from answers** sends the answers and the agent revises the plan.
+- **Summary and questions** are at the top of the plan, above its structure: first the agent's summary (**Edit text**), under it its questions with options (**Other…** for your own answer). **Update plan from answers** sends the answers and the agent revises the plan. The contents on the left jump to both; unanswered questions also show on the **Questions** button in the header.
 
 At the bottom are **Revise** (sends the plan back with your comments and a general note: **Send for revision**), **Discard plan**, **Agent's proposal** (drops your edits) and **Carry out plan**, after edits **Carry out edited plan**. The agent then carries the plan out in Agent mode. Esc or the cross closes the plan. A plan whose carrying out ended with an error or was stopped is *unfinished* and offers **Finish the plan**.
 
