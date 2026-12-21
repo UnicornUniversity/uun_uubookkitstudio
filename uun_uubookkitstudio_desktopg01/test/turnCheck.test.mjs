@@ -251,3 +251,20 @@ test("check after a request: the first captions of a new type need their list in
   after.section["idx/s2"] = { page: "idx", code: "s2", content: lsi('<uu5string/><UuBookKit.References.CaptionIndex type="code"/>') };
   assert.equal(turnFindings({ before, after, lang: "cs" }).pictures.filter((p) => p.page === "idx").length, 0);
 });
+
+test("check after a request: a deprecated Uu5Bricks.InfoBlock or a header on a HighlightedBox it added, even on a page with a styleException", () => {
+  const text = `<Uu5RichTextBricks.Block uu5String="<uu5string/><p>Text.</p>"/>`;
+  const box = (tag, extra = "") => `<${tag} colorScheme="important"${extra}><Uu5RichTextBricks.Block uu5String="<uu5string/><p><strong>Pozor:</strong> x</p>"/></${tag}>`;
+  const { model: before, add } = book();
+  add("p1", [`<uu5string/>${text}${box("Uu5Bricks.InfoBlock")}`]); // the book has one already: left as it is
+  const after = clone(before);
+  after.section["p1/s0"].content = lsi(`${text}${box("Uu5Bricks.InfoBlock")}<p>x</p>${box("Uu5Bricks.InfoBlock", ' header="Pozor"')}`);
+  const f = turnFindings({ before, after, lang: "cs", excepted: new Set(["p1"]) });
+  assert.equal(f.style.length, 1);
+  assert.match(f.style[0].lines.join("\n"), /Uu5Bricks\.InfoBlock is deprecated.*Uu5Bricks\.HighlightedBox/);
+  assert.match(findingsPrompt(f), /deprecated/);
+  after.section["p1/s0"].content = lsi(`${text}${box("Uu5Bricks.InfoBlock")}${box("Uu5Bricks.HighlightedBox", ' header="Pozor"')}`);
+  assert.match(turnFindings({ before, after, lang: "cs" }).style.flatMap((s) => s.lines).join("\n"), /HighlightedBox has no header/);
+  after.section["p1/s0"].content = lsi(`${text}${box("Uu5Bricks.InfoBlock")}${box("Uu5Bricks.HighlightedBox")}`);
+  assert.equal(turnFindings({ before, after, lang: "cs" }).style.length, 0);
+});

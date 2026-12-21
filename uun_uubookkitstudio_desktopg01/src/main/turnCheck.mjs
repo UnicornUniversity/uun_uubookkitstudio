@@ -12,6 +12,7 @@ import { projectUu5 } from "../renderer/src/anchors.js";
 import { inLanguage } from "../renderer/src/translation.js";
 import { lsiGet } from "../renderer/src/lsi.js";
 import { missingTexts } from "./bookLogoDesign.mjs";
+import { deprecatedAdded } from "./uu5String.mjs";
 
 // ---- a book of several languages: what the request wrote about the book (its description, intro, name, copyright) and its logo it
 // writes in every language of the book — uuBookKit shows the logo and these texts per language
@@ -231,16 +232,19 @@ export function turnFindings({ before, after, lang, profile = { rules: {} }, set
     for (const c of contradictionsIn(text, facts, code)) fact(code, "contradiction", contradictionText(c, names));
     for (const f of facts.filter((x) => x.page === code && !pageStates(text, x))) fact(code, "stale", `the register has "${f.subject}" = ${f.value} for this page, the page no longer says it: fact_record its new value (supersede when other pages have the old one) or fact_remove ${f.id}`);
     if (!before?.page?.[code] && !SPECIAL_PAGE.test(names.get(code) ?? "") && text.length >= FACTS_FROM && !facts.some((x) => x.page === code)) fact(code, "unrecorded", "a new page with no fact recorded: fact_record its key facts (numbers, defaults, versions, limits, names)");
-    if (SPECIAL_PAGE.test(names.get(code) ?? "")) continue; // the sources, the index…: pages of their own kind
-    if (!excepted.has(code)) {
-      for (const sc of after.page[code]?.sectionOrderList ?? []) {
-        const key = `${code}/${sc}`, next = contentOf(after, key);
-        if (next == null || same(next, contentOf(before, key))) continue;
+    const special = SPECIAL_PAGE.test(names.get(code) ?? ""); // the sources, the index…: pages of their own kind
+    for (const sc of after.page[code]?.sectionOrderList ?? []) {
+      const key = `${code}/${sc}`, next = contentOf(after, key);
+      if (next == null || same(next, contentOf(before, key))) continue;
+      // deprecated components hold everywhere, a styleException does not excuse them
+      const found = deprecatedAdded(contentOf(before, key), next);
+      if (!special && !excepted.has(code)) {
         const r = checkStyle({ model: after, lang, next, before: contentOf(before, key), skip: key, profile });
-        const found = [...r.refused, ...r.warnings];
-        if (found.length) style.push({ page: code, name: names.get(code) ?? code, section: sc, lines: found.map(deviationText) });
+        found.push(...[...r.refused, ...r.warnings].map(deviationText));
       }
+      if (found.length) style.push({ page: code, name: names.get(code) ?? code, section: sc, lines: found });
     }
+    if (special) continue;
     const g = pageGaps(after, lang, code, { ...settings, withModel: false, isNew: !before?.page?.[code] });
     if (g?.missing?.length) makeUp.push({ page: code, name: names.get(code) ?? code, level: g.level, missing: g.missing, model: g.model?.name ?? null });
   }
@@ -285,7 +289,7 @@ export function rulesReviewPrompt(changed) {
 export function findingsPrompt(f) {
   const out = ["[Check of the app — the pages you changed in this request, against the rest of the book. Fix this now with the book-studio tools before you finish: correct what is found, never take your work out instead.]"];
   if (f.style.length) {
-    out.push("", "Looks other than the rest of the book (style_usage shows how the book writes it):");
+    out.push("", "Looks other than the rest of the book or deprecated components (style_usage shows how the book writes it):");
     for (const s of f.style) out.push(`- page ${s.page} "${s.name}", section ${s.section}: ${s.lines.join("; ")}`);
   }
   if (f.makeUp.length) {

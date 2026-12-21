@@ -403,7 +403,7 @@ export function withExceptions(model, lang, stats, rules, profile) {
 // contents of a chapter, a panel of questions…). A part is in the make-up of a level when most built pages of that level (with at least
 // 2 sections) have it; the perex too. A new or unfinished page of the level is then checked: the parts it lacks are told to the agent,
 // with the uu5strings of the same parts on the model page (the latest page that has them all, or the one the author chose).
-const PLAIN = /^(Block|P|Text|Div|Span|Strong|Em|B|I|U|Br|Header|Caption|Item|Column|Image|Table|InfoBlock|Diagram|Code|Link|Section|Li|Ul|Ol|Icon|Layout|Lsi|Math|Badge|Tooltip|Paragraph|RichText|Pre|Blockquote|Hr|Sup|Sub|Mark|Abbr)$/;
+const PLAIN = /^(Block|P|Text|Div|Span|Strong|Em|B|I|U|Br|Header|Caption|Item|Column|Image|Table|InfoBlock|HighlightedBox|Diagram|Code|Link|Section|Li|Ul|Ol|Icon|Layout|Lsi|Math|Badge|Tooltip|Paragraph|RichText|Pre|Blockquote|Hr|Sup|Sub|Mark|Abbr)$/;
 export const PART_SHARE = 0.6;
 export const levelOf = (indent) => Math.min(2, Math.max(0, indent ?? 0));
 /** The pages of the book's own kind (sources, index, glossary, contents, appendices): never held to the make-up of the chapters. */

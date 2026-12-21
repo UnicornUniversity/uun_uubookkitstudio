@@ -48,7 +48,7 @@ export const HTML_INSTEAD = {
   div: "Uu5Bricks.Block / Uu5Bricks.Section",
   section: "Uu5Bricks.Section",
   article: "Uu5Bricks.Section",
-  aside: "Uu5Bricks.InfoBlock",
+  aside: "Uu5Bricks.HighlightedBox",
   table: "Uu5TilesBricks.Table",
   thead: "Uu5TilesBricks.Table", tbody: "Uu5TilesBricks.Table", tr: "Uu5TilesBricks.Table", td: "Uu5TilesBricks.Table", th: "Uu5TilesBricks.Table",
   img: "Uu5ImagingBricks.Image",
@@ -75,4 +75,25 @@ const htmlCounts = (text) => {
 export function htmlAdded(before, after) {
   const was = htmlCounts(before), now = htmlCounts(after);
   return Object.keys(now).filter((k) => now[k] > (was[k] ?? 0));
+}
+
+/**
+ * Components of uuBookKit that are deprecated (its editor asks the author to replace them) → what to write instead. A section that
+ * has them already keeps them; only what an edit adds is found.
+ */
+export const DEPRECATED_INSTEAD = {
+  "Uu5Bricks.InfoBlock": "Uu5Bricks.HighlightedBox (the same props: colorScheme, icon, significance…; no header, the heading goes in bold at the start of its text)",
+};
+const DEPRECATED_RE = new RegExp(`<(${Object.keys(DEPRECATED_INSTEAD).map((k) => k.replace(/\./g, "\\.")).join("|")})\\b`, "g");
+// A prop the component does not have that an agent writes out of habit (the header of an old info block).
+const BOX_HEADER_RE = /<Uu5Bricks\.HighlightedBox\b[^>]*?\sheader=/g;
+const count = (re, text) => [...String(text ?? "").matchAll(re)].length;
+/** What an edit adds of the deprecated components and of the props they lost: ["<tag> → use …", …]. */
+export function deprecatedAdded(before, after) {
+  const out = [];
+  const tags = (text) => { const n = {}; for (const m of String(text ?? "").matchAll(DEPRECATED_RE)) n[m[1]] = (n[m[1]] ?? 0) + 1; return n; };
+  const was = tags(before), now = tags(after);
+  for (const k of Object.keys(now)) if (now[k] > (was[k] ?? 0)) out.push(`${k} is deprecated (uuBookKit asks the author to replace it): use ${DEPRECATED_INSTEAD[k]}`);
+  if (count(BOX_HEADER_RE, after) > count(BOX_HEADER_RE, before)) out.push("Uu5Bricks.HighlightedBox has no header prop (uuBookKit drops it): put the heading in bold at the start of its text");
+  return out;
 }

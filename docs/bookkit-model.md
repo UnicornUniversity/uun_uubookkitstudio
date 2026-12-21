@@ -175,6 +175,11 @@ pages read. Pages 56486211, 85417830, 68416411, 49289762, 31400904, 16564478 and
   full URLs of the source book. `Uu5Bricks.Link href=…` also occurs in newer content.
 - **Comment anchor:** `<UuBookKit.Review.CommentPoint code="<hexa32 or hexa64>"/>` placed in the section (often its own
   section at the top of a page, or inside an Lsi item). Some pages use `UuForum.Comments.CommentPoint`.
+- **Deprecated `Uu5Bricks.InfoBlock` (2026-12-21):** the uuBookKit editor marks it deprecated and offers
+  `Uu5Bricks.HighlightedBox` (uu5Bricks ≥ 1.24.0; same props plus `iconType`, `displayLine`). Neither has a `header` prop:
+  the conversion puts the heading in bold at the start of the text. The component catalogue (`brickDefinitionGet`) does
+  not know HighlightedBox yet and returns InfoBlock as not deprecated. New content uses HighlightedBox; `turnCheck` finds
+  an added InfoBlock or a `header` on a HighlightedBox (`deprecatedAdded` in `uu5String.mjs`).
 
 ### Validation
 

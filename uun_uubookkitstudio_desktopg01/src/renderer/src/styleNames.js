@@ -8,7 +8,7 @@ const COMPONENT = {
   Div: ["Blok", "Block"], Block: ["Blok", "Block"], Row: ["Řádek sloupců", "Row of columns"], Column: ["Sloupec", "Column"], Layout: ["Rozvržení", "Layout"],
   Table: ["Tabulka", "Table"], Image: ["Obrázek", "Picture"], Icon: ["Ikona", "Icon"], Link: ["Odkaz", "Link"], Rating: ["Hodnocení (hvězdičky)", "Rating (stars)"],
   Contents: ["Obsah kapitoly", "Contents of a chapter"], Diagram: ["Diagram", "Diagram"], Code: ["Ukázka kódu", "Code sample"], EmbeddedText: ["Ukázka kódu", "Code sample"],
-  InfoBlock: ["Rámeček", "Box"], BlockDefault: ["Rámeček", "Box"], BlockInfo: ["Rámeček Info", "Info box"], BlockSuccess: ["Rámeček Úspěch", "Success box"],
+  InfoBlock: ["Rámeček", "Box"], HighlightedBox: ["Rámeček", "Box"], BlockDefault: ["Rámeček", "Box"], BlockInfo: ["Rámeček Info", "Info box"], BlockSuccess: ["Rámeček Úspěch", "Success box"],
   BlockWarning: ["Rámeček Upozornění", "Warning box"], BlockDanger: ["Rámeček Nebezpečí", "Danger box"], BulletList: ["Odrážky", "Bullet list"],
   Vimeo: ["Video Vimeo", "Vimeo video"], YouTube: ["Video YouTube", "YouTube video"], CaptionIndex: ["Seznam obrázků a tabulek", "List of figures and tables"],
   Accordion: ["Rozbalovací panely", "Accordion"], Tabs: ["Záložky", "Tabs"], Panel: ["Panel", "Panel"], Blockquote: ["Citace", "Quote"],
