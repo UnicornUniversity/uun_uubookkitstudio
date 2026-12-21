@@ -6,7 +6,7 @@ import { useState, useEffect, useCallback } from "uu5g05";
 import { call, lsiText } from "./api.js";
 import { Ico, Dialog, useToast } from "@uun/uustudio-ui/ui.jsx";
 import { t, plural } from "@uun/uustudio-ui/i18n.js";
-import { readable, wordDiff } from "./PublishPanel.jsx";
+import { readable, SectionDiff } from "./PublishPanel.jsx";
 
 const when = (iso) => (iso ? new Date(iso).toLocaleString() : "");
 const who = (p) => p?.name || t("autor bez přihlášení", "an author not signed in");
@@ -87,7 +87,7 @@ function ConflictItem({ x, pick, onPick }) {
         <label className="tr-inl"><input type="radio" checked={pick === "mine"} onChange={() => onPick("mine")} />{t("Moje", "Mine")}</label>
         <label className="tr-inl"><input type="radio" checked={pick === "theirs"} onChange={() => onPick("theirs")} />{t("Převzaté", "Theirs")}</label>
       </div>
-      {diff ? <p className="pb-diff">{wordDiff(mine, theirs).map((d, i) => (d.op === "=" ? <span key={i}>{d.text}</span> : d.op === "-" ? <del key={i} title={t("jen u vás", "only yours")}>{d.text}</del> : <ins key={i} title={t("jen v převzatých", "only theirs")}>{d.text}</ins>))}</p> : (
+      {diff ? <SectionDiff textA={mine} textB={theirs} sourceA={x.mine?.content} sourceB={x.theirs?.content} titleA={t("jen u vás", "only yours")} titleB={t("jen v převzatých", "only theirs")} /> : (
         <div className="pb-sides">
           <div><span className="mute">{t("Moje", "Mine")}</span><p>{mine.slice(0, 600)}{mine.length > 600 ? "…" : ""}</p></div>
           <div><span className="mute">{t("Převzaté", "Theirs")}</span><p>{theirs.slice(0, 600)}{theirs.length > 600 ? "…" : ""}</p></div>

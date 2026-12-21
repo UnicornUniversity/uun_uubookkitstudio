@@ -115,7 +115,7 @@ Zapnutím **I nezměněné (poslat znovu)** se do uuBookKit znovu pošlou i sekc
 
 ### Konflikty
 
-Konflikt je položka změněná u vás i v uuBookKit od posledního stažení. Karta **Rozhodněte N konfliktů** nahoře má tlačítko **Ukázat konflikty**, které sjede ke skupině **Konflikty – změněno tady i v uuBookKit**. U každého řádku zvolte **Co platí**: **Moje** (odešle se vaše verze), nebo **Z uuBookKit** (verze z uuBookKit se při publikaci převezme do Studia). **Porovnat** ukáže obě verze, u sekce rozdíly po slovech. Tlačítka **Vše moje** a **Vše z uuBookKit** rozhodnou všechny najednou. Stránku, kterou někdo v uuBookKit odstranil, odtud obnovit nejde.
+Konflikt je položka změněná u vás i v uuBookKit od posledního stažení. Karta **Rozhodněte N konfliktů** nahoře má tlačítko **Ukázat konflikty**, které sjede ke skupině **Konflikty – změněno tady i v uuBookKit**. U každého řádku zvolte **Co platí**: **Moje** (odešle se vaše verze), nebo **Z uuBookKit** (verze z uuBookKit se při publikaci převezme do Studia). **Porovnat** ukáže obě verze, u sekce rozdíly po slovech; když je text stejný a liší se jen zápis uu5 (například vlastnost diagramu), ukáže změněná místa zdroje. Tlačítka **Vše moje** a **Vše z uuBookKit** rozhodnou všechny najednou. Stránku, kterou někdo v uuBookKit odstranil, odtud obnovit nejde.
 
 Bez rozhodnutí konfliktů publikovat nejde. Vaše verze zůstane i ve verzi **Před publikací**.
 

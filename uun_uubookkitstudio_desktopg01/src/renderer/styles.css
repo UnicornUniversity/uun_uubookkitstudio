@@ -2304,6 +2304,8 @@ body[data-glass] .bk-card { background: var(--glass-thick); border-color: var(--
 .pb-diff { white-space: pre-wrap; font-size: 13px; line-height: 1.55; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0; max-height: 320px; overflow: auto; }
 .pb-diff del { background: color-mix(in srgb, #c94a4a 18%, transparent); color: inherit; }
 .pb-diff ins { background: color-mix(in srgb, #1e9e5a 20%, transparent); text-decoration: none; }
+.pb-diff.src { font-family: var(--mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; overflow-wrap: anywhere; }
+.pb-diff-note { margin: 0 0 6px; font-size: 12.5px; }
 .pb-comments { border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; background: var(--panel); display: flex; flex-direction: column; gap: 6px; margin-bottom: 12px; font-size: 13px; }
 .pb-sendbox { display: flex; flex-direction: column; gap: 4px; }
 .pb-sendbox p { margin: 0; }

@@ -7,6 +7,7 @@ import { Ico, Confirm } from "@uun/uustudio-ui/ui.jsx";
 import { stateLabel } from "@uun/uustudio-ui/states.jsx";
 import { t } from "@uun/uustudio-ui/i18n.js";
 import { projectUu5 } from "./anchors.js";
+import { sectionDiff } from "./textDiff.js";
 
 const OP = {
   addPage: [t("Nové stránky", "New pages"), "plus"],
@@ -44,29 +45,29 @@ export function readable(v, lang) {
   return String(v);
 }
 
-/** A word diff (LCS) of two texts: [{ op: "=" | "-" | "+", text }]; long texts are not diffed. */
-export function wordDiff(a, b) {
-  const A = a.split(/(\s+)/), B = b.split(/(\s+)/);
-  if (A.length * B.length > 4e6) return [{ op: "-", text: a }, { op: "+", text: b }];
-  const n = A.length, m = B.length, L = Array.from({ length: n + 1 }, () => new Uint32Array(m + 1));
-  for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = A[i] === B[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
-  const out = [];
-  const add = (op, text) => { const last = out.at(-1); if (last?.op === op) last.text += text; else out.push({ op, text }); };
-  let i = 0, j = 0;
-  while (i < n && j < m) { if (A[i] === B[j]) { add("=", A[i]); i++; j++; } else if (L[i + 1][j] >= L[i][j + 1]) add("-", A[i++]); else add("+", B[j++]); }
-  while (i < n) add("-", A[i++]);
-  while (j < m) add("+", B[j++]);
-  return out;
+/**
+ * The difference of two versions of a section: words of the text, or the changed places of the uu5string when the text is the same.
+ * "-" is only in the first version (titleA), "+" only in the second (titleB).
+ */
+export function SectionDiff({ textA, textB, sourceA, sourceB, titleA, titleB }) {
+  const d = sectionDiff(textA, textB, sourceA, sourceB);
+  if (d.mode === "same") return <p className="mute pb-diff-note">{t("Obě verze jsou stejné.", "Both versions are the same.")}</p>;
+  return (
+    <>
+      {d.mode === "source" && <p className="mute pb-diff-note">{t("Text je stejný, liší se zápis uu5 (vlastnosti komponent, diagram, obrázek). Změněná místa zdroje:", "The text is the same; the uu5 differs (properties of components, a diagram, a picture). The changed places of the source:")}</p>}
+      <p className={`pb-diff${d.mode === "source" ? " src" : ""}`}>{d.parts.map((x, i) => (x.op === "=" ? <span key={i}>{x.text}</span> : x.op === "-" ? <del key={i} title={titleA}>{x.text}</del> : <ins key={i} title={titleB}>{x.text}</ins>))}</p>
+    </>
+  );
 }
 
 /** What the two versions of a conflict say (a BookKit addition to the row of uuCourseKit Studio, shown on request): both sides, or a word diff of a section. */
 function ConflictDetail({ c, lang }) {
   const local = c.field === "state" ? stateLabel(c.local) : readable(c.local, lang), remote = c.field === "state" ? stateLabel(c.remote) : readable(c.remote, lang);
-  const diff = c.what === "section" && c.local && c.remote ? wordDiff(remote, local) : null;
+  const diff = c.what === "section" && c.local && c.remote;
   return (
     <div className="pub-cdetail">
       <p className="mute">{CONFLICT[c.what] ?? c.what}</p>
-      {diff ? <p className="pb-diff">{diff.map((d, i) => (d.op === "=" ? <span key={i}>{d.text}</span> : d.op === "-" ? <del key={i} title={t("jen v uuBookKit", "only in uuBookKit")}>{d.text}</del> : <ins key={i} title={t("jen tady", "only here")}>{d.text}</ins>))}</p> : (
+      {diff ? <SectionDiff textA={remote} textB={local} sourceA={c.remote} sourceB={c.local} titleA={t("jen v uuBookKit", "only in uuBookKit")} titleB={t("jen tady", "only here")} /> : (
         <div className="pb-sides">
           <div><span className="mute">{t("Moje", "Mine")}</span><p>{local.slice(0, 600)}{local.length > 600 ? "…" : ""}</p></div>
           <div><span className="mute">uuBookKit</span><p>{remote.slice(0, 600)}{remote.length > 600 ? "…" : ""}</p></div>

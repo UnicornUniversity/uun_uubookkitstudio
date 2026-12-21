@@ -115,7 +115,7 @@ Ticking **Unchanged too (send again)** sends the sections without a change to uu
 
 ### Conflicts
 
-A conflict is an item changed both by you and in uuBookKit since the last download. The card **Resolve N conflicts** at the top has a **Show the conflicts** button that scrolls to the group **Conflicts – changed here and in uuBookKit**. For each row choose **What applies**: **Mine** (your version is sent) or **From uuBookKit** (the uuBookKit version is taken into the Studio when publishing). **Compare** shows both versions, for a section the differences word by word. The buttons **All mine** and **All from uuBookKit** decide all of them at once. A page someone removed in uuBookKit cannot be restored from here.
+A conflict is an item changed both by you and in uuBookKit since the last download. The card **Resolve N conflicts** at the top has a **Show the conflicts** button that scrolls to the group **Conflicts – changed here and in uuBookKit**. For each row choose **What applies**: **Mine** (your version is sent) or **From uuBookKit** (the uuBookKit version is taken into the Studio when publishing). **Compare** shows both versions, for a section the differences word by word; when the text is the same and only the uu5 differs (a property of a diagram, say), it shows the changed places of the source. The buttons **All mine** and **All from uuBookKit** decide all of them at once. A page someone removed in uuBookKit cannot be restored from here.
 
 You cannot publish until the conflicts are decided. Your version is also kept in the **Before publishing** version.
 
