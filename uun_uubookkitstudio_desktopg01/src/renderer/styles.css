@@ -2047,6 +2047,9 @@ button.ip-slot:disabled{opacity:1;cursor:default}
 .bk-section-bar { position: absolute; top: -14px; right: 0; z-index: 3; display: flex; align-items: center; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); box-shadow: 0 4px 14px rgba(0,0,0,.08); opacity: 0; pointer-events: none; transition: opacity .12s; }
 .bk-section:hover .bk-section-bar, .bk-section-bar:focus-within { opacity: 1; pointer-events: auto; }
 .bk-section.bk-edit, .bk-section.bk-source { padding-top: 46px; }
+/* the edited section is its own layer: the labels and frames Ecc draws (PAGE SECTION, Sekce, the name of the component) keep under
+   the sticky head and the tools of the page while it scrolls, and above the next sections (z-index 1 < .bk-page-tools 6 < .bk-head 8) */
+.bk-section.bk-edit { isolation: isolate; z-index: 1; }
 .bk-section.bk-edit .bk-section-bar, .bk-section.bk-source .bk-section-bar { position: absolute; top: 0; opacity: 1; pointer-events: auto; box-shadow: none; }
 .bk-section-bar .seg button { padding: 3px 9px; font-size: 12px; }
 .bk-lock { display: inline-flex; color: #c98a1a; padding: 0 4px; }
