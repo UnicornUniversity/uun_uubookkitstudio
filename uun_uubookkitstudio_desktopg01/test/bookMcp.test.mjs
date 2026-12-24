@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { readJournal } from "@uun/uustudio-core/journal";
@@ -164,4 +164,17 @@ test("book-studio: caption_type_set adds a type of captions (one journal entry),
     assert.equal(j.filter((e) => e.group === "agent:t1").length, 1);
     assert.equal((await call("caption_type_set", { code: "code", remove: true })).ok, true);
   } finally { await done(); }
+});
+
+test("logo_set: a generated picture is read from the project (its path is relative to it) and becomes the picture of the logo", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "bklogo-"));
+  try {
+    await mkdir(path.join(dir, "assets"), { recursive: true });
+    await writeFile(path.join(dir, "book.json"), JSON.stringify({ name: { cs: "Kniha" }, languages: ["cs"], primaryLanguage: "cs" }));
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
+    const images = { generate: async (d) => { await writeFile(path.join(d, "assets", "l.png"), png); return { file: "assets/l.png" }; } };
+    const { tools } = createBookTools({ dir, mutate: async () => ({}), images });
+    const r = await tools.find((t) => t.name === "logo_set").handler({ picture: { prompt: "an antenna" } }, {});
+    assert.ok(!r.isError, r.content?.[0]?.text);
+  } finally { await rm(dir, { recursive: true, force: true }); }
 });

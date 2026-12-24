@@ -101,4 +101,4 @@ Poslední část ukazuje všechny obrázky v sekcích knihy po stránkách: poč
 
 ## Generování obrázků
 
-Obrázky do stránek a obrázek loga kreslí obrázkový model OpenAI. Zapněte ho v **Nastavení… → Integrace → Generování obrázků (OpenAI)**: povolení, OpenAI API klíč, model a **Kvalita** (**Výchozí (Střední)**, **Nízká**, **Vysoká**). Vysoká kvalita kreslí ostřejší detaily a čitelnější text, ale obrázek stojí zhruba 3–4× víc. Popis obrázku jde do OpenAI. Více v kapitole [Nastavení a aktualizace](12-settings-and-updates.md).
+Obrázky do stránek a obrázek loga kreslí obrázkový model OpenAI nebo Google (Nano Banana). Zapněte ho v **Nastavení… → Integrace → Generování obrázků**: povolení, služba, její API klíč, model a **Kvalita** (**Výchozí (Střední)**, **Nízká**, **Vysoká**). Vysoká kvalita kreslí ostřejší detaily a čitelnější text, ale obrázek stojí víc (u OpenAI zhruba 3–4×, u Google zhruba 2×). Popis obrázku jde do zvolené služby. Více v kapitole [Nastavení a aktualizace](12-settings-and-updates.md).

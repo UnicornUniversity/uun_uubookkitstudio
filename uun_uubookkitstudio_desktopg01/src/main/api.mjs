@@ -113,25 +113,16 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
   }
   /** The plan as the window shows it: no content of the remote model, conflicts with both texts. */
   const planView = (plan) => ({ items: plan.items, conflicts: plan.conflicts, decided: plan.decided ?? [], incoming: plan.incoming, blocked: plan.blocked, summary: plan.summary });
-  // picture generation (OpenAI, as in uuCourseKit Studio): the key in the user's data, encrypted by the system
+  // picture generation (OpenAI or Google, as in uuCourseKit Studio): the keys in the user's data, encrypted by the system
   const settingsFile = userDataDir ? path.join(userDataDir, "settings.json") : null;
   const readSettings = async () => { try { return JSON.parse(await readText(settingsFile, "utf8")); } catch { return {}; } };
   const writeSettings = async (patch) => { const x = { ...(await readSettings()), ...patch }; await mkdirp(userDataDir, { recursive: true }); await writeText(settingsFile, JSON.stringify(x, null, 2)); return x; };
-  const keyStore = userDataDir ? imageGen.createKeyStore({ file: path.join(userDataDir, "openai-key.bin"), safeStorage }) : null;
-  const images = keyStore ? imageGen.createImageGenerator({
-    keyStore,
+  const { images, channels: imageChannels } = imageGen.createImageGeneration({
+    userDataDir, safeStorage, readSettings, writeSettings,
     save: async (dir, { buf, mime }) => `assets/${await saveAssetBuf(dir, buf, mime)}`,
-    getModel: async () => (await readSettings()).imageGen?.model || process.env.STUDIO_IMAGE_MODEL || imageGen.DEFAULT_MODEL,
-    getQuality: async () => (await readSettings()).imageGen?.quality || "",
     imaging, // pixels of pictures (Electron): a part of a picture made again (image_edit_area)
-    isEnabled: async () => Boolean((await readSettings()).imageGen?.enabled),
-    get settingsHint() { return L("uuBookKit Studio > Vložit obrázek > Nastavení generování", "uuBookKit Studio > Insert a picture > Generation settings"); },
-  }) : null;
-  const imageStatus = async () => {
-    if (!keyStore) return { enabled: false, hasKey: false, model: "", quality: "", qualities: imageGen.QUALITIES, defaultQuality: imageGen.DEFAULT_QUALITY, defaultModel: imageGen.DEFAULT_MODEL, models: imageGen.MODELS };
-    const x = (await readSettings()).imageGen ?? {};
-    return { enabled: Boolean(x.enabled), model: x.model || "", quality: x.quality || "", qualities: imageGen.QUALITIES, defaultQuality: imageGen.DEFAULT_QUALITY, defaultModel: imageGen.DEFAULT_MODEL, models: imageGen.MODELS, ...(await keyStore.status()) };
-  };
+    settingsHint: () => L("uuBookKit Studio > Vložit obrázek > Nastavení generování", "uuBookKit Studio > Insert a picture > Generation settings"),
+  });
   /** Downloads the pictures of the book into the project (after a download of the book); a failure does not spoil the download. */
   const logoTried = new Set();
   const pullImages = async (dir, baseUri) => {
@@ -394,17 +385,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       if (!r.file) return { message: r.message };
       return pictureOf(dir, path.basename(r.file), alt);
     },
-    "imagegen:status": imageStatus,
-    "imagegen:save": async ({ enabled, key, model, quality } = {}) => {
-      if (!keyStore) throw new Error("Picture generation is not available.");
-      if (String(key ?? "").trim()) await keyStore.set(key);
-      const m = String(model ?? "").trim();
-      if (m && !imageGen.MODEL_RE.test(m)) throw new Error(L("Neplatný název modelu.", "Invalid model name."));
-      const q = imageGen.QUALITIES.includes(quality) ? quality : "";
-      await writeSettings({ imageGen: { enabled: Boolean(enabled), model: m, quality: q } });
-      return imageStatus();
-    },
-    "imagegen:clearKey": async () => { await keyStore?.clear(); return imageStatus(); },
+    ...imageChannels,
     _closeAgents: () => sessions.closeAll(),
     "app:info": () => ({ ...appInfo(), root }),
     "account:status": () => auth.status(),
@@ -491,7 +472,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       images.reset?.();
       const r = await images.generate(dir, { prompt: String(prompt ?? ""), size: "1024x1024", transparent: true, name: "logo-picture" });
       if (!r.file) return { message: r.message };
-      await setPicture(dir, "picture", await readText(r.file), { lang: lang ? String(lang) : null });
+      await setPicture(dir, "picture", await readText(path.resolve(dir, r.file)), { lang: lang ? String(lang) : null });
       emit("logo:changed", { dir });
       return designForWindow(dir);
     },

@@ -73,7 +73,7 @@ Náhled stránky jde přiblížit gestem na trackpadu nebo ⌘ + kolečkem myši
 
 - **Popis obrázku (alt)**: nepovinný popis pro čtenáře, kteří obrázek nevidí,
 - **Ze souboru…**: obrázek z disku (PNG, JPEG, GIF, WebP, SVG),
-- **Vygenerovat (OpenAI)**: popište, co má obrázek zobrazovat, zvolte formát (**na šířku**, **čtverec**, **na výšku**) a stiskněte **Vygenerovat**. Generování musí být zapnuté v [Nastavení](12-settings-and-updates.md); odkaz **Nastavení…** je přímo v okně. Popis obrázku jde do OpenAI.
+- **Vygenerovat** (v závorce je zvolená služba, OpenAI nebo Google): popište, co má obrázek zobrazovat, zvolte formát (**na šířku**, **čtverec**, **na výšku**) a stiskněte **Vygenerovat**. Generování musí být zapnuté v [Nastavení](12-settings-and-updates.md); odkaz **Nastavení…** je přímo v okně. Popis obrázku jde do zvolené služby.
 
 Obrázek se vloží jako komponenta `Uu5ImagingBricks.Image`, stejně jako ho vkládá uuBookKit. Do publikace leží ve složce `assets` knihy; při publikaci se nahraje do uuBookKit jako příloha knihy a adresa v textu se přepíše. Obrázky, které už v uuBookKit jsou, Studio v náhledu zobrazí (stáhne je s vaším přihlášením). Kde obrázkům chybí popis, ukáže záložka [Vzhled](07-look.md).
 

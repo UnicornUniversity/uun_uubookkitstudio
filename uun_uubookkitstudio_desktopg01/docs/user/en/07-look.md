@@ -101,4 +101,4 @@ The last part shows all pictures in the sections of the book by page: the number
 
 ## Image generation
 
-Pictures for the pages and the logo picture are drawn by an OpenAI image model. Turn it on in **Settings… → Integrations → Picture generation (OpenAI)**: the permission, the OpenAI API key, the model and the **Quality** (**Default (Medium)**, **Low**, **High**). High quality draws sharper details and more legible text, but a picture costs about 3–4× more. The description of the picture goes to OpenAI. More in [Settings and updates](12-settings-and-updates.md).
+Pictures for the pages and the logo picture are drawn by an image model of OpenAI or Google (Nano Banana). Turn it on in **Settings… → Integrations → Picture generation**: the permission, the service, its API key, the model and the **Quality** (**Default (Medium)**, **Low**, **High**). High quality draws sharper details and more legible text, but a picture costs more (about 3–4× with OpenAI, about 2× with Google). The description of the picture goes to the service you picked. More in [Settings and updates](12-settings-and-updates.md).

@@ -6,7 +6,7 @@
 - **Claude Code** and a Claude account, or **Codex** and a ChatGPT account. The app has no agent of its own: it drives *your* Claude Code or Codex and uses your subscription. Without an agent the app still works; only what needs the agent is hidden.
 - **Plugins** for the agent: `uu5bricks` (required; book content is uu5string with uu5 Bricks) and, from the `uu-business-products-mp` marketplace, `uubookkit` (required; content and attachments of uuBookKit books). Recommended are `uu5-development` and, from the same marketplace, `uu-uubml-diagram` and `uumanagementkit` (uuBml diagrams and reading uuManagementKit documents). Installing the plugins needs access to uuCodebase over SSH.
 - A **Plus4U account** with access to the book in uuBookKit (downloading and publishing the book, materials from Plus4U). What you may do in the book is set by your roles in uuBookKit (see [The book screen](03-book-screen.md)).
-- Optionally an **OpenAI API key** for picture generation (see [Settings and updates](12-settings-and-updates.md)).
+- Optionally an **API key of OpenAI or Google (Gemini)** for picture generation (see [Settings and updates](12-settings-and-updates.md)).
 
 ## Install
 

@@ -23,7 +23,7 @@ Viz také [Začínáme](01-getting-started.md).
 
 ### Integrace
 
-- **Generování obrázků (OpenAI)**: obrázky do stránek knihy (vložení obrázku do sekce i agent). **Nastavit** otevře dialog, kde zapnete **Povolit generování obrázků**, zadáte **OpenAI API klíč**, vyberete model (nebo **Jiný model** a napíšete jeho název) a **Kvalitu** (**Nízká**, **Střední**, **Vysoká**; vysoká kreslí ostřejší detaily a čitelnější text, ale obrázek stojí zhruba 3–4× víc a vzniká déle). Řádek ukazuje stav: zapnuto, bez klíče, vypnuto. **Odstranit uložený klíč** klíč smaže. Popisy obrázků se posílají do OpenAI. Viz [Úpravy obsahu](04-editing-content.md).
+- **Generování obrázků**: obrázky do stránek knihy (vložení obrázku do sekce i agent). **Nastavit** otevře dialog, kde zapnete **Povolit generování obrázků**, vyberete **Službu** (**OpenAI**, nebo **Google (Nano Banana)**), zadáte její API klíč, vyberete model (nebo **Jiný model** a napíšete jeho název) a **Kvalitu** (**Nízká**, **Střední**, **Vysoká**). U OpenAI vysoká kreslí ostřejší detaily a čitelnější text, ale obrázek stojí zhruba 3–4× víc. U Google kvalita určuje rozlišení (1K, 2K, 4K) a vysoká stojí zhruba 2× víc než střední. Každá služba má svůj klíč a model, přepnutím o ně nepřijdete. Řádek ukazuje stav: zapnuto, bez klíče, vypnuto. **Odstranit uložený klíč** klíč smaže. Popisy obrázků a obrázky použité jako předloha se posílají do zvolené služby. Průhledné pozadí a úpravu jen části obrázku umí z modelů Google jen `gemini-nano-banana-3`. Viz [Úpravy obsahu](04-editing-content.md).
 
 **Esc** zavře dialog.
 

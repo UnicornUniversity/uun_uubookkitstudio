@@ -6,7 +6,7 @@
 - **Claude Code** a účet Claude, případně **Codex** a účet ChatGPT. Aplikace nemá vlastního agenta: řídí *váš* Claude Code nebo Codex a spotřebovává vaše předplatné. Bez agenta aplikace funguje dál, jen se skryje, co agenta potřebuje.
 - **Pluginy** pro agenta: `uu5bricks` (povinný; obsah knihy je uu5string s uu5 Bricks) a z marketplace `uu-business-products-mp` plugin `uubookkit` (povinný; obsah a přílohy knih uuBookKit). Doporučené jsou `uu5-development` a z téhož marketplace `uu-uubml-diagram` a `uumanagementkit` (diagramy uuBml a čtení dokumentů uuManagementKit). Instalace pluginů potřebuje přístup k uuCodebase přes SSH.
 - **Účet Plus4U** s přístupem ke knize v uuBookKit (stažení a publikace knihy, materiály z Plus4U). Co v knize smíte, určují vaše role v uuBookKit (viz [Obrazovka knihy](03-book-screen.md)).
-- Volitelně **API klíč OpenAI** pro generování obrázků (viz [Nastavení a aktualizace](12-settings-and-updates.md)).
+- Volitelně **API klíč OpenAI nebo Google (Gemini)** pro generování obrázků (viz [Nastavení a aktualizace](12-settings-and-updates.md)).
 
 ## Instalace
 

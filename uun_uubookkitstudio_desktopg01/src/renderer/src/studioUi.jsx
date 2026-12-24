@@ -18,7 +18,7 @@ configureUi({
     "chat.agentMode": ["Rovnou píše a upravuje stránky knihy", "Writes and edits the pages of the book directly"],
     "chat.noMaterials": ["Zatím žádné podklady. Přetáhněte soubory (pptx, docx, pdf, md, html, txt) do chatu.", "No materials yet. Drag files (pptx, docx, pdf, md, html, txt) into the chat."],
     "settings.modelDesc": ["Model, se kterým začíná chat a jazyková kontrola. Pro jednotlivý požadavek ho můžete změnit u daného místa.", "The model the chat and the language review start with. You can change it for a single request where you use it."],
-    "settings.imagesDesc": ["Obrázky do stránek knihy (Vložit obrázek, agent). Potřebuje OpenAI API klíč; popisy obrázků jdou do OpenAI.", "Pictures for the pages of the book (Insert picture, the agent). Needs an OpenAI API key; the descriptions of the pictures go to OpenAI."],
+    "settings.imagesDesc": ["Obrázky do stránek knihy (Vložit obrázek, agent). Potřebuje API klíč OpenAI nebo Google; popisy obrázků jdou do zvolené služby.", "Pictures for the pages of the book (Insert picture, the agent). Needs an API key of OpenAI or Google; the descriptions of the pictures go to the service you pick."],
     "langNote": ["Jazyk nabídek, dialogů a textů aplikace. Obsah knihy se nemění. Okno se načte znovu.", "The language of the menus, dialogs and texts of the app. The content of the book does not change. The window reloads."],
   },
 });

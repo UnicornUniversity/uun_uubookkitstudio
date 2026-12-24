@@ -23,7 +23,7 @@ See also [Getting started](01-getting-started.md).
 
 ### Integrations
 
-- **Picture generation (OpenAI)**: pictures for the pages of the book (inserting a picture into a section, and the agent). **Set up** opens a dialog where you turn on **Allow image generation**, enter the **OpenAI API key**, pick the model (or **Another model** and type its name) and the **Quality** (**Low**, **Medium**, **High**; high draws sharper details and more legible text, but a picture costs about 3–4× more and takes longer). The row shows the state: on, no key, off. **Remove saved key** deletes the key. The descriptions of the pictures are sent to OpenAI. See [Editing content](04-editing-content.md).
+- **Picture generation**: pictures for the pages of the book (inserting a picture into a section, and the agent). **Set up** opens a dialog where you turn on **Allow image generation**, pick the **Service** (**OpenAI** or **Google (Nano Banana)**), enter its API key, pick the model (or **Another model** and type its name) and the **Quality** (**Low**, **Medium**, **High**). With OpenAI high draws sharper details and more legible text, but a picture costs about 3–4× more. With Google the quality sets the resolution (1K, 2K, 4K) and high costs about 2× more than medium. Each service keeps its own key and model, so switching loses nothing. The row shows the state: on, no key, off. **Remove saved key** deletes the key. The descriptions of the pictures and the pictures used as models are sent to the service you picked. Of the Google models only `gemini-nano-banana-3` can draw a transparent background and change only a part of a picture. See [Editing content](04-editing-content.md).
 
 **Esc** closes the dialog.
 

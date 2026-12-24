@@ -73,7 +73,7 @@ Zoom the page preview with a pinch on the trackpad or ⌘ + the mouse wheel.
 
 - **Description (alt)**: an optional description for readers who cannot see the picture,
 - **From a file…**: a picture from the disk (PNG, JPEG, GIF, WebP, SVG),
-- **Generate (OpenAI)**: describe what the picture shows, pick the format (**landscape**, **square**, **portrait**) and press **Generate**. Generation must be turned on in [Settings](12-settings-and-updates.md); the **Settings…** link is right in the window. The description goes to OpenAI.
+- **Generate** (with the service you picked in brackets, OpenAI or Google): describe what the picture shows, pick the format (**landscape**, **square**, **portrait**) and press **Generate**. Generation must be turned on in [Settings](12-settings-and-updates.md); the **Settings…** link is right in the window. The description goes to the service you picked.
 
 The picture is inserted as a `Uu5ImagingBricks.Image` component, the way uuBookKit inserts it. Until you publish it stays in the `assets` folder of the book; publishing uploads it to uuBookKit as an attachment of the book and rewrites its address in the text. Pictures already in uuBookKit show in the preview (downloaded with your sign-in). The [Look](07-look.md) tab shows which pictures lack a description.
 
