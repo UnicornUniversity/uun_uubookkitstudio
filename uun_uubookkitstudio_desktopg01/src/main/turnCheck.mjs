@@ -13,6 +13,7 @@ import { inLanguage } from "../renderer/src/translation.js";
 import { lsiGet } from "../renderer/src/lsi.js";
 import { missingTexts } from "./bookLogoDesign.mjs";
 import { deprecatedAdded } from "./uu5String.mjs";
+import { templateLine } from "./agentPrompt.mjs";
 
 // ---- a book of several languages: what the request wrote about the book (its description, intro, name, copyright) and its logo it
 // writes in every language of the book — uuBookKit shows the logo and these texts per language
@@ -282,6 +283,29 @@ export function rulesReviewPrompt(changed) {
     "The sections you changed:",
     ...changed.map((p) => `- page ${p.page} "${p.name}": ${p.sections.join(", ")}`),
     "Read each of them (section_get) and check every rule that concerns its content: the components and boxes for definitions, warnings, examples and exercises, the order of the parts of the page, pictures with their numbered caption, origin and the reference by number in the text, the language and style rules. Fix only what breaks a rule, with the book-studio tools; change nothing that keeps them and nothing the author did not ask for. A result of yours that breaks a rule is fixed, never taken out: correct the wrong place and check it again, round by round, another way when one fails twice (FIX WHAT A CHECK FINDS in your instructions). Where you broke a rule because its wording is unclear, make it more exact with rules_update. Then say in one sentence what you fixed (with the ids of the rules), or that the changes keep the rules.",
+  ].join("\n");
+}
+
+/** From this much text a page counts as written (an outline with headings only, or a page with a contact button, does not). */
+const WRITTEN_FROM = 300;
+/** The pages the request wrote for the first time (new ones, or so far without a text): [{ page, name }]. */
+export function writtenPages(before, after, lang) {
+  const names = new Map(pagesOf(after, lang).map((p) => [p.code, p.name]));
+  return changedPages(before, after)
+    .filter((code) => !SPECIAL_PAGE.test(names.get(code) ?? "") && pageText(after, code, lang).length >= WRITTEN_FROM && !(before?.page?.[code] && pageText(before, code, lang).length >= WRITTEN_FROM))
+    .map((page) => ({ page, name: names.get(page) ?? page }));
+}
+
+/** The check that a page just written uses the template the author made for such pages (only templates with instructions say what they are for). */
+export function templatesReviewPrompt(written, templates) {
+  const list = (templates ?? []).filter((x) => String(x.note ?? "").trim());
+  if (!written?.length || !list.length) return "";
+  return [
+    "[Check of the app — the templates of pages. In this request you wrote these pages for the first time:]",
+    ...written.map((p) => `- page ${p.page} "${p.name}"`),
+    "The author's templates and what they are for:",
+    ...list.slice(0, 30).map((x) => `- ${templateLine(x)}`),
+    "For each page decide by the instructions whether a template is meant for it. When one is and the page is not built from it, take its parts over now (template_get), keep the text you wrote, keep the rules of the book before the template and do not double a part the page already has. When the page is built from it already, or no template is meant for it, or the author wanted the page otherwise, change nothing. Say in one sentence which template the page uses.",
   ].join("\n");
 }
 

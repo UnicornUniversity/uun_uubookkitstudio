@@ -89,7 +89,8 @@ The **Formatting style from other books** card and its **Pick books** button ope
 A template keeps the exact code of the sections of a model page. The agent builds another page the same way and changes only its texts and values. Templates are shared by all books.
 
 - **Create template** from a link to a page of a uuBookKit book (`…/book/page?code=…`), or **From the open page**.
-- **Preview and instructions** shows the sections of the template and the field **Instructions for the agent** (e.g. *rating = difficulty 1–5, time in minutes by the length of the text*).
+- **Preview and instructions** shows the sections of the template and the field **Instructions for the agent** (e.g. *rating = difficulty 1–5, time in minutes by the length of the text*). Say here also which pages the template is for (e.g. *template for the welcome page of the book*).
+- **Automatic use:** when the agent writes a new or so far empty page that the instructions of a template are meant for, it uses the template by itself. It does not rework finished pages unasked, and uses a template without instructions only on request. The rules of the book go before the template.
 - **Apply to the page** asks the agent to rework the open page after the template.
 - Double-click a name to rename the template; the icons open the model page or remove the template.
 

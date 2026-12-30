@@ -17,7 +17,7 @@ import { bookAgentPrompt, bookAgentBrief } from "./agentPrompt.mjs";
 import { readStyleProfile, readPageSettings } from "./styleProfile.mjs";
 import { readFacts } from "./factRegister.mjs";
 import { readDesign } from "./bookLogoDesign.mjs";
-import { turnFindings, findingsPrompt, findingsNote, addUsage, changedSections, rulesReviewPrompt } from "./turnCheck.mjs";
+import { turnFindings, findingsPrompt, findingsNote, addUsage, changedSections, rulesReviewPrompt, writtenPages, templatesReviewPrompt } from "./turnCheck.mjs";
 
 const stateFile = (dir) => path.join(dir, STUDIO_DIR, "state.json");
 export const writeState = (dir, s) => writeJson(stateFile(dir), s);
@@ -80,11 +80,13 @@ export async function generatedPictures(dir) {
 export function createAgentSessions({ emit = () => {}, changes, root, modelLabel = async () => null, makeClaude = (o) => new ClaudeAgent(o), makeCodex = (o) => new CodexAgent(o), startHttp = studioMcpHttp.startBrowserMcpHttp, annotations = null, images = null, appDir = null, templates = null, logoModels = null, styleFromBook = null, lookFromBook = null, pageView = null, pictures = null }) {
   const sessions = new Map(); // dir → { agent, provider, chatId, busy, http }
 
+  const listTemplates = async () => (await templates?.list?.().catch(() => [])) ?? [];
+
   async function turnFor(dir, { context, lang, rulesOnly = false, journal, excepted = new Set() }, provider) {
     return async ({ plan, economy }) => {
-      const [model, rules, globalRules, sources, project] = await Promise.all([readModel(dir), readRules(dir), readGlobalRules(root ?? path.dirname(dir)), listSources(dir), readProject(dir)]);
+      const [model, rules, globalRules, sources, project, pageTemplates] = await Promise.all([readModel(dir), readRules(dir), readGlobalRules(root ?? path.dirname(dir)), listSources(dir), readProject(dir), listTemplates()]);
       const editingLanguage = lang || model.book?.primaryLanguage || model.book?.languages?.[0] || "cs";
-      const args = { bookName: lsi(model.book?.name, editingLanguage) || project?.name, languages: model.book?.languages ?? [], editingLanguage, rules, globalRules, sources, context, plan: plan && !rulesOnly, economy, rulesOnly };
+      const args = { bookName: lsi(model.book?.name, editingLanguage) || project?.name, languages: model.book?.languages ?? [], editingLanguage, rules, globalRules, sources, templates: pageTemplates, context, plan: plan && !rulesOnly, economy, rulesOnly };
       const instructions = bookAgentPrompt(args);
       const tools = createBookTools({
         dir, lang: () => editingLanguage,
@@ -185,7 +187,7 @@ export function createAgentSessions({ emit = () => {}, changes, root, modelLabel
         // the check found something anyway: then both go in one round)
         const review = await rulesReview(dir, before, lang).catch(() => "");
         if ((found?.count || (review && !economy)) && !s.stopped) {
-          emit("agent:event", { dir, chatId: chat.id, ev: { type: "note", text: found?.count ? findingsNote(found, { fixing: true }) : L("Kontrola pravidel: agent prochází změněné sekce podle pravidel knihy.", "Rules check: the agent is going through the changed sections against the rules of the book.") } });
+          emit("agent:event", { dir, chatId: chat.id, ev: { type: "note", text: found?.count ? findingsNote(found, { fixing: true }) : L("Kontrola pravidel a šablon: agent prochází, co změnil, podle pravidel knihy a šablon stránek.", "Check of rules and templates: the agent is going through its changes against the rules of the book and the page templates.") } });
           carry = held.usage ?? null; held = null; fixing = true;
           await s.agent.send(`[Mode: Agent — change the book now with the book-studio tools.]\n\n${[found?.count ? findingsPrompt(found) : "", review].filter(Boolean).join("\n\n")}`, modelArg, { plan: false, economy, images: [] });
           const left = await checkTurn(dir, before, lang, excepted, logoBefore).catch(() => null);
@@ -202,12 +204,14 @@ export function createAgentSessions({ emit = () => {}, changes, root, modelLabel
     return { chatId: chat.id };
   }
 
-  /** The review of the rules for the sections the request changed, or "" (no rules, nothing of content changed). */
+  /** The review of the rules for the sections the request changed and of the templates for the pages it wrote, or "" (nothing to go through). */
   async function rulesReview(dir, before, lang) {
     const [after, rules, globalRules] = await Promise.all([readModel(dir), readRules(dir).catch(() => ""), readGlobalRules(root ?? path.dirname(dir)).catch(() => "")]);
-    if (!/- [RG]-\d+/.test(`${rules ?? ""}\n${globalRules ?? ""}`)) return "";
     const editing = lang || after.book?.primaryLanguage || after.book?.languages?.[0] || "cs";
-    return rulesReviewPrompt(changedSections(before, after, editing));
+    return [
+      templatesReviewPrompt(writtenPages(before, after, editing), await listTemplates()),
+      /- [RG]-\d+/.test(`${rules ?? ""}\n${globalRules ?? ""}`) ? rulesReviewPrompt(changedSections(before, after, editing)) : "",
+    ].filter(Boolean).join("\n\n");
   }
 
   /** What the request left inconsistent on the pages it changed (against the book as it was before it). */

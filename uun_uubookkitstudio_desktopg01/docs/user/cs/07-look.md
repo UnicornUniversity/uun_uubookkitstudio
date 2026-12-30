@@ -89,7 +89,8 @@ Karta **Styl formátování z jiných knih** a její tlačítko **Vybrat knihy**
 Šablona si uloží přesný kód sekcí vzorové stránky. Agent podle ní postaví jinou stránku stejně a změní jen texty a hodnoty. Šablony jsou společné pro všechny knihy.
 
 - **Vytvořit šablonu** z odkazu na stránku knihy uuBookKit (`…/book/page?code=…`), nebo **Z otevřené stránky**.
-- **Náhled a pokyny** ukáže sekce šablony a pole **Pokyny pro agenta** (např. *hodnocení = náročnost stránky 1–5, čas v minutách podle délky textu*).
+- **Náhled a pokyny** ukáže sekce šablony a pole **Pokyny pro agenta** (např. *hodnocení = náročnost stránky 1–5, čas v minutách podle délky textu*). Napište sem i to, pro které stránky šablona je (např. *šablona pro úvodní stránku knihy*).
+- **Automatické použití:** když agent píše novou nebo dosud prázdnou stránku, pro kterou je podle pokynů některá šablona určená, použije ji sám. Hotové stránky bez požádání nepředělává a šablonu bez pokynů použije jen na vyžádání. Pravidla knihy mají před šablonou přednost.
 - **Použít na stránku** požádá agenta, aby otevřenou stránku upravil podle šablony.
 - Dvojklikem na název šablonu přejmenujete; ikony otevřou vzorovou stránku nebo šablonu odeberou.
 
