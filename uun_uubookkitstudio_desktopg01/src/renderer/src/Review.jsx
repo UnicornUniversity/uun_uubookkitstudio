@@ -22,6 +22,8 @@ export const isMark = (a) => a.kind === "highlight" && !a.thread?.length;
 export const isOpen = (a) => a.status === "open" && !isMark(a);
 /** A comment on a picture, diagram, table… (not on a piece of text). */
 const onObject = (a) => Boolean(a?.target);
+/** An annotation with its place in the text of another language than the one shown. */
+const otherLang = (a, lang) => Boolean(a.anchor && a.lang && lang && a.lang !== lang);
 /** What an annotation points at, for a card or the list: the quoted text or the name of the object. */
 export const whatOf = (a, lang = null) => (a.target ? objectName(a.target, lang ?? uiLang) : a.anchor?.exact ?? a.lastAnchor?.exact ?? "");
 /** The wrapper of an object of a shown section (markObjects): by its key, else by its number. */
@@ -281,6 +283,8 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
   const setMark = async (patch) => { const id = markPop.id; setMarkPop(null); try { await call(patch ? "annotations:update" : "annotations:remove", dir, id, ...(patch ? [patch] : [])); } catch (e) { toast(e.message, { err: true }); } };
   const placedAt = (a) => (onObject(a) ? !a.target.gone : Boolean(a.anchor)) && places[a.id] != null;
   const orphans = notes.filter((a) => !placedAt(a));
+  // an annotation of the text in another language of the book is not lost, only not in the language shown
+  const elsewhere = orphans.filter((a) => otherLang(a, lang)), lost = orphans.filter((a) => !otherLang(a, lang));
   const placed = notes.filter(placedAt).sort((x, y) => places[x.id] - places[y.id]);
   const commentObject = () => {
     const h = hover;
@@ -352,10 +356,16 @@ export function ReviewLayer({ dir, page, pageName, lang, rootRef, items, labels,
         </div>
         {pageNote}
         {!counts.all && !draft && !pageNote && <p className="mute bk-margin-empty">{t("Označte text v náhledu sekce a přidejte komentář nebo návrh úpravy, nebo ho zvýrazněte barvou.", "Select text in a section preview to add a comment or a suggested edit, or highlight it.")}</p>}
-        {orphans.length > 0 && (
+        {elsewhere.length > 0 && (
           <div className="bk-orphans">
-            <div className="mute bk-orphans-head">{t("Bez místa v textu", "Not in the text")} ({orphans.length})</div>
-            {orphans.map((a) => <Card key={a.id} a={a} dir={dir} labels={labels} active={active === a.id} setActive={setActive} onAsk={onAsk} orphan mutateDone={mutateDone} />)}
+            <div className="mute bk-orphans-head" title={t("Patří k textu v jiném jazyce knihy; v textu je uvidíte po přepnutí jazyka.", "They belong to the text in another language of the book; switch the language to see them in the text.")}>{t("V jiném jazyce", "In another language")} ({elsewhere.length})</div>
+            {elsewhere.map((a) => <Card key={a.id} a={a} dir={dir} labels={labels} active={active === a.id} setActive={setActive} onAsk={onAsk} other mutateDone={mutateDone} />)}
+          </div>
+        )}
+        {lost.length > 0 && (
+          <div className="bk-orphans">
+            <div className="mute bk-orphans-head">{t("Bez místa v textu", "Not in the text")} ({lost.length})</div>
+            {lost.map((a) => <Card key={a.id} a={a} dir={dir} labels={labels} active={active === a.id} setActive={setActive} onAsk={onAsk} orphan mutateDone={mutateDone} />)}
           </div>
         )}
         <div className="bk-cards">
@@ -424,7 +434,7 @@ function Draft({ draft, top, setDraft, onSave, onCancel }) {
   );
 }
 
-function Card({ a, dir, labels, top, active, setActive, onAsk, orphan = false, mutateDone }) {
+function Card({ a, dir, labels, top, active, setActive, onAsk, orphan = false, other = false, mutateDone }) {
   const toast = useToast();
   const [reply, setReply] = useState("");
   const [menu, setMenu] = useState(false);
@@ -447,11 +457,11 @@ function Card({ a, dir, labels, top, active, setActive, onAsk, orphan = false, m
   const quote = onObject(a) ? "" : a.anchor?.exact ?? a.lastAnchor?.exact ?? "";
   const msgs = active || a.thread.length < 3 ? a.thread : [a.thread[0], a.thread.at(-1)];
   return (
-    <div className={`bk-card bk-k-${a.kind}${active ? " bk-active" : ""}${isOpen(a) ? "" : " bk-closed"}`} data-top={orphan ? undefined : top}
+    <div className={`bk-card bk-k-${a.kind}${active ? " bk-active" : ""}${isOpen(a) ? "" : " bk-closed"}`} data-top={orphan || other ? undefined : top}
       onMouseEnter={() => setActive(a.id)} onClick={() => setActive(a.id)}>
       <div className="bk-card-head">
         <Ico name={a.kind === "suggestion" ? "file" : "comment"} />
-        <span className="bk-kind">{KIND[a.kind]}{a.origin?.bookThreadId ? " · uuBookKit" : ""}{a.byAgent ? " · Agent" : ""}</span>
+        <span className="bk-kind">{KIND[a.kind]}{a.origin?.bookThreadId ? " · uuBookKit" : ""}{a.byAgent ? " · Agent" : ""}{other ? ` · ${a.lang}` : ""}</span>
         {!isOpen(a) && <span className="mute"> · {STATUS[a.status]}</span>}
         <span className="grow" />
         <button type="button" className="icon sm bk-del" title={t("Smazat", "Delete")} onClick={(e) => { e.stopPropagation(); if (a.thread.length < 2 || window.confirm(t("Smazat i s odpověďmi?", "Delete with its replies?"))) run(call("annotations:remove", dir, a.id)); }}><Ico name="trash" /></button>

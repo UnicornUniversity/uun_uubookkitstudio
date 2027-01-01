@@ -191,3 +191,36 @@ test("a part of a picture: the areas marked on a comment go with it; image_edit_
     await settle();
   } finally { await done(); }
 });
+
+test("annotations: the agent annotates a text of another language of the book than the editing one", async () => {
+  const { dir, ann, changes, page, section, done } = await setup();
+  try {
+    const item = (l, s) => `<UU5.Bricks.Lsi.Item language="${l}"><Uu5RichTextBricks.Block uu5String="<uu5string/>${s}"/></UU5.Bricks.Lsi.Item>`;
+    await changes.mutate(dir, "updateSection", page, section, `<uu5string/><UU5.Bricks.Lsi>${item("cs", "Zcela nečekané události.")}${item("en", "Completely unprecidented events.")}</UU5.Bricks.Lsi>`);
+    const { tools } = createBookTools({ dir, lang: () => "cs", mutate: async () => ({}), annotations: ann });
+    const call = async (args) => { const r = await tools.find((x) => x.name === "annotation_add").handler({ page, section, kind: "suggestion", replacement: "x", ...args }, {}); return r.isError ? { error: r.content[0].text } : JSON.parse(r.content[0].text); };
+    const stored = async (id) => (await ann.list(dir)).items.find((a) => a.id === id);
+    // found without naming the language, and with it
+    for (const args of [{ quote: "unprecidented events" }, { quote: "unprecidented events", lang: "en" }]) {
+      const r = await call(args);
+      assert.equal(r.error, undefined);
+      assert.equal(r.lang, "en");
+      const a = await stored(r.id);
+      assert.equal(a.lang, "en");
+      const content = (await readModel(dir)).section[`${page}/${section}`].content;
+      const out = replaceAnchored(content, a.lang, a.anchor, "unprecedented events").content;
+      assert.ok(out.includes("Completely unprecedented events.") && out.includes("Zcela nečekané události."), out);
+    }
+    assert.equal((await call({ quote: "nečekané události" })).lang, "cs");
+    // a refusal says where it looked
+    assert.match((await call({ quote: "nowhere at all" })).error, /is not in the section .*cs, en/);
+    assert.match((await call({ quote: "unprecidented events", lang: "de" })).error, /no language de.*cs, en/);
+  } finally { await done(); }
+});
+
+test("annotations: an annotation of a perex says it cannot be annotated and what to do", async () => {
+  const { dir, ann, page, done } = await setup();
+  try {
+    await assert.rejects(ann.add(dir, { kind: "comment", page, section: "desc", lang: "cs", quote: "x", body: "x" }), /perex.*cannot be annotated.*in the chat/);
+  } finally { await done(); }
+});

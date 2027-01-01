@@ -50,6 +50,17 @@ const uu5Plain = (s) => projectUu5(String(s ?? "")).text.replace(/\s+/g, " ").tr
 
 /** The text of a section in `lang` as the reader sees it. */
 export const sectionText = (content, lang) => projectUu5(content, lang).text;
+/**
+ * Finds a quote in the text of a section: word for word in the language given, then in the other languages of the book (the agent reviews
+ * the English text while the author edits the Czech one), only then roughly in the language given. → { text, at, lang } or null.
+ */
+function findQuote(content, langs, anchor) {
+  const found = langs.map((lang) => { const text = sectionText(content, lang); return { text, lang, at: locate(text, anchor) }; }).filter((x) => x.at);
+  return found.find((x) => x.at.how !== "fuzzy") ?? found.find((x) => x.lang === langs[0]) ?? null;
+}
+const noSection = (model, page, section) => new Error(model.page[page]
+  ? `The section ${page}/${section} does not exist. Only a section can be annotated (its code is in page_get); the name and the perex of a page cannot be annotated: write what you propose for them in the chat.`
+  : `The page ${page} does not exist.`);
 /** The fingerprint of the text of a page (its sections in order, in the primary language): a mark of the review grows stale when it changes. */
 export function pageFingerprint(model, page) {
   const lang = model.book?.primaryLanguage ?? null;
@@ -87,18 +98,19 @@ export function createAnnotations({ onChanged = () => {}, whoAmI = async () => (
     },
     /**
      * A new annotation: { kind, page, section, lang, anchor | quote, color?, label?, replacement?, body?, visibility?, agent? }.
-     * `quote` (the agent): the text of the section is searched for it (with an optional `prefix` / `suffix`).
+     * `quote` (the agent): the text of the section is searched for it (with an optional `prefix` / `suffix`), in `lang` first, then in
+     * the other languages of the book; the annotation keeps the language it was found in.
      */
     add(dir, input) {
       return change(dir, async (data) => {
         const me = input.by ?? await whoAmI();
-        let anchor = input.anchor ?? null, target = null;
+        let anchor = input.anchor ?? null, target = null, lang = input.lang ?? null;
         // an object of the section (a picture, a diagram, a table…) instead of a piece of its text: { type, n, key? }
         if (!anchor && input.target?.type) {
           if (input.kind === "suggestion") throw new Error("A suggested edit needs a piece of text; for a picture or a diagram write a comment.");
           const model = await readModel(dir);
           const s = model.section[`${input.page}/${input.section}`];
-          if (!s) throw new Error(`The section ${input.page}/${input.section} does not exist.`);
+          if (!s) throw noSection(model, input.page, input.section);
           const list = sectionObjects(s.content, input.lang, model.book?.primaryLanguage ?? null);
           const o = (input.target.key && findObject(list, { count: null, ...input.target })) || list.find((x) => x.type === input.target.type && x.n === Number(input.target.n));
           if (!o) throw new Error(`The section ${input.section} has no ${input.target.type} ${input.target.n ?? ""} (objects: ${list.map((x) => `${x.type} ${x.n}`).join(", ") || "none"}).`);
@@ -107,16 +119,17 @@ export function createAnnotations({ onChanged = () => {}, whoAmI = async () => (
         if (!anchor && !target && input.quote) {
           const model = await readModel(dir);
           const s = model.section[`${input.page}/${input.section}`];
-          if (!s) throw new Error(`The section ${input.page}/${input.section} does not exist.`);
-          const text = sectionText(s.content, input.lang);
-          const at = locate(text, { exact: input.quote, prefix: input.prefix ?? "", suffix: input.suffix ?? "" });
-          if (!at) throw new Error(`The text „${String(input.quote).slice(0, 80)}“ is not in the section ${input.section}. Quote it exactly as it is in the section.`);
-          anchor = makeAnchor(text, at.start, at.end);
+          if (!s) throw noSection(model, input.page, input.section);
+          const langs = [...new Set([lang, ...(model.book?.languages ?? [])])];
+          const hit = findQuote(s.content, langs, { exact: input.quote, prefix: input.prefix ?? "", suffix: input.suffix ?? "" });
+          if (!hit) throw new Error(`The text „${String(input.quote).slice(0, 80)}“ is not in the section ${input.section} (searched in the languages: ${langs.filter(Boolean).join(", ")}). Quote it exactly as it is in the section.`);
+          anchor = makeAnchor(hit.text, hit.at.start, hit.at.end);
+          lang = hit.lang;
         }
         if (!anchor && !target) throw new Error("An annotation needs a piece of text (anchor or quote) or an object of the section (target).");
         const at = now();
         const a = check({
-          id: newId(), kind: input.kind ?? "comment", page: input.page, section: input.section, lang: input.lang ?? null, anchor, ...(target ? { target } : {}),
+          id: newId(), kind: input.kind ?? "comment", page: input.page, section: input.section, lang, anchor, ...(target ? { target } : {}),
           ...(target?.type === "image" && input.area?.rects?.length ? { area: { src: typeof input.area.src === "string" ? input.area.src : null, rects: normalizeAreas(input.area.rects) } } : {}),
           color: input.color ?? (input.kind === "highlight" ? "yellow" : null), label: input.label ?? null, replacement: input.replacement ?? null,
           thread: input.body ? [{ id: newId(), author: me.uuIdentity, authorName: input.agent ? "Agent" : me.name, agent: Boolean(input.agent), body: String(input.body), at }] : [],

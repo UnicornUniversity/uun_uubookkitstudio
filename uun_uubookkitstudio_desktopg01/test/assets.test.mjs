@@ -108,3 +108,15 @@ test("pictures: only pictures, one file per content", async () => {
     await assert.rejects(saveAsset(root, Buffer.from("x"), "application/pdf"), /Only pictures/);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test("pictures given only by the code of their binary (older components of uuBookKit) are downloaded and copied with the book too", async () => {
+  const base = "https://uuapp.plus4u.net/uu-bookkit-maing01/00000000000000000000000000000001";
+  const model = { section: { "p/s": { content: '<uu5string/><UuContentKit.Images.Image src="64c9e1"/><UuBookKit.Bricks.Image data="ukol1"/>' } }, page: {}, book: null };
+  assert.deepEqual(bookImageCodes(model, base), ["64c9e1", "ukol1"]);
+  const { localizeImages } = await import("../src/main/bookAssets.mjs");
+  const dir = await mkdtemp(path.join(os.tmpdir(), "bkimg-"));
+  try {
+    const out = await localizeImages('<UuBookKit.Bricks.Image data="ukol1" width="5px"/>', { dir, fromBase: base, read: async () => ({ type: "image/png", data: Buffer.from("x") }) });
+    assert.match(out, /^<UU5\.Bricks\.Image src="app:\/\/studio\/project-asset\/[^"]+" width="5px"\/>$/);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

@@ -9,7 +9,7 @@ import { Ico, useToast } from "@uun/uustudio-ui/ui.jsx";
 import { StateDot } from "@uun/uustudio-ui/states.jsx";
 import { RichEditor } from "@uun/uustudio-ui/RichEditor.jsx";
 import { t } from "@uun/uustudio-ui/i18n.js";
-import { forDisplay } from "./display.js";
+import { forDisplay, plainImages } from "./display.js";
 import { markObjects } from "./sectionObjects.js";
 import { useBookImages } from "./useBookImages.js";
 import { textParts, setPart, setPartRich, plainText, hasText } from "./textBlocks.js";
@@ -343,7 +343,7 @@ export function Paper({ children, zoomable = false }) {
   }, [zoomed, zoom, base]);
   return (
     <>
-      <div className={`bk-paper-box${zoomed ? ` bk-zoomed${zoom > 1 ? " bk-zoomed-in" : ""}` : ""}`} ref={box} style={zoomed ? { width: `${base}px`, maxWidth: "100%" } : undefined}>
+      <div className={`bk-paper-box${zoomed ? ` bk-zoomed${zoom > 1 ? " bk-zoomed-in" : ""}` : ""}`} ref={box}>
         <div className="bk-paper-zoom" style={zoomed ? { zoom, width: `${base}px`, "--bk-zoom": zoom } : undefined}>
           <BackgroundProvider background="light">{children}</BackgroundProvider>
         </div>
@@ -372,8 +372,8 @@ function usePinchZoom(on) {
   useEffect(() => {
     const el = box.current;
     if (!on || !el) return undefined;
-    // measured at 100 % only: zoomed, the column keeps that width (where the page is as wide as its content, it would grow with it)
-    const measure = () => { const w = el.clientWidth; if (w) setBase((prev) => (prev && zoomRef.current !== 1 ? prev : w)); };
+    // the column is as wide as its place, never as its content (.bk-paper-box), so its width is right at any zoom and while the page loads
+    const measure = () => { const w = el.clientWidth; if (w) setBase(w); };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -438,7 +438,7 @@ function SourceEditor({ original, content, onChange }) {
 /** A text of the book as uuBookKit shows it: its pictures loaded, captions and indexes as text (display.js). */
 /** `objects`: the pictures, diagrams, tables… wrapped for the review layer, which can comment on them (sectionObjects.js). */
 export function Shown({ text, img, lang, fallback, objects = false }) {
-  const { shown } = useBookImages(text, img);
+  const { shown } = useBookImages(plainImages(text, img), img);
   const ctx = useBookRefs();
   const refs = ctx ? { pages: ctx.pages, captions: captionsIn(ctx, lang), types: ctx.types, lang, fallback: fallback ?? ctx.fallback } : null;
   const one = inLanguage(shown, lang, fallback);

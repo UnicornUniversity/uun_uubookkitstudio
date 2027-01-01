@@ -67,3 +67,23 @@ test("captions of a type of the book: its name in the language, a type the book 
   assert.deepEqual(captionTypeMap(captionTypesFromMap(map), ["cs", "en"]), map);
   assert.equal(captionTypesOf({}), DEFAULT_CAPTION_TYPES);
 });
+
+test("plainImages: the older pictures of uuBookKit, which give only the code of the binary, get their address and a component the window can draw", async () => {
+  const { plainImages } = await import("../src/renderer/src/display.js");
+  const url = (c) => `${baseUri}/getBinaryData?code=${c}`;
+  const p = (s) => plainImages(s, { baseUri });
+  assert.equal(p('<UuContentKit.Images.Image src="64c9e1" fileName="a.jpg" width="40%"/>'), `<UU5.Bricks.Image src="${url("64c9e1")}" width="40%"/>`);
+  assert.equal(p('<UuContentKit.Images.Image code="64c9e1" width="40%" style="display: block;"/>'), `<UU5.Bricks.Image src="${url("64c9e1")}" width="40%" style="display: block;"/>`);
+  assert.equal(p('<UuBookKit.Bricks.Image data="ukol1" style="margin: auto;"/>'), `<UU5.Bricks.Image src="${url("ukol1")}" style="margin: auto;"/>`);
+  assert.equal(p("<UuBookKit.Bricks.Image\n  code=\"3b79\" style='width:740px;'/>"), `<UU5.Bricks.Image src="${url("3b79")}" style='width:740px;'/>`);
+  // code wins over data, as in uuBookKit
+  assert.equal(p('<UuBookKit.Bricks.Image data="d" code="c"/>'), `<UU5.Bricks.Image src="${url("c")}"/>`);
+  // the address is there already, or is of the web: only the component changes
+  assert.equal(p(`<UuContentKit.Images.Image src="${url("x")}"/>`), `<UU5.Bricks.Image src="${url("x")}"/>`);
+  assert.equal(p('<UuContentKit.Images.Image src="https://x.cz/a.png"/>'), '<UU5.Bricks.Image src="https://x.cz/a.png"/>');
+  // inside a text (an attribute of another component), and a pair tag
+  assert.equal(p('<UU5.RichText.Block uu5string="<uu5string/><UuBookKit.Bricks.Image code=\\"c\\" width=\\"5px\\"/>"/>'), `<UU5.RichText.Block uu5string="<uu5string/><UU5.Bricks.Image src=\\"${url("c")}\\" width=\\"5px\\"/>"/>`);
+  assert.equal(p('<UuBookKit.Bricks.Image code="c"></UuBookKit.Bricks.Image>'), `<UU5.Bricks.Image src="${url("c")}"></UU5.Bricks.Image>`);
+  // no code, other components: as they were
+  for (const s of ['<UuBookKit.Bricks.Image/>', '<UuContentKit.Images.ImageGallery data="x"/>', '<Uu5ImagingBricks.Image src="x"/>']) assert.equal(p(s), s);
+});

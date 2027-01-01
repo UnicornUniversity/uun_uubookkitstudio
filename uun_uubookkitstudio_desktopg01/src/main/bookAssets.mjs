@@ -8,6 +8,7 @@ import { mkdir, readFile, writeFile, copyFile, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { readModel, writeModel, STUDIO_DIR } from "./bookStore.mjs";
+import { plainImages } from "../renderer/src/display.js";
 import { bookImage, imagesDir } from "./bookImages.mjs";
 
 export const ASSETS_DIR = "assets";
@@ -63,7 +64,7 @@ function textsOf(model) {
 export function bookImageCodes(model, baseUri) {
   const re = new RegExp(`${reEsc(baseUri)}/getBinaryData\\?code=([\\w.-]+)`, "g");
   const codes = new Set();
-  for (const x of textsOf(model)) for (const m of x.get().matchAll(re)) codes.add(m[1]);
+  for (const x of textsOf(model)) for (const m of plainImages(x.get(), { baseUri }).matchAll(re)) codes.add(m[1]);
   return [...codes];
 }
 
@@ -132,10 +133,11 @@ export async function uploadAssets({ dir, client, baseUri, onProgress = () => {}
 
 /**
  * The pictures of another book in a text (a copy into a new book): each binary of `fromBase` becomes a local picture of the project `dir`
- * (`read(code)` → { type, data }, from the cache of the source project). → the text. A picture that cannot be read stays as it was.
+ * (`read(code)` → { type, data }, from the cache of the source project). → the text. A picture that cannot be read keeps its address in `fromBase`.
  */
 export async function localizeImages(text, { dir, fromBase, read }) {
   const re = new RegExp(`${reEsc(fromBase)}/getBinaryData\\?code=([\\w.-]+)(?:&(?:amp;)?contentDisposition=\\w+)?`, "g");
+  text = plainImages(text, { baseUri: fromBase }); // a picture given only by its code would be looked for in the new book
   const found = new Map();
   for (const m of String(text).matchAll(re)) found.set(m[1], null);
   for (const code of found.keys()) {

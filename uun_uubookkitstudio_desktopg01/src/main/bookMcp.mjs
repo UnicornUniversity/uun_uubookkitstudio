@@ -688,7 +688,7 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
   /** Review: comments, highlights and suggested edits over a quoted piece of a section (they do not change the book). */
   function annotationTools() {
     const brief = (a) => ({
-      id: a.id, kind: a.kind, status: a.status, page: a.page, section: a.section, color: a.color ?? undefined, label: a.label ?? undefined,
+      id: a.id, kind: a.kind, status: a.status, page: a.page, section: a.section, lang: a.lang ?? undefined, color: a.color ?? undefined, label: a.label ?? undefined,
       ...(a.target ? { object: `${a.target.type} ${a.target.n}${a.target.label ? ` „${a.target.label}“` : ""}${a.target.gone ? " (gone from the section)" : ""}` }
         : { quote: a.anchor ? quoteOf(a.anchor) : `(orphaned — the text is gone; it was „${a.lastAnchor?.exact ?? ""}“)` }),
       replacement: a.replacement ?? undefined,
@@ -701,11 +701,16 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
           const { items } = await annotations.list(dir, { page: pg ?? null });
           return text(items.filter((a) => (status === "all" || a.status === status) && (!kind || a.kind === kind)).map(brief));
         })),
-      tool("annotation_add", "Annotate a piece of a section without changing it. quote = the exact text as the reader sees it (plain text, no tags; a sentence or a few words, unique in the section — add prefix/suffix when it repeats). kind: comment (a remark, body required), suggestion (a proposed rewrite of the quoted text: replacement = the new plain text, body = why; the author accepts or rejects it), highlight (color: yellow check, green ok, red rewrite, blue translate, purple expand), task. Use suggestions for language review findings, one per finding. To comment on a picture, a UuBml diagram, a table, a code sample, a video, a chart or a formula give `object` instead of quote (as page_get lists it, e.g. \"image 1\", \"diagram 2\"); kinds comment, highlight or task.", {
+      tool("annotation_add", "Annotate a piece of a section without changing it. quote = the exact text as the reader sees it (plain text, no tags; a sentence or a few words, unique in the section — add prefix/suffix when it repeats). kind: comment (a remark, body required), suggestion (a proposed rewrite of the quoted text: replacement = the new plain text, body = why; the author accepts or rejects it), highlight (color: yellow check, green ok, red rewrite, blue translate, purple expand), task. Use suggestions for language review findings, one per finding. To comment on a picture, a UuBml diagram, a table, a code sample, a video, a chart or a formula give `object` instead of quote (as page_get lists it, e.g. \"image 1\", \"diagram 2\"); kinds comment, highlight or task. Only sections can be annotated, not the name or the perex of a page (write a proposal for them in the chat).", {
         page, section, quote: z.string().min(1).optional(), object: z.string().optional().describe("instead of quote: an object of the section as page_get lists it, e.g. 'image 1', 'diagram 2', 'table 1'"), prefix: z.string().optional(), suffix: z.string().optional(),
         kind: z.enum(["comment", "suggestion", "highlight", "task"]), body: z.string().optional(), replacement: z.string().optional(),
         color: z.enum(["yellow", "green", "red", "blue", "purple"]).optional(),
+        lang: z.string().optional().describe("language of the book the quoted text (or the object) is in, e.g. 'en'; give it when it is not the editing language"),
       }, guard(async (a) => {
+        if (a.lang) {
+          const langs = [...new Set([langOf(), ...((await readModel(dir)).book?.languages ?? [])])];
+          if (!langs.includes(a.lang)) return fail(`The book has no language ${a.lang} (languages: ${langs.join(", ")}).`);
+        }
         if (a.kind === "suggestion" && a.replacement == null) return fail("A suggestion needs `replacement`.");
         if ((a.kind === "comment" || a.kind === "task") && !a.body) return fail("A comment needs `body`.");
         const { object, ...rest } = a;
@@ -715,8 +720,8 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
           if (!target) return fail(`\`object\` is like "image 1" or "diagram 2" (types: image, diagram, table, code, video, chart, formula), not „${object}“.`);
           if (a.kind === "suggestion") return fail("A suggestion needs a quoted text; comment on an object with kind comment.");
         } else if (!a.quote) return fail("Give `quote` (a piece of the text) or `object` (a picture, diagram, table… of the section).");
-        const r = await annotations.add(dir, { ...rest, ...(target ? { target, quote: undefined } : {}), lang: langOf(), agent: true, visibility: "team" });
-        return text({ ok: true, id: r.id, ...(r.target ? { object: `${r.target.type} ${r.target.n}` } : { quote: quoteOf(r.anchor) }) });
+        const r = await annotations.add(dir, { ...rest, ...(target ? { target, quote: undefined } : {}), lang: a.lang ?? langOf(), agent: true, visibility: "team" });
+        return text({ ok: true, id: r.id, lang: r.lang, ...(r.target ? { object: `${r.target.type} ${r.target.n}` } : { quote: quoteOf(r.anchor) }) });
       })),
       tool("annotation_reply", "Reply in the thread of an annotation (answer the author's question or comment; say what you changed).", { id: z.string(), body: z.string().min(1) },
         guard(async ({ id, body }) => { await annotations.reply(dir, id, body, { agent: true }); return text({ ok: true }); })),

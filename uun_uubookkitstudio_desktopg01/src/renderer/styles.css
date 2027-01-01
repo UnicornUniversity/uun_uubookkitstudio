@@ -2438,7 +2438,7 @@ body[data-glass] #bookreader .fsbtn.on{background:var(--acc);color:#fff}
 .br-lang{display:inline-flex;align-items:center;gap:6px;align-self:flex-start;font-size:12.5px}
 .br-lang .ico{width:14px;height:14px}
 .cp-hint{font-size:11.5px;margin:0}
-@media (max-width:1100px){.cp-lessonview{flex-direction:column}.br-side{width:auto;margin-top:0}}
+@media (max-width:1100px){.cp-lessonview{flex-direction:column}#bookreader .cp-stagecol{width:100%}.br-side{width:auto;margin-top:0}}
 .br-side .cp-review{width:auto;box-sizing:border-box;position:static}
 #bookreader .cp-lessonview{padding-right:8px}
 
@@ -2524,7 +2524,10 @@ body[data-glass] #bookreader .fsbtn.on{background:var(--acc);color:#fff}
 .bk-ip:focus-within{box-shadow:0 0 0 2px color-mix(in srgb,var(--acc) 45%,transparent)}
 .bk-ip [data-ip-ro]{cursor:default}
 .bk-ip-foot{font-size:12.5px;margin-top:6px;text-align:right}
-.bk-paper-box{min-width:0}
+/* as wide as its place, never as its content: the zoom lays the page out to this width (usePinchZoom) */
+.bk-paper-box{min-width:0;width:100%}
+.bk-paper-zoom{margin-left:auto;margin-right:auto}
+.bk-paper-zoom > .br-sheet{margin-left:auto;margin-right:auto}
 .bk-page-wrap > .bk-paper-box{flex:1}
 .bk-page-wrap > .bk-paper-box > .bk-paper-zoom > .bk-page{margin-left:auto;margin-right:auto}
 

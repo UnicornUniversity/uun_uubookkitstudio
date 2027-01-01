@@ -53,7 +53,7 @@ Save a comment with its button or ⌘↵; Esc discards it. The comment cards sit
 - in the **⋯** menu, **Make it a task** turns a comment into a task (and **Just a comment** back),
 - the bin icon deletes the comment (one with replies after a confirmation).
 
-The head of the margin shows how many are open and resolved; the ✓ icon toggles **Show resolved too**, the arrow collapses the margin. A comment whose text is no longer on the page is at the top in the group **Not in the text**.
+The head of the margin shows how many are open and resolved; the ✓ icon toggles **Show resolved too**, the arrow collapses the margin. A comment whose text is no longer on the page is at the top in the group **Not in the text**. A comment or a suggestion on the text in another language of the book (for example from a review of the English text) is at the top in the group **In another language**; you can accept it there too. When you open it from the **Review** tab, the Studio switches the editing language to its language.
 
 ### Comments on a picture, diagram or table
 

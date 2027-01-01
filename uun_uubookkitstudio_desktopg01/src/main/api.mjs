@@ -758,7 +758,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     "book:history": async (dir) => changes.history.state(await inRoot(dir)),
     "book:entities": async (dir) => Object.keys(entityMap(await readModel(await inRoot(dir)))).length,
     /** Every picture of the book in reading order: [{ page, section, index, src, alt, tag }] (the Graphics view). */
-    "book:pictures": async (dir) => { const model = await readModel(await inRoot(dir)); return bookPictures(model, [model.book?.primaryLanguage].filter(Boolean)); },
+    "book:pictures": async (dir) => { dir = await inRoot(dir); const [model, project] = await Promise.all([readModel(dir), readProject(dir)]); return bookPictures(model, [model.book?.primaryLanguage].filter(Boolean), project?.book?.baseUri ?? null); },
 
     /** Checks a section before it is saved: only errors the edit added stop it (uu5String.mjs). */
     "uu5:check": (before, after) => checkEdit(before, after),

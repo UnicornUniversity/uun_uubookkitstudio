@@ -156,6 +156,9 @@ pages read. Pages 56486211, 85417830, 68416411, 49289762, 31400904, 16564478 and
   a generated thumbnail as a separate binary `<code>_th` (JPEG) — the studio ignores `_th` binaries in lists and never
   uploads them. The base URI in `src` is absolute, so a copy into another book must rewrite it (`copyToBook.mjs`).
   Legacy `UuBmlDraw.Imaging.Image code=…` also occurs (app model book).
+- **Older pictures** (verified on the book Management): only the code of the binary, uuBookKit makes the address from its context:
+  `UuBookKit.Bricks.Image code|data="<binaryCode>"`, `UuContentKit.Images.Image src|code="<binaryCode>"`. Outside uuBookKit they show
+  an error ("missing Binary store configuration"), so the studio shows, downloads and copies them as `UU5.Bricks.Image` (`plainImages`).
 - **Captions:** `<UuBookKit.References.Caption type="figure|diagram|table" content="<text>" code="<hexa32>"/>` right after
   the picture or table; `UuBookKit.References.CaptionIndex type=…` builds the indexes, `UuBookKit.Bricks.Contents` the
   table of contents. Caption `content` is translatable text in an attribute.

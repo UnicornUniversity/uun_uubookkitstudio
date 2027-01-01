@@ -1,5 +1,6 @@
 // The pictures of a book's texts (for the Graphics view): every image component of a uu5string with its src and alt, in reading order.
 // Pure (no I/O): api.mjs "book:pictures" walks the sections of the model and calls picturesOf on each.
+import { plainImages } from "../renderer/src/display.js";
 
 // UU5.Bricks.Image, Uu5Elements.Image, UU5.Imaging.Image, Uu5ImagingBricks.Image, … and <img>; not ImageGallery and the like.
 // A tag inside an attribute (uu5String="…") has its quotes escaped (\" or \\\"): the attribute values are taken whatever the level.
@@ -39,13 +40,13 @@ export function picturesOf(content, langs = []) {
   return out;
 }
 
-/** Every picture of a book model in reading order (structure → pages → sections) → [{ page, section, index, src, alt, tag }]. */
-export function bookPictures(model, langs = []) {
+/** Every picture of a book model (with `baseUri` also those given only by the code of their binary) in reading order (structure → pages → sections) → [{ page, section, index, src, alt, tag }]. */
+export function bookPictures(model, langs = [], baseUri = null) {
   const out = [];
   for (const s of model?.structure ?? []) {
     const page = model.page?.[s.code];
     for (const code of page?.sectionOrderList ?? []) {
-      const pics = picturesOf(model.section?.[`${s.code}/${code}`]?.content, langs);
+      const pics = picturesOf(plainImages(model.section?.[`${s.code}/${code}`]?.content, { baseUri }), langs);
       pics.forEach((p, index) => out.push({ page: s.code, section: code, index, ...p }));
     }
   }

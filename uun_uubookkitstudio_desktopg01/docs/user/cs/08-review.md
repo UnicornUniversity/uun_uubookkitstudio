@@ -53,7 +53,7 @@ Komentář uložíte tlačítkem nebo ⌘↵, Esc ho zahodí. Karty komentářů
 - v menu **⋯** udělá **Udělat z toho úkol** z komentáře úkol (a **Jen komentář** zpět),
 - ikona koše komentář smaže (s odpověďmi až po potvrzení).
 
-Hlavička okraje ukazuje, kolik je otevřených a vyřešených; ikona ✓ přepne **Ukázat i vyřešené**, šipka okraj sbalí. Komentář, jehož text na stránce už není, je nahoře ve skupině **Bez místa v textu**.
+Hlavička okraje ukazuje, kolik je otevřených a vyřešených; ikona ✓ přepne **Ukázat i vyřešené**, šipka okraj sbalí. Komentář, jehož text na stránce už není, je nahoře ve skupině **Bez místa v textu**. Komentář nebo návrh k textu v jiném jazyce knihy (třeba z revize anglického znění) je nahoře ve skupině **V jiném jazyce**; přijmout ho můžete i tam. Když ho otevřete ze záložky **Revize**, Studio přepne jazyk úprav na jeho jazyk.
 
 ### Komentář k obrázku, diagramu a tabulce
 

@@ -40,6 +40,25 @@ export function imagesToApp(text, { baseUri, awid } = {}) {
   if (!baseUri || !awid) return String(text ?? "");
   return String(text ?? "").replace(new RegExp(`${reEsc(baseUri)}/getBinaryData\\?code=([\\w.-]+)(?=(?:&(?:amp;)?contentDisposition=\\w+)?)`, "g"), (_, code) => `app://studio/book-binary/${awid}/${code}`);
 }
+// the older pictures of uuBookKit: the code of the binary in `code`, `data` or a bare `src`; the address is made by uuBookKit from its context
+const PLAIN_IMAGE = /<(UuBookKit\.Bricks\.Image|UuContentKit\.Images\.Image)(?=[\s/>])((?:\\*"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>/g;
+const PLAIN_IMAGE_ATTR = /\s+(?:code|data|src|baseUri|fileName)\s*=\s*(\\*)(["'])[\s\S]*?\1\2/g;
+/**
+ * The pictures written only by the code of their binary (<UuContentKit.Images.Image src="<code>"/>, <UuBookKit.Bricks.Image code|data="<code>"/>)
+ * as UU5.Bricks.Image with the address in `baseUri`: outside uuBookKit their own components show only an error ("missing Binary store
+ * configuration"). For showing, downloading and copying; the saved uu5string of the book keeps its components.
+ */
+export function plainImages(text, { baseUri } = {}) {
+  if (!baseUri) return String(text ?? "");
+  return String(text ?? "").replace(PLAIN_IMAGE, (tag, name, attrText, self) => {
+    const a = Object.fromEntries([...attrText.matchAll(/([\w-]+)\s*=\s*(\\*)(["'])([\s\S]*?)\2\3/g)].map((m) => [m[1], m[4].trim()]));
+    const pic = name.startsWith("UuBookKit") ? a.code || a.data : a.src || a.code;
+    if (!pic) return tag;
+    const src = /^[\w.-]+$/.test(pic) ? `${(a.baseUri || baseUri).replace(/\/$/, "")}/getBinaryData?code=${pic}` : pic;
+    const q = quoteOf(tag);
+    return `<UU5.Bricks.Image src=${q}${src}${q}${attrText.replace(PLAIN_IMAGE_ATTR, "")}${self}>`;
+  }).replace(/<\/(?:UuBookKit\.Bricks\.Image|UuContentKit\.Images\.Image)>/g, "</UU5.Bricks.Image>");
+}
 /** Back: what the editor gives out keeps the addresses of uuBookKit. */
 export function imagesBack(text, { baseUri, awid } = {}) {
   if (!baseUri || !awid) return String(text ?? "");
