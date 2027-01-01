@@ -8,12 +8,13 @@ import { L } from "@uun/uustudio-core/uiLang";
 import { hashOf } from "@uun/uustudio-core/store";
 import { listAgents, readLimits } from "@uun/uustudio-core";
 import { saveChatImages, readChatImage } from "@uun/uustudio-core/attachments";
-import { listSources, saveSources, addFileSource, addLinkSource, removeSource, readSource, refreshLinkSource, saveSourceText, sourceFile, linkKind } from "@uun/uustudio-core/sources";
+import { listSources, saveSources, addFileSource, addLinkSource, removeSource, readSource, refreshLinkSource, saveSourceText, sourceFile, linkKind, textOfFile } from "@uun/uustudio-core/sources";
 import { bookBase, downloadBook, previewBook, mkTarget, downloadMkDocument, previewMkDocument } from "@uun/uustudio-core/bookDownload";
 import { readRules, writeRules, readGlobalRules, writeGlobalRules, appendRule, appendGlobalRule, rulesTemplate, globalRulesTemplate } from "./rules.mjs";
 import { packRules, readRulesPackage, mergeRules, renumber } from "./rulesShare.mjs";
-import { isPdf, addPdfSource, pdfjs } from "./pdfSource.mjs";
-import { createMaterialPages, removeMaterialPages } from "@uun/uustudio-core/materialPages";
+import { isPdf, addPdfSource, pdfToText, pdfjs } from "./pdfSource.mjs";
+import { createMaterialPages, removeMaterialPages, shownBy } from "@uun/uustudio-core/materialPages";
+import { filePictures, countPictures } from "./filePictures.mjs";
 import { parseRules, editItem } from "@uun/uustudio-core/rulesDoc";
 import { createAgentSessions } from "./agentSession.mjs";
 import { createBookKitClient } from "./bookKitClient.mjs";
@@ -259,7 +260,8 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       return { title: r.title, pictures: absPictures(r.figures, t.base) };
     },
   });
-  const sessions = agents ?? createAgentSessions({ emit, changes, root, annotations, images, appDir: userDataDir, modelLabel, templates, logoModels, styleFromBook, lookFromBook, pageView, pictures, materialPages: createMaterialPages({ render: materialRender, pdfjs }) });
+  const materialPages = createMaterialPages({ render: materialRender, pdfjs });
+  const sessions = agents ?? createAgentSessions({ emit, changes, root, annotations, images, appDir: userDataDir, modelLabel, templates, logoModels, styleFromBook, lookFromBook, pageView, pictures, materialPages });
 
   /** GET of a uuCmd of any Plus4U application with the author's token (materials from uuBookKit / uuManagementKit). */
   const uuAppGet = (base) => async (cmd, params = {}) => {
@@ -302,10 +304,28 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     await saveSources(dir, next);
     return next.find((s) => s.id === id);
   };
-  /** Downloads a linked material again: a web page, or a book / document as the text of its pages. */
+  /** Reads a file of the materials again from its copy in the project: its text and its pictures (also of a file added before the app could read them). */
+  async function reloadFile(dir, src) {
+    const file = sourceFile(dir, src);
+    const data = await readFile(file).catch(() => { throw new Error(L(`Soubor „${src.title}“ v projektu chybí: odeberte materiál a přidejte ho znovu.`, `The file “${src.title}” is missing in the project: remove the material and add it again.`)); });
+    const text = isPdf(file) ? await pdfToText(data) : await textOfFile(file);
+    let figures;
+    if (shownBy(src) && materialRender) {
+      await removeMaterialPages(dir, src.id);
+      const pics = await filePictures(materialPages, dir, src.id, { t: L, onProgress: (p) => emit("sources:progress", { dir, id: src.id, step: "images", ...p }) });
+      const failed = pics.filter((p) => p.error);
+      if (pics.length && failed.length === pics.length) throw new Error(L(`Obrázky souboru „${src.title}“ se nepodařilo načíst: ${failed[0].error}`, `The pictures of “${src.title}” could not be loaded: ${failed[0].error}`));
+      figures = { images: pics.length, diagrams: 0, ...(failed.length ? { failed: failed.length } : {}) };
+    }
+    const saved = await saveSourceText(dir, src.id, text, figures ? { figures } : {});
+    emit("sources:changed", { dir });
+    return saved;
+  }
+  /** Loads a material again: a file from its copy, a web page, or a book / document as the text of its pages. */
   async function refreshSource(dir, id) {
     const src = (await listSources(dir)).find((s) => s.id === id);
     if (!src) throw new Error("The material does not exist.");
+    if (src.kind === "file") return reloadFile(dir, src);
     if (src.kind === "web") { await refreshLinkSource(dir, id); const s = await keepLook(dir, id); emit("sources:changed", { dir }); return s; }
     const onProgress = (p) => emit("sources:progress", { dir, id, ...p });
     const only = Array.isArray(src.pages) ? src.pages : null;
@@ -337,7 +357,15 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
   }
   const addFiles = async (dir, files) => {
     const added = [], failed = [];
-    for (const f of files) { try { added.push(await (isPdf(f) ? addPdfSource : addFileSource)(dir, f)); } catch (e) { failed.push({ file: f, error: e.message }); } }
+    for (const f of files) { try {
+      let s = await (isPdf(f) ? addPdfSource : addFileSource)(dir, f);
+      if (shownBy(s)) try { // the gallery offers the pictures at once; they are drawn when it is opened
+        const figures = await countPictures(materialPages, dir, s.id);
+        s = { ...s, figures };
+        await saveSources(dir, (await listSources(dir)).map((x) => (x.id === s.id ? { ...x, figures } : x)));
+      } catch { /* the text is there; Load again says what is wrong with the pictures */ }
+      added.push(s);
+    } catch (e) { failed.push({ file: f, error: e.message }); } }
     if (added.length) emit("sources:changed", { dir });
     return { added, failed };
   };
@@ -898,6 +926,11 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       const d = await inRoot(dir);
       // a web page: the picture of how it looks first
       const src = (await listSources(d)).find((s) => s.id === id);
+      if (shownBy(src)) {
+        if (!materialRender) return [];
+        const pics = await filePictures(materialPages, d, id, { t: L, onProgress: (p) => emit("sources:progress", { dir, id, step: "images", ...p }) });
+        return pics.map((p) => ({ id: p.id, kind: "picture", page: p.page, label: p.label, thumb: p.data ? `data:image/jpeg;base64,${p.data.toString("base64")}` : null, src: null }));
+      }
       const look = src?.look ? await readFile(path.join(d, "sources", src.look)).then((b) => [{ id: "look", kind: "picture", look: true, label: L("Vzhled stránky", "How the page looks"), thumb: `data:image/jpeg;base64,${b.toString("base64")}` }], () => []) : [];
       // a diagram comes with its uuBml tag, so the gallery draws it as the page of the book would
       const raw = Object.fromEntries((await readFigures(d, id)).map((f) => [f.id, f]));

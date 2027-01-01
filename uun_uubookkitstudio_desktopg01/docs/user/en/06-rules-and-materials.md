@@ -71,6 +71,7 @@ Each material shows its kind (file, uuBookKit, uuManagementKit, uuCourseKit, web
 
 - **the title**: opens the original (the file or the link),
 - **Download again** (for links): refreshes the offline copy, with progress by pages,
+- **Load again** (for files, the same button): reads the text and loads the pictures again from the copy of the file in the project. Use it for files added earlier that have no chip with pictures. If you have changed the file on disk since, remove it and add it again,
 - **Remove**: removes the material from the book; the pages of the book do not change.
 
 The agent reads materials in parts and searches them. When it writes a page from a material, it records what the page is based on: the material then shows a line **Used on pages:** with links to those pages.
@@ -85,6 +86,7 @@ The agent can **look at pdf, docx and pptx files**, not only read them. This als
 - **PDF and pptx**: it sees the whole page or slide, so also schemes drawn from lines and shapes. It can take the whole page, one picture or a part of it into the book.
 - **docx**: it sees the single pictures and drawings, not whole pages. A Word document has no fixed pages, so the agent goes by the heading and the caption at the picture.
 - A picture taken over gets a caption with its source by the rules of the book (the name of the file and the page or slide).
+- The gallery has the pictures of the pages and slides. A page with a scheme drawn from shapes, or with several pictures, is there as a whole. The pictures are drawn when you first open the gallery, which takes a while for a long file.
 - A PDF without text (scanned pages or a scheme alone) can be added too; the agent reads it from the picture.
 
 The app draws slides and Word drawings itself, so small things (fonts, line breaks, effects) may differ from PowerPoint and Word. It cannot draw charts inserted from Excel, TIFF pictures and drawings of old versions of Word, and the agent says so. Saving the file as PDF and adding it to the materials helps.

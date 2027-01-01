@@ -54,6 +54,7 @@ A download from uuBookKit overwrites the working state of the book; it does not 
 ## Materials
 
 - A material from a link is out of date or incomplete: click **Download again** at the material on the **Materials** tab.
+- A file (pdf, pptx, docx) does not show its pictures: click **Load again** at the material.
 - The agent does not see a chart or a picture of a presentation or a document (*not shown*): save the file as PDF in PowerPoint or Word and add it to the materials. See [Pictures and diagrams of materials](06-rules-and-materials.md).
 
 ## Image generation

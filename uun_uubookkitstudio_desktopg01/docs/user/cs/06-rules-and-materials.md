@@ -71,6 +71,7 @@ U každého materiálu je druh (soubor, uuBookKit, uuManagementKit, uuCourseKit,
 
 - **název**: otevře originál (soubor nebo odkaz),
 - **Stáhnout znovu** (u odkazů): obnoví offline kopii, s průběhem po stránkách,
+- **Načíst znovu** (u souborů, stejné tlačítko): znovu přečte text a načte obrázky z kopie souboru v projektu. Použijte ho u souborů přidaných dřív, u kterých chybí štítek s obrázky. Když jste soubor mezitím změnili na disku, odeberte ho a přidejte znovu,
 - **Odebrat**: odebere materiál z knihy; stránky knihy se nezmění.
 
 Agent materiály čte po částech a hledá v nich. Když z materiálu napíše stránku, zapíše, z čeho stránka vychází: u materiálu je pak řádek **Použito na stránkách:** s odkazy na tyto stránky.
@@ -85,6 +86,7 @@ Obrázky a diagramy z materiálů aplikace uchová tak, jak jsou. U materiálu j
 - **PDF a pptx**: vidí celou stránku nebo snímek, tedy i schémata nakreslená z čar a tvarů. Do knihy převezme celou stránku, jeden obrázek, nebo výřez.
 - **docx**: vidí jednotlivé obrázky a kresby, ne celé stránky. Dokument Word nemá stránky pevně dané, agent se proto řídí nadpisem a popiskem u obrázku.
 - Převzatý obrázek dostane popisek se zdrojem podle pravidel knihy (název souboru a strana nebo snímek).
+- V galerii jsou obrázky ze stránek a snímků. Stránka se schématem nakresleným z tvarů nebo s více obrázky je tam celá. Při prvním otevření se obrázky vykreslují, u dlouhého souboru to chvíli trvá.
 - PDF bez textu (naskenované stránky nebo samotné schéma) jde přidat také, agent ho čte z obrazu.
 
 Snímky a kresby z Wordu kreslí aplikace sama, drobnosti (písmo, zalomení textu, efekty) se proto mohou od PowerPointu a Wordu lišit. Grafy vložené z Excelu, obrázky TIFF a kresby ze starých verzí Wordu nakreslit neumí a agent to řekne. Pomůže uložit soubor jako PDF a přidat ho mezi materiály.

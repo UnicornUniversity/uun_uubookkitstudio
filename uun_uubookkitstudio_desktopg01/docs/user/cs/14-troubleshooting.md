@@ -54,6 +54,7 @@ Stažení z uuBookKit přepisuje pracovní stav knihy; změny nespojuje. Lokáln
 ## Materiály
 
 - Podklad z odkazu je zastaralý nebo neúplný: u podkladu na záložce **Materiály** klikněte na **Stáhnout znovu**.
+- Soubor (pdf, pptx, docx) neukazuje své obrázky: u podkladu klikněte na **Načíst znovu**.
 - Agent v prezentaci nebo dokumentu nevidí graf či obrázek (*not shown*): uložte soubor v PowerPointu nebo Wordu jako PDF a přidejte ho mezi materiály. Viz [Obrázky a diagramy materiálů](06-rules-and-materials.md).
 
 ## Generování obrázků

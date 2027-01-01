@@ -19,7 +19,7 @@ const EyeIco = () => <svg className="ico" viewBox="0 0 24 24" aria-hidden="true"
 const plural = (n, cs, en) => t(`${n} ${n === 1 ? cs[0] : n < 5 ? cs[1] : cs[2]}`, `${n} ${n === 1 ? en[0] : en[1]}`);
 
 /** The pictures and diagrams kept from a material: two chips, and under them a gallery the agent takes them over from. */
-function Figures({ dir, src, open, onToggle }) {
+function Figures({ dir, src, open, onToggle, progress = null }) {
   const [list, setList] = useState(null);
   useEffect(() => { if (open) call("sources:figures", dir, src.id).then(setList, () => setList([])); }, [open, dir, src.id, src.fetchedAt]);
   const { images = 0, diagrams = 0 } = src.figures ?? {};
@@ -32,7 +32,7 @@ function Figures({ dir, src, open, onToggle }) {
         {diagrams > 0 && <span className="bk-fig-chip"><DiagramIco />{plural(diagrams, ["diagram", "diagramy", "diagramů"], ["diagram", "diagrams"])}</span>}
         <Ico name={open ? "chevU" : "chevD"} />
       </button>
-      {open && (!list ? <p className="mute bk-figs-wait">{t("Načítám…", "Loading…")}</p> : (
+      {open && (!list ? <p className="mute bk-figs-wait">{t("Načítám…", "Loading…")}{progress && progress.done < progress.total ? ` ${progress.done}/${progress.total}` : ""}</p> : (
         <ul className="bk-fig-grid">
           {list.map((f) => (
             <li key={f.id} className={`bk-fig ${f.kind}${f.look ? " look" : ""}`} title={[f.label, f.page].filter(Boolean).join(" — ")}>
@@ -74,6 +74,12 @@ export default function SourcesPanel({ dir, pages = [], lang, onOpenPage, page =
   useEffect(() => on("sources:changed", (e) => { if (e.dir === dir) load(); }), [dir, load]);
   const nameOf = Object.fromEntries(pages.map((p) => [p.code, lsiText(p.name, lang) || p.code]));
   const run = async (fn) => { setBusy(true); try { await fn(); } catch (e) { toast(e.message, { err: true }); } setBusy(false); load(); };
+  /** Loads a material again and says what came: a file from its copy in the project, a link from its address. */
+  const reload = async (s) => {
+    const r = await call("sources:refresh", dir, s.id), n = r.figures?.images ?? 0, bad = r.figures?.failed ?? 0;
+    if (s.kind !== "file") return;
+    toast(`${t(`Načteno: ${s.title}`, `Loaded: ${s.title}`)}${r.figures ? ` (${n ? plural(n, ["obrázek", "obrázky", "obrázků"], ["picture", "pictures"]) : t("bez obrázků", "no pictures")})` : ""}.${bad ? ` ${t(`Nepodařilo se vykreslit: ${bad}.`, `Could not be drawn: ${bad}.`)}` : ""}`, bad ? { err: true } : undefined);
+  };
   const addFiles = () => run(async () => { const r = await call("sources:addFiles", dir); if (r.failed.length) toast(r.failed.map((f) => `${f.file.split("/").pop()}: ${f.error}`).join("\n"), { err: true }); });
   const addLink = (picked = null) => {
     const u = url.trim();
@@ -102,10 +108,10 @@ export default function SourcesPanel({ dir, pages = [], lang, onOpenPage, page =
                 <Ico name={s.kind === "file" ? "file" : "open"} />
                 <button type="button" className="link grow" title={t("Otevřít originál", "Open the original")} onClick={() => call("sources:open", dir, s.id).catch((e) => toast(e.message, { err: true }))}>{s.title}</button>
                 <span className="mute">{KIND[s.kind] ?? s.kind}{s.chars ? ` · ${s.chars < 1000 ? t(`${s.chars} znaků`, `${s.chars} characters`) : t(`${Math.round(s.chars / 1000)} tis. znaků`, `${Math.round(s.chars / 1000)}k characters`)}` : ""}{Array.isArray(s.pages) && s.bookPages ? t(` · ${s.pages.length} z ${s.bookPages} stránek`, ` · ${s.pages.length} of ${s.bookPages} pages`) : s.pageCount ? t(` · ${s.pageCount} stránek`, ` · ${s.pageCount} pages`) : ""}{busy && progress[s.id] && progress[s.id].done < progress[s.id].total ? ` · ${progress[s.id].done}/${progress[s.id].total}` : ""}{s.error ? ` · ${s.error}` : ""}</span>
-                {s.kind !== "file" && <button type="button" className="icon" title={t("Stáhnout znovu", "Download again")} disabled={busy} onClick={() => run(() => call("sources:refresh", dir, s.id))}><Ico name="sync" /></button>}
+                <button type="button" className="icon" title={s.kind === "file" ? t("Načíst znovu: text i obrázky ze souboru", "Load again: the text and pictures of the file") : t("Stáhnout znovu", "Download again")} aria-label={s.kind === "file" ? t(`Načíst znovu ${s.title}`, `Load ${s.title} again`) : t(`Stáhnout znovu ${s.title}`, `Download ${s.title} again`)} disabled={busy} onClick={() => run(() => reload(s))}><Ico name="sync" /></button>
                 <button type="button" className="icon" title={t("Odebrat", "Remove")} disabled={busy} onClick={() => run(() => call("sources:remove", dir, s.id))}><Ico name="trash" /></button>
               </div>
-              {(s.look || s.figures?.images > 0 || s.figures?.diagrams > 0) && <Figures dir={dir} src={s} open={open === s.id} onToggle={() => setOpen(open === s.id ? null : s.id)} />}
+              {(s.look || s.figures?.images > 0 || s.figures?.diagrams > 0) && <Figures dir={dir} src={s} progress={progress[s.id]} open={open === s.id} onToggle={() => setOpen(open === s.id ? null : s.id)} />}
               {s.lessonOids?.length > 0 && <div className="bk-src-pages mute">{t("Použito na stránkách:", "Used on pages:")} {s.lessonOids.map((c, i) => <React.Fragment key={c}>{i > 0 && ", "}<button type="button" className="link" onClick={() => onOpenPage?.(c)}>{nameOf[c] ?? c}</button></React.Fragment>)}</div>}
             </li>
           ))}

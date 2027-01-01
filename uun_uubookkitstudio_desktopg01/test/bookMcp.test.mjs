@@ -199,7 +199,7 @@ test("files of the materials can be seen: source_pages, source_page_view give pi
     assert.equal(list[1].see, undefined);
     const index = (await run("source_pages", { id: "s1" })).content[0].text;
     assert.match(index, /p2 IoT Ekosystém \| pictures: p2\.1 \(x 26, y 20, 49 × 59 %\) \| drawn: 12 lines and shapes/);
-    assert.match((await run("source_figures", { id: "s1" })).content[0].text, /source_pages s1/);
+    assert.match((await run("source_figures", { id: "s1" })).content[0].text, /source_page_view[\s\S]*p2 IoT Ekosystém/);
     // the picture itself goes to the model (Claude and Codex read the same MCP content), a wrong page does not take the others away
     const seen = await run("source_page_view", { id: "s1", figures: ["p2", "p9"] });
     assert.deepEqual(seen.content.map((c) => c.type), ["text", "image"]);

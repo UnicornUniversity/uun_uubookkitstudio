@@ -619,8 +619,9 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
     ] : []),
     tool("source_figures", "The pictures and diagrams of a material (a uuBookKit book, a uuManagementKit document, a uuCourseKit course), kept as they were: its text has a marker in their place, \"[F3 diagram: …]\" or \"[F2 picture: …]\". A picture has `file` (look at it) and alt, a diagram a summary of its blocks; with `figure` one of them, a diagram also as Mermaid. Take them over into the book with source_figure_insert; do not draw them again.", { id: z.string(), figure: z.string().optional() },
       guard(async ({ id, figure }) => {
+        // a file: the answer itself says where the pictures are, so the agent does not end with "no pictures kept"
+        if (materialPages && shownBy((await listSources(dir)).find((s) => s.id === id))) return text(`This material is a file and its pictures CAN be seen and taken over: look at the right one with source_page_view (id ${id}), then source_figure_insert puts it into the book (figure p5 = the whole page, p5.1, d3; crop for a part). Where they are (as source_pages ${id}):\n${pagesText(await materialPages.index(dir, id))}`);
         const list = await figuresForAgent(dir, id, { figure, full: Boolean(figure) });
-        if (!list.length && materialPages && shownBy((await listSources(dir)).find((s) => s.id === id))) return text(`This material is a file: source_pages ${id} says where its pictures and schemes are, source_page_view shows them, source_figure_insert takes them over (figure p5, p5.1 or d3).`);
         if (!list.length) return text(figure ? `The material ${id} has no figure ${figure}.` : `The material ${id} has no pictures or diagrams kept (download it again in Materials if it should have some).`);
         return text(list);
       })),
