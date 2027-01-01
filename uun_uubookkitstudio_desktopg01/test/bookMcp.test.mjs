@@ -178,3 +178,43 @@ test("logo_set: a generated picture is read from the project (its path is relati
     assert.ok(!r.isError, r.content?.[0]?.text);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+
+test("files of the materials can be seen: source_pages, source_page_view give pictures, source_figure_insert takes one over with its origin", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "bkmcp-mat-"));
+  try {
+    await writeModel(dir, normalizeRemote({ workspace, structure, pages: Object.values(pages) }).model);
+    await mkdir(path.join(dir, "sources"), { recursive: true });
+    await writeFile(path.join(dir, "sources", "sources.json"), JSON.stringify([{ id: "s1", kind: "file", title: "Workshop 1.pdf", file: "files/w.pdf" }, { id: "s2", kind: "file", title: "a.md", file: "files/a.md" }]));
+    const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex"), asked = [];
+    const materialPages = {
+      index: async () => ({ title: "Workshop 1.pdf", unit: "page", pages: [{ page: 1, title: "Úvod", shapes: 0, pictures: [] }, { page: 2, title: "IoT Ekosystém", shapes: 12, pictures: [{ box: { x: 26, y: 20, width: 49, height: 59 } }] }] }),
+      look: async (_d, id, figure, { crop }) => { asked.push([id, figure, crop]); if (figure === "p9") throw new Error("The material has no page 9"); return { file: `/x/${figure}.jpg`, type: "image/jpeg", data: Buffer.from("jpg"), name: "IoT Ekosystém", missing: [] }; },
+      take: async (_d, id, figure, { crop }) => { asked.push([id, figure, crop]); return { data: PNG, type: "image/png", page: 2, name: "IoT Ekosystém", title: "Workshop 1.pdf", unit: "page", missing: [] }; },
+    };
+    const changes = createBookChanges(), journal = { group: "agent:m1", label: "Převezmi schéma", by: { name: "A", agent: "Claude" } };
+    const { tools } = createBookTools({ dir, lang: () => "cs", materialPages, mutate: (op, ...a) => changes.agentMutate(dir, journal, op, ...a) });
+    const run = (name, args) => tools.find((t) => t.name === name).handler(args, {});
+    const list = JSON.parse((await run("sources_list", {})).content[0].text);
+    assert.match(list[0].see, /source_page_view/);
+    assert.equal(list[1].see, undefined);
+    const index = (await run("source_pages", { id: "s1" })).content[0].text;
+    assert.match(index, /p2 IoT Ekosystém \| pictures: p2\.1 \(x 26, y 20, 49 × 59 %\) \| drawn: 12 lines and shapes/);
+    assert.match((await run("source_figures", { id: "s1" })).content[0].text, /source_pages s1/);
+    // the picture itself goes to the model (Claude and Codex read the same MCP content), a wrong page does not take the others away
+    const seen = await run("source_page_view", { id: "s1", figures: ["p2", "p9"] });
+    assert.deepEqual(seen.content.map((c) => c.type), ["text", "image"]);
+    assert.equal(seen.content[1].mimeType, "image/jpeg");
+    assert.match(seen.content[0].text, /no page 9/);
+    assert.ok((await run("source_page_view", { id: "s1", figures: ["p9"] })).isError);
+    const crop = { x: 25, y: 19, width: 50, height: 61 };
+    const r = JSON.parse((await run("source_figure_insert", { id: "s1", figure: "p2", crop, page: "56486211" })).content[0].text);
+    assert.equal(r.origin, "Workshop 1.pdf, strana 2");
+    assert.deepEqual(asked.at(-1), ["s1", "p2", crop]);
+    const content = (await readModel(dir)).section[`56486211/${r.code}`].content;
+    assert.match(content, /<Uu5ImagingBricks\.Image src="app:\/\/studio\/project-asset\/[^"]+\.png" alt="IoT Ekosystém"\/>/);
+    assert.equal((await readJournal(dir)).entries.filter((e) => e.source === "agent").length, 1);
+    assert.ok((await run("source_figure_insert", { id: "s1", figure: "p2", page: "56486211", code: "nic" })).isError);
+    // without the window for drawing (not in the app) the tools are not offered
+    assert.equal(createBookTools({ dir, mutate: async () => ({}) }).tools.some((t) => t.name === "source_page_view"), false);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

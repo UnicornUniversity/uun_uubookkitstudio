@@ -12,7 +12,8 @@ import { listSources, saveSources, addFileSource, addLinkSource, removeSource, r
 import { bookBase, downloadBook, previewBook, mkTarget, downloadMkDocument, previewMkDocument } from "@uun/uustudio-core/bookDownload";
 import { readRules, writeRules, readGlobalRules, writeGlobalRules, appendRule, appendGlobalRule, rulesTemplate, globalRulesTemplate } from "./rules.mjs";
 import { packRules, readRulesPackage, mergeRules, renumber } from "./rulesShare.mjs";
-import { isPdf, addPdfSource } from "./pdfSource.mjs";
+import { isPdf, addPdfSource, pdfjs } from "./pdfSource.mjs";
+import { createMaterialPages, removeMaterialPages } from "@uun/uustudio-core/materialPages";
 import { parseRules, editItem } from "@uun/uustudio-core/rulesDoc";
 import { createAgentSessions } from "./agentSession.mjs";
 import { createBookKitClient } from "./bookKitClient.mjs";
@@ -58,7 +59,7 @@ import { listProjects, createProject, linkedBook, projectsRoot, setProjectOrder,
  * auth: { status(), login(), logout(), tokenFor(uri, { interactive }), peekToken?(uri), cancel?(), reopen?(), photo?() } (plus4uAuth of the core).
  * emit(channel, payload) sends an event to the window.
  */
-export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = () => ({}), root = projectsRoot(), clientFor = null, pickFiles = async () => [], pickImage = async () => null, pickRulesFile = async () => null, saveFile = async () => null, userDataDir = null, safeStorage = null, openPath = async () => "", openUrl = () => false, pageShot = async () => null, pageView = null, imagePalette = async () => [], imaging = null, coursesRoot = null, trash = null, onAgents = () => {}, agentList = listAgents, limits = readLimits, agents = null }) {
+export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = () => ({}), root = projectsRoot(), clientFor = null, pickFiles = async () => [], pickImage = async () => null, pickRulesFile = async () => null, saveFile = async () => null, userDataDir = null, safeStorage = null, openPath = async () => "", openUrl = () => false, pageShot = async () => null, materialRender = null, pageView = null, imagePalette = async () => [], imaging = null, coursesRoot = null, trash = null, onAgents = () => {}, agentList = listAgents, limits = readLimits, agents = null }) {
   const tokenOf = async (baseUri) => {
     // no token for this book yet: the sign-in may open the browser; the window shows a strip meanwhile
     const signing = !(await auth.peekToken?.(baseUri).catch(() => null));
@@ -258,7 +259,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
       return { title: r.title, pictures: absPictures(r.figures, t.base) };
     },
   });
-  const sessions = agents ?? createAgentSessions({ emit, changes, root, annotations, images, appDir: userDataDir, modelLabel, templates, logoModels, styleFromBook, lookFromBook, pageView, pictures });
+  const sessions = agents ?? createAgentSessions({ emit, changes, root, annotations, images, appDir: userDataDir, modelLabel, templates, logoModels, styleFromBook, lookFromBook, pageView, pictures, materialPages: createMaterialPages({ render: materialRender, pdfjs }) });
 
   /** GET of a uuCmd of any Plus4U application with the author's token (materials from uuBookKit / uuManagementKit). */
   const uuAppGet = (base) => async (cmd, params = {}) => {
@@ -907,7 +908,7 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
         return { id: f.figure, kind: "picture", page: f.page, label: f.alt ?? "", thumb, src: f.src ?? null };
       })));
     },
-    "sources:remove": async (dir, id) => { const d = await inRoot(dir); const r = await removeSource(d, id); await removeFigures(d, id).catch(() => {}); await rm(path.join(d, "sources", "shots", `${String(id).replace(/[^\w-]/g, "")}.jpg`), { force: true }).catch(() => {}); emit("sources:changed", { dir }); return r; },
+    "sources:remove": async (dir, id) => { const d = await inRoot(dir); const r = await removeSource(d, id); await removeFigures(d, id).catch(() => {}); await removeMaterialPages(d, id).catch(() => {}); await rm(path.join(d, "sources", "shots", `${String(id).replace(/[^\w-]/g, "")}.jpg`), { force: true }).catch(() => {}); emit("sources:changed", { dir }); return r; },
     "sources:open": async (dir, id) => {
       dir = await inRoot(dir);
       const src = (await listSources(dir)).find((s) => s.id === id);

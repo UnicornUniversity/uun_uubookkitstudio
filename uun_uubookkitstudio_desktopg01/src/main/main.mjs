@@ -10,6 +10,8 @@ import { configureCore, APP_NAME } from "./appConfig.mjs";
 import { createApi } from "./api.mjs";
 import { capturePageShot } from "./pageShot.mjs";
 import { capturePageView } from "./pageView.mjs";
+import { createMaterialRender } from "@uun/uustudio-core/materialRender";
+import { PDFJS_DIR } from "./pdfSource.mjs";
 import { paletteOf } from "./logoModels.mjs";
 import { listProjects, projectsRoot } from "./projects.mjs";
 import { buildMenuTemplate } from "./menu.mjs";
@@ -121,6 +123,8 @@ app.whenReady().then(async () => {
     pageShot: (url) => capturePageShot(BrowserWindow, url),
     // a page of the book drawn as uuBookKit shows it, for the agent to look at (page_view)
     pageView: (dir, page, opts) => capturePageView(BrowserWindow, { origin: ORIGIN, preload: path.join(import.meta.dirname, "preload.cjs"), dir, page, ...opts }),
+    // pages of PDF, slides and drawings of Word documents as pictures, for the agent to look at and take over (source_page_view)
+    materialRender: createMaterialRender({ BrowserWindow, session, pdfjsDir: PDFJS_DIR }),
     // the colours of a model logo (PNG, JPG, WebP: SVG has none to read here)
     imagePalette: async (buf, ext, opts) => { if (ext === "svg") return []; const img = nativeImage.createFromBuffer(buf); if (img.isEmpty()) return []; return paletteOf(img.resize({ width: 64 }).toBitmap(), opts); },
     // the pixels of a picture (BGRA) and back to PNG: a part of a picture made again by the image model (image_edit_area)

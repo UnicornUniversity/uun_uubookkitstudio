@@ -35,6 +35,12 @@ test("pdfToText gives a heading per page", async () => {
   assert.match(text, /## Strana 2\s+Pravidlo dva/);
 });
 
+test("a PDF without text (a scan, a scheme alone) is taken too: its pages are there to be looked at", async () => {
+  const text = await pdfToText(makePdf(["", ""]));
+  assert.match(text, /## Strana 1\s+\(na stránce není text/);
+  assert.match(text, /## Strana 2/);
+});
+
 test("addPdfSource stores the file, its text and the list entry", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "bk-pdf-"));
   try {

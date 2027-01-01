@@ -12,8 +12,9 @@ import { TAKE } from "./logoModels.mjs";
 import { splitBlocks, lsiGet, lsiSet, languagesOf, wrapLsi } from "../renderer/src/lsi.js";
 import { textParts, plainText } from "../renderer/src/textBlocks.js";
 import { feedbackOf, buttonsOf } from "../renderer/src/feedbackButton.js";
-import { addAssetFile, assetUrl, imageTag } from "./bookAssets.mjs";
+import { addAssetFile, saveAsset, assetUrl, imageTag } from "./bookAssets.mjs";
 import { figuresForAgent, figureOf } from "./sourceFigures.mjs";
+import { shownBy } from "@uun/uustudio-core/materialPages";
 import { listSources, readSource, searchSources, saveSources } from "@uun/uustudio-core/sources";
 import { readRules, readGlobalRules, appendRule, appendGlobalRule, writeRules, writeGlobalRules } from "@uun/uustudio-core/rules";
 import { parseRules, editItem } from "@uun/uustudio-core/rulesDoc";
@@ -42,6 +43,17 @@ export const WRITE_TOOLS = ["translation_set", "page_name_set", "book_languages_
 export const writeToolNames = () => WRITE_TOOLS.map((t) => `mcp__${SERVER}__${t}`);
 export const RULE_WRITE_TOOLS = ["rules_add", "rules_update", "style_rule_set", "style_exception_set"].map((t) => `mcp__${SERVER}__${t}`);
 
+/** What a file among the materials can be looked at by (shownBy of materialPages). */
+const SEE = { page: "its pages can be seen: source_pages, source_page_view", slide: "its slides can be seen: source_pages, source_page_view", picture: "its pictures and drawings can be seen: source_pages, source_page_view" };
+const cropArg = z.object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() }).optional().describe("a part of the figure in percent (0–100): x, y = its left top corner");
+
+/** The index of a file (source_pages) as short lines: a document of a hundred pages has to stay cheap to read. */
+export function pagesText(r, from = 1, to = Infinity) {
+  if (r.figures) return [`${r.title}: a Word document has no fixed pages; its pictures and drawings in order (${r.figures.length}):`, ...r.figures.filter((f) => f.n >= from && f.n <= to).map((f) => `d${f.n} ${f.kind}${f.type ? ` (${f.type})` : ""}${f.name ? ` "${f.name.slice(0, 120)}"` : ""}${f.heading ? ` | under: ${f.heading.slice(0, 100)}` : ""}${f.before ? ` | by: ${f.before}` : ""}${f.after ? ` | after: ${f.after.slice(0, 100)}` : ""}`)].join("\n");
+  const line = (p) => [`p${p.page}${p.title ? ` ${p.title}` : ""}${p.hidden ? " [hidden slide]" : ""}`, p.pictures.length ? `pictures: ${p.pictures.map((x, i) => `p${p.page}.${i + 1}${x.name ? ` "${x.name.slice(0, 80)}"` : ""} (x ${x.box.x}, y ${x.box.y}, ${x.box.width} × ${x.box.height} %)`).join("; ")}` : "", p.shapes ? `drawn: ${p.shapes} lines and shapes` : "", p.other?.length ? p.other.join(", ") : "", p.noText ? "no text, only a picture" : ""].filter(Boolean).join(" | ");
+  return [`${r.title}: ${r.pages.length} ${r.unit}s. What repeats on every ${r.unit} (logo, lines of the template) is left out.`, ...r.pages.filter((p) => p.page >= from && p.page <= to).map(line)].join("\n");
+}
+
 /** The plain text of a uu5string for reading: tags give no stray spaces before punctuation ("overload :" → "overload:"). */
 export const readerText = (uu5) => plainText(uu5).replace(/\s+([,.;:!?)\]%])/g, "$1").replace(/([(\[„])\s+/g, "$1");
 
@@ -57,11 +69,18 @@ export function replaceOnce(s, search, replace) {
  * The tools for one book folder. `mutate(op, ...args)` changes the model (bookChanges.agentMutate with the journal of the request);
  * `lang()` is the editing language; `onRules()` tells the window the rules changed.
  */
-export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRules = () => {}, onSources = () => {}, annotations = null, images = null, appDir = null, onLogo = () => {}, templates = null, logoModels = null, styleFromBook = null, lookFromBook = null, pageView = null, pictures = null, onStyle = () => {}, onStyleException = () => {}, onFacts = () => {} }) {
+export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRules = () => {}, onSources = () => {}, annotations = null, images = null, appDir = null, onLogo = () => {}, templates = null, logoModels = null, styleFromBook = null, lookFromBook = null, pageView = null, pictures = null, materialPages = null, onStyle = () => {}, onStyleException = () => {}, onFacts = () => {} }) {
   const guard = (fn) => async (args) => { try { return await fn(args); } catch (e) { return fail(String(e?.message ?? e)); } };
   const page = z.string().describe("code of the page (from book_outline), or a local id like local:ab12cd34ef56 for a new one");
   const section = z.string().describe("code of the section (from page_get)");
   const root = path.dirname(dir);
+
+  /** A page, a slide or a picture of a file of the materials, kept as a picture of the project: what figureOf gives for the others. */
+  async function pictureOfFile(id, figure, crop) {
+    const p = await materialPages.take(dir, id, figure, { crop });
+    const where = p.page ? (p.unit === "slide" ? { cs: `snímek ${p.page}`, en: `slide ${p.page}` } : { cs: `strana ${p.page}`, en: `page ${p.page}` }) : null;
+    return { kind: "image", file: path.join(dir, "assets", await saveAsset(dir, p.data, p.type)), alt: p.name, origin: `${p.title}${where ? `, ${where[langOf()] ?? where.en}` : ""}`, notShown: p.missing.length ? p.missing : undefined };
+  }
 
   /** A picture to generate from (image_insert `from`): a file, a picture of the project or of the book by its src. → { buf, mime, name } */
   async function modelPicture(ref) {
@@ -459,10 +478,10 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
       })),
     tool("uu5string_check", "Check uu5string before saving it (pairs of tags, attributes, uu5json, the <uu5string/> prefix).", { text: z.string() },
       guard(async ({ text: t }) => { const r = checkUu5(t); return text(r.ok ? { ok: true, warnings: r.warnings.length } : { ok: false, errors: r.errors.map((e) => String(e.message).split("\n")[0]) }); })),
-    tool("sources_list", "The materials of the book the author added (files — md, txt, html, docx, pptx, pdf — and links), with the pages each one is used for. A web page has `look`: a picture of how it looks (open it with Read when its layout matters); a document with `figures` has pictures and diagrams kept (source_figures).", {},
-      guard(async () => text((await listSources(dir)).map(({ id, kind, title, url, chars, lessonOids, error, look, figures }) => ({ id, kind, title, url, chars, pages: lessonOids ?? [], error, look: look ? path.join(dir, "sources", look) : undefined, figures }))))),
+    tool("sources_list", "The materials of the book the author added (files — md, txt, html, docx, pptx, pdf — and links), with the pages each one is used for. A web page has `look`: a picture of how it looks (open it with Read when its layout matters); a document with `figures` has pictures and diagrams kept (source_figures); a file with `see` (pdf, pptx, docx) can be SEEN, not only read: source_pages says on which page or slide its pictures and schemes are, source_page_view shows them.", {},
+      guard(async () => text((await listSources(dir)).map(({ id, kind, file, title, url, chars, lessonOids, error, look, figures }) => ({ id, kind, title, url, chars, pages: lessonOids ?? [], error, look: look ? path.join(dir, "sources", look) : undefined, figures, see: SEE[materialPages && shownBy({ kind, file })] }))))),
     tool("source_read", "Read the text of a material (part by part for long ones: offset, limit in characters). `look` = a picture of how a web page looks.", { id: z.string(), offset: z.number().int().optional(), limit: z.number().int().optional() },
-      guard(async ({ id, offset, limit }) => { const r = await readSource(dir, id, { offset, limit }); const look = r.source?.look; return text(look ? { ...r, look: path.join(dir, "sources", look) } : r); })),
+      guard(async ({ id, offset, limit }) => { const r = await readSource(dir, id, { offset, limit }); const look = r.source?.look, see = materialPages && SEE[shownBy(r.source)]; if (see) return text({ ...r, see }); return text(look ? { ...r, look: path.join(dir, "sources", look) } : r); })),
     // the colours of the book (uuBookKit settings, published with updateBook): taken from its logo
     tool("book_theme_get", "The colours of the book as uuBookKit shows it: theme.main (the colour of its bars, hsla) and fontColor (light = white text on it, dark = black). Also what the logo suggests: fromDesign = the colour of the logo designed here (logo_get), and logoPicture = the file of the logo of uuBookKit (Read it to see its colours when there is no design).", {},
       guard(async () => {
@@ -601,20 +620,36 @@ export function createBookTools({ dir, mutate, lang: langOf = () => "cs", onRule
     tool("source_figures", "The pictures and diagrams of a material (a uuBookKit book, a uuManagementKit document, a uuCourseKit course), kept as they were: its text has a marker in their place, \"[F3 diagram: …]\" or \"[F2 picture: …]\". A picture has `file` (look at it) and alt, a diagram a summary of its blocks; with `figure` one of them, a diagram also as Mermaid. Take them over into the book with source_figure_insert; do not draw them again.", { id: z.string(), figure: z.string().optional() },
       guard(async ({ id, figure }) => {
         const list = await figuresForAgent(dir, id, { figure, full: Boolean(figure) });
+        if (!list.length && materialPages && shownBy((await listSources(dir)).find((s) => s.id === id))) return text(`This material is a file: source_pages ${id} says where its pictures and schemes are, source_page_view shows them, source_figure_insert takes them over (figure p5, p5.1 or d3).`);
         if (!list.length) return text(figure ? `The material ${id} has no figure ${figure}.` : `The material ${id} has no pictures or diagrams kept (download it again in Materials if it should have some).`);
         return text(list);
       })),
-    tool("source_figure_insert", "Put a picture or a diagram of a material into the book as it was in the material (from source_figures: material `id`, `figure` like F3): a diagram as the same UuBml.Draw.Diagram, a picture as a picture of the book. Into the section `code` of `page` (a diagram into the editing language: mode append | prepend | replace with `index`, `block` for a section of several blocks; a picture appended to the section), or, without `code`, as a new section at the end of the page. To change a diagram afterwards (labels in another language, a detail), read it with diagram_read and write it with diagram_set mode replace. `alt` overrides the description of a picture.", {
-      id: z.string(), figure: z.string(), page, code: section.optional(), block: z.number().int().min(0).optional(), mode: z.enum(["append", "prepend", "replace"]).optional(), index: z.number().int().min(0).optional(), alt: z.string().optional(),
-    }, guard(async ({ id, figure, page: pg, code, block = 0, mode, index, alt }) => {
+    ...(materialPages ? [
+      tool("source_pages", "Where the pictures and schemes of a FILE of the materials are (pdf, pptx, docx; also one added long ago). Of a pdf or a presentation: its pages or slides with their titles, the pictures on each (p20.1 = the first picture of page 20, its place in % of the page) and how much is drawn there by lines and shapes (a scheme drawn in the program is no picture file: look at the whole page p20). Of a Word document, which has no fixed pages: its pictures and drawings d1, d2, … with the heading they are under and the text around them (the caption). Then look at the right one with source_page_view; do not look at all of them.", { id: z.string(), from: z.number().int().min(1).optional().describe("the first page or slide to list"), to: z.number().int().min(1).optional() },
+        guard(async ({ id, from = 1, to = Infinity }) => text(pagesText(await materialPages.index(dir, id), from, to)))),
+      tool("source_page_view", "SEE pages, slides and pictures of a file of the materials (pdf, pptx, docx) as real pictures, with everything on them: embedded pictures, schemes drawn by lines and shapes, tables, equations. `figures` = up to 4 of: p20 (the whole page or slide 20), p20.1 (its first picture), d3 (the third picture of a Word document) from source_pages. `crop` shows a part of it bigger, in % of that figure: use it to read small labels, and to find the part with just the scheme (without the title and the footer of the slide) that you then take over with the same crop in source_figure_insert. You CAN see the pictures of materials: never say the studio gives you only their text. Changes nothing in the book.", { id: z.string(), figures: z.array(z.string()).min(1).max(4), crop: cropArg },
+        guard(async ({ id, figures, crop }) => {
+          const seen = [], failed = [];
+          for (const figure of figures) try { seen.push({ figure, ...(await materialPages.look(dir, id, figure, { crop })) }); } catch (e) { if (figures.length === 1) throw e; failed.push({ figure, error: String(e?.message ?? e) }); }
+          if (!seen.length) return fail(failed.map((f) => `${f.figure}: ${f.error}`).join("\n"));
+          const info = { material: id, pictures: seen.map(({ figure, file, name, missing }) => ({ figure, name: name || undefined, file, notShown: missing.length ? missing : undefined })), failed: failed.length ? failed : undefined };
+          return { content: [{ type: "text", text: JSON.stringify(info, null, 2) }, ...seen.map((s) => ({ type: "image", data: s.data.toString("base64"), mimeType: s.type }))] };
+        })),
+    ] : []),
+    tool("source_figure_insert", "Put a picture or a diagram of a material into the book as it was in the material (from source_figures: material `id`, `figure` like F3; of a file pdf, pptx, docx from source_pages: p20 = the whole page, p20.1 = a picture on it, d3 = a picture of a Word document, with `crop` only a part in %: look at it with source_page_view first, and for a scheme on a slide crop away the title and the footer): a diagram as the same UuBml.Draw.Diagram, a picture as a picture of the book. Into the section `code` of `page` (a diagram into the editing language: mode append | prepend | replace with `index`, `block` for a section of several blocks; a picture appended to the section), or, without `code`, as a new section at the end of the page. To change a diagram afterwards (labels in another language, a detail), read it with diagram_read and write it with diagram_set mode replace. `alt` overrides the description of a picture.", {
+      id: z.string(), figure: z.string(), page, code: section.optional(), block: z.number().int().min(0).optional(), mode: z.enum(["append", "prepend", "replace"]).optional(), index: z.number().int().min(0).optional(), alt: z.string().optional(), crop: cropArg,
+    }, guard(async ({ id, figure, page: pg, code, block = 0, mode, index, alt, crop }) => {
       const { model } = await pageOf(pg);
-      const f = await figureOf(dir, id, figure);
+      const ofFile = /^[pd]\d/i.test(figure) && materialPages;
+      if (ofFile && code && model.section[`${pg}/${code}`]?.content == null) throw new Error(`No section ${code} on page ${pg}.`);
+      const f = ofFile ? await pictureOfFile(id, figure, crop) : await figureOf(dir, id, figure);
       if (f.kind === "image") {
+        const more = { figure, ...(f.origin ? { origin: f.origin, notShown: f.notShown, note: `Write under the picture a caption with its origin, in the words the rules of the book give (the material: ${f.origin}; if the page itself names the author or the source of the picture, name that), and refer to the picture in the text.` } : {}) };
         const tag = f.file ? imageTag(assetUrl(dir, await addAssetFile(dir, f.file)), alt ?? f.alt) : imageTag(f.src, alt ?? f.alt);
-        if (!code) { const r = await mutate("addSection", pg, { content: `<uu5string/>${tag}` }); return done(r, { page: pg, code: r.result, figure }); }
+        if (!code) { const r = await mutate("addSection", pg, { content: `<uu5string/>${tag}` }); return done(r, { page: pg, code: r.result, ...more }); }
         const before = model.section[`${pg}/${code}`]?.content;
         if (before == null) throw new Error(`No section ${code} on page ${pg}.`);
-        return done(await mutate("updateSection", pg, code, `${before}${tag}`), { page: pg, code, figure });
+        return done(await mutate("updateSection", pg, code, `${before}${tag}`), { page: pg, code, ...more });
       }
       if (!code) { const r = await mutate("addSection", pg, { content: sectionText(`<uu5string/>${f.tag}`) }); return done(r, { page: pg, code: r.result, figure }); }
       const before = model.section[`${pg}/${code}`]?.content;

@@ -77,7 +77,7 @@ export async function generatedPictures(dir) {
   return out;
 }
 
-export function createAgentSessions({ emit = () => {}, changes, root, modelLabel = async () => null, makeClaude = (o) => new ClaudeAgent(o), makeCodex = (o) => new CodexAgent(o), startHttp = studioMcpHttp.startBrowserMcpHttp, annotations = null, images = null, appDir = null, templates = null, logoModels = null, styleFromBook = null, lookFromBook = null, pageView = null, pictures = null }) {
+export function createAgentSessions({ emit = () => {}, changes, root, modelLabel = async () => null, makeClaude = (o) => new ClaudeAgent(o), makeCodex = (o) => new CodexAgent(o), startHttp = studioMcpHttp.startBrowserMcpHttp, annotations = null, images = null, appDir = null, templates = null, logoModels = null, styleFromBook = null, lookFromBook = null, pageView = null, pictures = null, materialPages = null }) {
   const sessions = new Map(); // dir → { agent, provider, chatId, busy, http }
 
   const listTemplates = async () => (await templates?.list?.().catch(() => [])) ?? [];
@@ -96,7 +96,7 @@ export function createAgentSessions({ emit = () => {}, changes, root, modelLabel
         styleFromBook: styleFromBook ? (from, take) => styleFromBook(dir, from, take, journal) : null,
         lookFromBook: lookFromBook ? (from) => lookFromBook(dir, from) : null,
         pageView: pageView ? (page, opts) => pageView(dir, page, opts) : null,
-        pictures,
+        pictures, materialPages,
         onStyle: () => emit("style:changed", { dir }),
         onStyleException: (pg) => excepted.add(pg),
         onFacts: () => emit("facts:changed", { dir }),

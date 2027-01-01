@@ -79,4 +79,14 @@ Agent materiály čte po částech a hledá v nich. Když z materiálu napíše 
 
 Obrázky a diagramy z materiálů aplikace uchová tak, jak jsou. U materiálu je ukazují štítky (*N obrázků*, *N diagramů*, u webové stránky *vzhled stránky*); kliknutím na ně se rozbalí galerie a kliknutím na obrázek nebo diagram ho zvětšíte. Agent je do knihy převezme tak, jak jsou, místo aby je kreslil znovu.
 
+**Soubory pdf, docx a pptx** si agent umí i prohlédnout, nejen přečíst. Platí to také pro soubory, které jste přidali dřív, než to aplikace uměla.
+
+- Agent zjistí, na které stránce nebo snímku obrázky jsou, a otevře jen ty, které potřebuje. Stačí napsat *„podívej se na schéma na straně 20 v prezentaci 1“* nebo *„v přiložené prezentaci je schéma ekosystému, dej ho do této stránky“*.
+- **PDF a pptx**: vidí celou stránku nebo snímek, tedy i schémata nakreslená z čar a tvarů. Do knihy převezme celou stránku, jeden obrázek, nebo výřez.
+- **docx**: vidí jednotlivé obrázky a kresby, ne celé stránky. Dokument Word nemá stránky pevně dané, agent se proto řídí nadpisem a popiskem u obrázku.
+- Převzatý obrázek dostane popisek se zdrojem podle pravidel knihy (název souboru a strana nebo snímek).
+- PDF bez textu (naskenované stránky nebo samotné schéma) jde přidat také, agent ho čte z obrazu.
+
+Snímky a kresby z Wordu kreslí aplikace sama, drobnosti (písmo, zalomení textu, efekty) se proto mohou od PowerPointu a Wordu lišit. Grafy vložené z Excelu, obrázky TIFF a kresby ze starých verzí Wordu nakreslit neumí a agent to řekne. Pomůže uložit soubor jako PDF a přidat ho mezi materiály.
+
 Obrázky umí agent najít a stáhnout i z webových stránek, knih uuBookKit a dokumentů uuManagementKit; ke každému napíše, odkud pochází.

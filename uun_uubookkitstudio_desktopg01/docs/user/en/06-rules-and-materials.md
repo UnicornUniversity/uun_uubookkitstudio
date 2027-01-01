@@ -79,4 +79,14 @@ The agent reads materials in parts and searches them. When it writes a page from
 
 The app keeps the pictures and diagrams of materials as they are. Chips at the material show them (*N pictures*, *N diagrams*, for a web page *how the page looks*); click them to open a gallery, and click a picture or diagram to see it large. The agent takes them over into the book as they are instead of drawing them again.
 
+The agent can **look at pdf, docx and pptx files**, not only read them. This also holds for files you added before the app could do it.
+
+- The agent finds out which page or slide the pictures are on and opens only those it needs. Just write *“look at the scheme on page 20 of presentation 1”* or *“the attached presentation has a scheme of the ecosystem, put it on this page”*.
+- **PDF and pptx**: it sees the whole page or slide, so also schemes drawn from lines and shapes. It can take the whole page, one picture or a part of it into the book.
+- **docx**: it sees the single pictures and drawings, not whole pages. A Word document has no fixed pages, so the agent goes by the heading and the caption at the picture.
+- A picture taken over gets a caption with its source by the rules of the book (the name of the file and the page or slide).
+- A PDF without text (scanned pages or a scheme alone) can be added too; the agent reads it from the picture.
+
+The app draws slides and Word drawings itself, so small things (fonts, line breaks, effects) may differ from PowerPoint and Word. It cannot draw charts inserted from Excel, TIFF pictures and drawings of old versions of Word, and the agent says so. Saving the file as PDF and adding it to the materials helps.
+
 The agent can also find and download pictures from web pages, uuBookKit books and uuManagementKit documents; for each it writes where it comes from.
