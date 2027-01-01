@@ -128,7 +128,7 @@ export function createAgentSessions({ emit = () => {}, changes, root, modelLabel
     };
   }
 
-  async function send(dir, { chatId, prompt, model = "", plan = false, economy = false, context = "", lang = null, rulesOnly = false, pictures = [], by = null }) {
+  async function send(dir, { chatId, prompt, model = "", effort = "", plan = false, economy = false, context = "", lang = null, rulesOnly = false, pictures = [], by = null }) {
     const provider = providerOfModel(model);
     let s = sessions.get(dir);
     if (s?.busy) throw new Error(L("Agent ještě pracuje na předchozím požadavku.", "The agent is still working on the previous request."));
@@ -180,7 +180,7 @@ export function createAgentSessions({ emit = () => {}, changes, root, modelLabel
     const before = checking ? await readModel(dir).catch(() => null) : null;
     const logoBefore = checking ? await readDesign(dir).catch(() => null) : null;
     try {
-      await s.agent.send(withFacts, modelArg, { plan: plan || rulesOnly, economy, images: attached });
+      await s.agent.send(withFacts, modelArg, { plan: plan || rulesOnly, economy, effort, images: attached });
       if (held && !held.isError && before && !s.stopped) {
         const found = await checkTurn(dir, before, lang, excepted, logoBefore).catch(() => null);
         // the rules the app cannot check by itself: the agent goes through the sections it changed rule by rule (not in Economy, unless
@@ -189,7 +189,7 @@ export function createAgentSessions({ emit = () => {}, changes, root, modelLabel
         if ((found?.count || (review && !economy)) && !s.stopped) {
           emit("agent:event", { dir, chatId: chat.id, ev: { type: "note", text: found?.count ? findingsNote(found, { fixing: true }) : L("Kontrola pravidel a šablon: agent prochází, co změnil, podle pravidel knihy a šablon stránek.", "Check of rules and templates: the agent is going through its changes against the rules of the book and the page templates.") } });
           carry = held.usage ?? null; held = null; fixing = true;
-          await s.agent.send(`[Mode: Agent — change the book now with the book-studio tools.]\n\n${[found?.count ? findingsPrompt(found) : "", review].filter(Boolean).join("\n\n")}`, modelArg, { plan: false, economy, images: [] });
+          await s.agent.send(`[Mode: Agent — change the book now with the book-studio tools.]\n\n${[found?.count ? findingsPrompt(found) : "", review].filter(Boolean).join("\n\n")}`, modelArg, { plan: false, economy, effort, images: [] });
           const left = await checkTurn(dir, before, lang, excepted, logoBefore).catch(() => null);
           if (left?.count) emit("agent:event", { dir, chatId: chat.id, ev: { type: "note", text: findingsNote(left, { fixing: false }) } });
         }

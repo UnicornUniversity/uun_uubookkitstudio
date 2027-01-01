@@ -178,22 +178,23 @@ test("agent session: a request that changed content is followed by the review of
     const run = async ({ economy = false, rules = true } = {}) => {
       const { writeFile } = await import("node:fs/promises");
       await writeFile(path.join(dir, "rules.md"), rules ? "# Pravidla knihy\n\n## Vzhled\n\n- R-001 Cvičení odliš neutrálním informačním blokem.\n" : "# Pravidla knihy\n");
-      const prompts = [], events = [];
+      const prompts = [], events = [], efforts = [];
       let round = 0;
       const makeClaude = ({ onEvent }) => ({
-        async send(text) {
-          prompts.push(text);
+        async send(text, model, o) {
+          prompts.push(text); efforts.push(o.effort);
           if (++round === 1) { const m = await readModel(dir); m.section["c2/s1"].content = lsi(sec(`Text c2 ${Math.random()}`)); await writeModel(dir, m); }
           await onEvent({ type: "result", isError: false, text: "", usage: null });
         },
         stop() {},
       });
       const sessions = createAgentSessions({ changes: {}, root, emit: (ch, p) => ch === "agent:event" && events.push(p.ev), makeClaude });
-      await sessions.send(dir, { prompt: "Uprav text", economy });
-      return { prompts, events };
+      await sessions.send(dir, { prompt: "Uprav text", economy, effort: "high" });
+      return { prompts, events, efforts };
     };
     const a = await run();
     assert.equal(a.prompts.length, 2);
+    assert.deepEqual(a.efforts, ["high", "high"]); // the round of the check thinks as hard as the request
     assert.match(a.prompts[1], /the rules of the book/);
     assert.match(a.prompts[1], /page c2 "c2": s1/);
     assert.deepEqual(a.events.map((e) => e.type), ["note", "result"]);

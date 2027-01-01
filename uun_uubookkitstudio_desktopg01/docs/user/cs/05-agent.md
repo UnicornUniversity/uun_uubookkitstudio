@@ -35,6 +35,7 @@ Pod polem zprávy jsou volby pro tento požadavek:
 - **Režim**: **Agent** rovnou píše a upravuje stránky knihy; **Plán** nejdřív navrhne strukturu a obsah a nic nezmění, dokud plán neschválíte.
 - **Eco**: agent méně přemýšlí, mění jen to, oč žádáte, a odpovídá stručně (šetří tokeny).
 - **Model**: modely Claude a, je-li nainstalovaný Codex, jeho modely. Výchozí model nastavíte v [Nastavení](12-settings-and-updates.md).
+- **Effort**: sloupečky vedle modelu určují, jak důkladně model přemýšlí: **Low**, **Medium**, **High**, **Extra high**, **Max** (jen úrovně, které model má). Vyšší úroveň bývá pečlivější, ale pomalejší a spotřebuje víc tokenů. **Default** nechá úroveň podle nastavení Claude Code nebo Codexu. Volba se pamatuje pro každý model zvlášť; se zapnutým **Eco** platí vždy **Low**. U modelu bez úrovní se sloupečky nezobrazí.
 - **Limity předplatného**: kroužek ukazuje čerpání předplatného (jako `/usage` v Claude Code); kliknutím uvidíte okna limitů a kdy se obnoví. Pod odpovědí je řádek se spotřebou tokenů.
 
 Když v režimu Agent napíšete, že chcete plán, nad polem se objeví **Chcete nejdřív plán?** s tlačítkem **Přepnout na Plán**.
