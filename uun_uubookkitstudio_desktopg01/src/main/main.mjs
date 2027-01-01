@@ -29,6 +29,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: "app", privileges: { standard: t
 app.setName(APP_NAME);
 
 let win = null;
+let closeMaterials = () => {}; // closes the hidden window that draws the materials
 
 function serveRenderer(binary, asset) {
   protocol.handle("app", async (req) => {
@@ -77,6 +78,7 @@ function createWindow() {
     webPreferences: { preload: path.join(import.meta.dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
   win.once("ready-to-show", () => win.show());
+  win.on("closed", () => closeMaterials());
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: "deny" }; });
   win.webContents.on("will-navigate", (e, url) => { if (!url.startsWith(ORIGIN)) { e.preventDefault(); if (/^https:\/\//.test(url)) shell.openExternal(url); } });
   if (process.env.STUDIO_DEBUG) win.webContents.on("console-message", (e) => console.log(`[renderer] ${e.message}`));
@@ -101,6 +103,10 @@ app.whenReady().then(async () => {
   authorizeRegistryCatalogue(session.defaultSession, async (base) => (await auth.peekToken?.(base)) ?? auth.tokenFor(base));
   // debugging aid: STUDIO_FAKE_BOOKKIT=<file.mjs> exports { client(baseUri), status() }: a simulated uuBookKit instead of the real one
   const fake = process.env.STUDIO_FAKE_BOOKKIT ? await import(pathToFileURL(path.resolve(process.env.STUDIO_FAKE_BOOKKIT)).href) : null;
+  // pages of PDF, slides and drawings of Word documents as pictures, for the agent to look at and take over (source_page_view); its
+  // hidden window goes with the main one, or the app would not quit (Windows, Linux) or open its window again (macOS) (as uuCourseKit Studio)
+  const materialRender = createMaterialRender({ BrowserWindow, session, pdfjsDir: PDFJS_DIR });
+  closeMaterials = materialRender.close;
   const api = createApi({
     ...(fake ? { clientFor: fake.client } : {}),
     // the sign-in asks for tokens of all linked books at once
@@ -123,8 +129,7 @@ app.whenReady().then(async () => {
     pageShot: (url) => capturePageShot(BrowserWindow, url),
     // a page of the book drawn as uuBookKit shows it, for the agent to look at (page_view)
     pageView: (dir, page, opts) => capturePageView(BrowserWindow, { origin: ORIGIN, preload: path.join(import.meta.dirname, "preload.cjs"), dir, page, ...opts }),
-    // pages of PDF, slides and drawings of Word documents as pictures, for the agent to look at and take over (source_page_view)
-    materialRender: createMaterialRender({ BrowserWindow, session, pdfjsDir: PDFJS_DIR }),
+    materialRender,
     // the colours of a model logo (PNG, JPG, WebP: SVG has none to read here)
     imagePalette: async (buf, ext, opts) => { if (ext === "svg") return []; const img = nativeImage.createFromBuffer(buf); if (img.isEmpty()) return []; return paletteOf(img.resize({ width: 64 }).toBitmap(), opts); },
     // the pixels of a picture (BGRA) and back to PNG: a part of a picture made again by the image model (image_edit_area)
