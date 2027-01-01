@@ -22,7 +22,8 @@ async function setup() {
   const page = m.structure[1].code, section = m.page[page].sectionOrderList[0];
   const content = `<uu5string/><UU5.Bricks.Lsi><UU5.Bricks.Lsi.Item language="cs"><Uu5Bricks.Section header="Limity"><Uu5RichTextBricks.Block uu5String="<uu5string/>Token bucket se plní konstantní rychlostí. Klient, který limit překročí, dostane 429.<UuBookKit.Review.CommentPoint code=\\"${POINT}\\"/> Další věta."/></Uu5Bricks.Section></UU5.Bricks.Lsi.Item></UU5.Bricks.Lsi>`;
   await changes.mutate(dir, "updateSection", page, section, content);
-  return { dir, ann, changes, page, section, content, done: () => rm(dir, { recursive: true, force: true }) };
+  return { dir, ann, changes, page, section, content, // the annotations are anchored again in the background after a change: a write still running may put a file back while the folder goes
+    done: () => rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }) };
 }
 const settle = () => new Promise((r) => setTimeout(r, 50));
 

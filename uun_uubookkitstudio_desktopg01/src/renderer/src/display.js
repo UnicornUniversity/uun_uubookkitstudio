@@ -46,18 +46,33 @@ const PLAIN_IMAGE_ATTR = /\s+(?:code|data|src|baseUri|fileName)\s*=\s*(\\*)(["']
 /**
  * The pictures written only by the code of their binary (<UuContentKit.Images.Image src="<code>"/>, <UuBookKit.Bricks.Image code|data="<code>"/>)
  * as UU5.Bricks.Image with the address in `baseUri`: outside uuBookKit their own components show only an error ("missing Binary store
- * configuration"). For showing, downloading and copying; the saved uu5string of the book keeps its components.
+ * configuration"). For showing, downloading and copying; the saved uu5string of the book keeps its components: with `keep` (an editor)
+ * the address ends with #bk=<what the tag was>, from which plainImagesBack makes the component again.
  */
-export function plainImages(text, { baseUri } = {}) {
+export function plainImages(text, { baseUri, keep = false } = {}) {
   if (!baseUri) return String(text ?? "");
   return String(text ?? "").replace(PLAIN_IMAGE, (tag, name, attrText, self) => {
     const a = Object.fromEntries([...attrText.matchAll(/([\w-]+)\s*=\s*(\\*)(["'])([\s\S]*?)\2\3/g)].map((m) => [m[1], m[4].trim()]));
     const pic = name.startsWith("UuBookKit") ? a.code || a.data : a.src || a.code;
     if (!pic) return tag;
     const src = /^[\w.-]+$/.test(pic) ? `${(a.baseUri || baseUri).replace(/\/$/, "")}/getBinaryData?code=${pic}` : pic;
-    const q = quoteOf(tag);
-    return `<UU5.Bricks.Image src=${q}${src}${q}${attrText.replace(PLAIN_IMAGE_ATTR, "")}${self}>`;
+    const q = quoteOf(tag), key = ["code", "data", "src"].find((k) => a[k] === pic);
+    const was = keep ? `#bk=${encodeURIComponent(JSON.stringify([name, key, pic, ["fileName", "baseUri"].filter((k) => a[k] != null).map((k) => [k, a[k]])])).replace(/'/g, "%27")}` : "";
+    return `<UU5.Bricks.Image src=${q}${src}${was}${q}${attrText.replace(PLAIN_IMAGE_ATTR, "")}${self}>`;
   }).replace(/<\/(?:UuBookKit\.Bricks\.Image|UuContentKit\.Images\.Image)>/g, "</UU5.Bricks.Image>");
+}
+const KEPT_IMAGE = /<UU5\.Bricks\.Image(?=\s)((?:\\*"[^"]*"|'[^']*'|[^>"'])*?)(\/?)>(\s*<\/UU5\.Bricks\.Image>)?/g;
+/** Back from plainImages with `keep`: the component and its attribute as they were, the other attributes as the editor left them. */
+export function plainImagesBack(text) {
+  return String(text ?? "").replace(KEPT_IMAGE, (tag, attrText, self, close) => {
+    const m = /\s+src\s*=\s*(\\*)(["'])[^"'\\]*?#bk=([^"'\\\s]+)\1\2/.exec(attrText);
+    if (!m) return tag;
+    let was;
+    try { was = JSON.parse(decodeURIComponent(m[3])); } catch { return tag; }
+    const [name, key, pic, rest] = was, q = m[1] + m[2];
+    const own = [[key, pic], ...rest].map(([k, v]) => ` ${k}=${q}${v}${q}`).join("");
+    return `<${name}${own}${attrText.replace(m[0], "")}${self}>${close ? `</${name}>` : ""}`;
+  });
 }
 /** Back: what the editor gives out keeps the addresses of uuBookKit. */
 export function imagesBack(text, { baseUri, awid } = {}) {

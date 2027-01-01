@@ -87,3 +87,28 @@ test("plainImages: the older pictures of uuBookKit, which give only the code of 
   // no code, other components: as they were
   for (const s of ['<UuBookKit.Bricks.Image/>', '<UuContentKit.Images.ImageGallery data="x"/>', '<Uu5ImagingBricks.Image src="x"/>']) assert.equal(p(s), s);
 });
+
+test("plainImages keep / plainImagesBack: an editor shows the older pictures and gives back their own components, with what the author changed", async () => {
+  const { plainImages, plainImagesBack } = await import("../src/renderer/src/display.js");
+  const img = { baseUri, awid: AWID };
+  const show = (s) => imagesToApp(plainImages(s, { baseUri, keep: true }), img);
+  const back = (s) => plainImagesBack(imagesBack(s, img));
+  const all = [
+    '<UuContentKit.Images.Image src="64c9e1" fileName="můj \'a\' (1).jpg" width="40%"/>',
+    '<UuContentKit.Images.Image code="64c9e1" width="40%"/>',
+    '<UuBookKit.Bricks.Image data="ukol1" style="margin: auto;"/>',
+    '<UuContentKit.Images.Image src="https://x.cz/a.png?a=1&b=2"/>',
+    `<UuContentKit.Images.Image src="${baseUri}/getBinaryData?code=x"/>`,
+    '<UuBookKit.Bricks.Image code="c"></UuBookKit.Bricks.Image>',
+    '<UU5.RichText.Block uu5string="<uu5string/>a <UuContentKit.Images.Image src=\\"c1\\" fileName=\\"b.jpg\\" width=\\"5px\\"/> b"/>',
+  ];
+  for (const s of all) {
+    assert.match(show(s), /<UU5\.Bricks\.Image src=/);
+    assert.doesNotMatch(show(s), /Uu(ContentKit|BookKit)\.[\w.]*Image[\s/>]/);
+    assert.equal(back(show(s)), s);
+  }
+  // the author changed the width in the editor, the attributes may come in another order
+  assert.equal(back(show(all[1]).replace(/(src="[^"]*") width="40%"/, 'width="60%" $1')), '<UuContentKit.Images.Image code="64c9e1" width="60%"/>');
+  // another picture chosen, or a picture that never was an older one: stays as it is
+  for (const s of ['<UU5.Bricks.Image src="https://x.cz/new.png" width="40%"/>', `<UU5.Bricks.Image src="${baseUri}/getBinaryData?code=x"/>`]) assert.equal(back(show(s)), s);
+});
