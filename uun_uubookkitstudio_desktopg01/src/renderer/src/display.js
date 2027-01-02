@@ -115,3 +115,13 @@ export function forDisplay(text, { baseUri, awid, lang = "cs", refs = null } = {
   s = s.replace(/<(UuFls\.[\w.]+)\b(?:[^>"]|"(?:[^"\\]|\\.)*")*?(?:\/>|>[\s\S]*?<\/\1>)/g, (_, name) => `<em>[${esc(name)}: ${esc(L.app)}]</em>`);
   return s;
 }
+
+// the videos of uuMediaStreamingService: their service wants a token of its own (video:access, VideoAccess of PageView)
+const STREAM_VIDEO = /<UuMss\.Bricks\.StreamDetail\b[^>]*?(?:\/>|>\s*<\/UuMss\.Bricks\.StreamDetail>)/g;
+/** The addresses of the services whose videos are in the text, each once. */
+export function streamServices(text) {
+  const all = (String(text ?? "").match(STREAM_VIDEO) ?? []).map((tag) => /\bbaseUri\s*=\s*\\*["']([^"'\\]+)/.exec(tag)?.[1]?.replace(/\/+$/, ""));
+  return [...new Set(all.filter(Boolean))];
+}
+/** The text with a note in place of those videos (the app has no access to their service yet; the component would show only an error). */
+export const withoutStreams = (text, lang) => String(text ?? "").replace(STREAM_VIDEO, `<em>[${labels(lang).video}]</em>`);

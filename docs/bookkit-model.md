@@ -192,6 +192,19 @@ The plugin ships `skills/uu-bookkit-managecontent/scripts/validate-uu5string.js`
 for: validation of every write, the text projection with an offset map for annotation anchors, and safe insertion of
 `CommentPoint` (outside attributes and uu5json).
 
+### Videos in the window (2027-01-02)
+
+- `UuContentKit.Multimedia.Vimeo`: Vimeo allows the player only on plus4u.net, the main process sends the Referer of plus4u.
+- `UuMss.Bricks.StreamDetail baseUri streamId` (uuMediaStreamingService): the component calls `stream/load` (GET) and
+  `stream/createAccessKey` (POST) itself, then plays `<baseUri of the answer>/binary/getData?…&accessKey=…` (uuAppBinaryStore, no token, the same refusal of the origin). The player
+  (hls) needs a worker from a blob: `worker-src blob:` in the CSP of `index.html`. The gateway of
+  the service refuses the origin of the window (403 `uu-gateway-router/accessDenied`, "Resource not accessible from
+  app://studio", no CORS headers) and the commands want a signed-in user. `registryAuth.mjs` sends these requests with
+  `Origin: https://uuapp.plus4u.net`, adds the token to `stream/*` and allows the answers for `app://studio`.
+  The token of the book does not serve the service and a sign-in in the system browser cannot be silent, so the window starts
+  the sign-in for the service by itself (`videoAccess.js`, once per run; a button after a cancelled one) and the sign-in of the
+  account asks for the services of all books on disk (`videoServices.mjs`).
+
 ## Binaries
 
 | uuCmd | dtoIn |

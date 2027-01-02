@@ -42,6 +42,8 @@ The sign-in opens in your **web browser**. If you are already signed in to Plus4
 
 Without signing in you can work offline with a book already downloaded; downloading and publishing need the sign-in.
 
+Videos from the uuMediaStreaming service need their own sign-in. The app asks for it by itself when a video is first shown (in the browser it usually passes without typing). If you cancel it, the button **Sign in and show the video** stays above the video.
+
 ## Next steps
 
 1. [Add a book](02-linking-books.md) from uuBookKit; it is downloaded right away.

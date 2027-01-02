@@ -42,6 +42,8 @@ Přihlášení se otevře ve vašem **webovém prohlížeči**. Pokud jste v ně
 
 Bez přihlášení můžete s už staženou knihou pracovat offline; pro stažení a publikaci se přihlásit musíte.
 
+Videa ze služby uuMediaStreaming potřebují vlastní přihlášení. Aplikace si o něj řekne sama při prvním zobrazení videa (v prohlížeči většinou projde bez psaní). Když ho zrušíte, zůstane nad videem tlačítko **Přihlásit a zobrazit video**.
+
 ## Další kroky
 
 1. [Přidejte knihu](02-linking-books.md) z uuBookKit, rovnou se stáhne.

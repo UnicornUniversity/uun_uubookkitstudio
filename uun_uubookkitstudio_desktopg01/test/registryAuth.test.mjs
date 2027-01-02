@@ -32,3 +32,44 @@ test("the Vimeo player gets the Referer of plus4u, other requests no change", as
   assert.equal(videoHeaders("https://vimeo.com/671630546", {}), null);
   assert.equal(videoHeaders("https://player.vimeo.com.evil.net/x", {}), null);
 });
+
+const MSS = "https://uuapp.plus4u.net/uu-mediastreamingservice-maing01/27d93040d9444dd6a0a93a691eaf7abb";
+
+test("a video of uuMediaStreamingService: the origin of plus4u, the token only for its commands", async () => {
+  const { streamBase, isStreamCommand, PLUS4U_ORIGIN } = await import("../src/main/registryAuth.mjs");
+  assert.equal(streamBase(`${MSS}/stream/load?id=1`), MSS);
+  assert.equal(streamBase("https://evil.example/uu-mediastreamingservice-maing01/27d93040d9444dd6a0a93a691eaf7abb/stream/load"), null);
+  assert.equal(streamBase("https://uuapp.plus4u.net/uu-bookkit-maing01/27d93040d9444dd6a0a93a691eaf7abb/loadPage"), null);
+  assert.equal(isStreamCommand(`${MSS}/binary/getData?accessKey=k`), false);
+  const s = fakeSession(), asked = [];
+  authorizeRegistryCatalogue(s, async (base) => { asked.push(base); return { access: "T" }; });
+  assert.deepEqual(await s.run({ url: `${MSS}/stream/createAccessKey`, requestHeaders: { Origin: "app://studio", Accept: "x" } }), { requestHeaders: { Origin: PLUS4U_ORIGIN, Accept: "x", Authorization: "Bearer T" } });
+  assert.deepEqual(await s.run({ url: `${MSS}/binary/getData?accessKey=k`, requestHeaders: { origin: "app://studio" } }), { requestHeaders: { origin: PLUS4U_ORIGIN } });
+  assert.deepEqual(asked, [MSS]);
+  // without a sign-in the request still goes with the origin of plus4u (the component then says the user is not authorized)
+  const f = fakeSession();
+  authorizeRegistryCatalogue(f, async () => { throw new Error("login"); });
+  assert.deepEqual(await f.run({ url: `${MSS}/stream/load?id=1`, requestHeaders: { Origin: "app://studio" } }), { requestHeaders: { Origin: PLUS4U_ORIGIN } });
+});
+
+test("the answers of uuMediaStreamingService are allowed for the window, others stay", async () => {
+  const { allowStreamOrigin, streamResponseHeaders } = await import("../src/main/registryAuth.mjs");
+  assert.deepEqual(streamResponseHeaders(`${MSS}/stream/load`, { "Access-Control-Allow-Origin": ["https://uuapp.plus4u.net"], "content-type": ["application/json"] }, "app://studio"),
+    { "content-type": ["application/json"], "access-control-allow-origin": ["app://studio"], "access-control-allow-credentials": ["true"] });
+  assert.equal(streamResponseHeaders("https://uuapp.plus4u.net/uu-bookkit-maing01/27d93040d9444dd6a0a93a691eaf7abb/loadPage", {}, "app://studio"), null);
+  let handler;
+  allowStreamOrigin({ webRequest: { onHeadersReceived: (_f, h) => { handler = h; } } }, "app://studio");
+  const got = await new Promise((r) => handler({ url: `${MSS}/stream/load`, responseHeaders: {} }, r));
+  assert.deepEqual(got.responseHeaders["access-control-allow-origin"], ["app://studio"]);
+});
+
+test("the data of a video in uuAppBinaryStore: the origin of plus4u without a token, other binaries stay", async () => {
+  const { PLUS4U_ORIGIN, streamResponseHeaders } = await import("../src/main/registryAuth.mjs");
+  const store = "https://uuapp.plus4u.net/uu-appbinarystore-maing02/6f99882ea86e4c97b48f902416fd34a1/binary/getData";
+  const s = fakeSession();
+  authorizeRegistryCatalogue(s, async () => { throw new Error("no token is asked for"); });
+  assert.deepEqual(await s.run({ url: `${store}?dataKey=1-standard-playlist&clientAwid=2&accessKey=k`, requestHeaders: { Origin: "app://studio" } }), { requestHeaders: { Origin: PLUS4U_ORIGIN } });
+  assert.deepEqual(await s.run({ url: `${store}?dataKey=1`, requestHeaders: { Origin: "app://studio" } }), {});
+  assert.deepEqual(streamResponseHeaders(`${store}?dataKey=1&accessKey=k`, {}, "app://studio")["access-control-allow-origin"], ["app://studio"]);
+  assert.equal(streamResponseHeaders(`${store}?dataKey=1`, {}, "app://studio"), null);
+});

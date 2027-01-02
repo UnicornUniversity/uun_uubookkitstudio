@@ -17,7 +17,8 @@ import { listProjects, projectsRoot } from "./projects.mjs";
 import { buildMenuTemplate } from "./menu.mjs";
 import { createAppUpdater } from "./appUpdate.mjs";
 import { createSetup } from "./setup.mjs";
-import { authorizeRegistryCatalogue } from "./registryAuth.mjs";
+import { authorizeRegistryCatalogue, allowStreamOrigin } from "./registryAuth.mjs";
+import { videoServices } from "./videoServices.mjs";
 import { installHelpSearch } from "@uun/uustudio-core/helpSearch";
 
 const RENDERER = path.resolve(import.meta.dirname, "../renderer");
@@ -101,6 +102,8 @@ app.whenReady().then(async () => {
   });
   // the catalogue of components Ecc offers to insert needs the Plus4U token (the window has no session of its own); never a sign-in window
   authorizeRegistryCatalogue(session.defaultSession, async (base) => (await auth.peekToken?.(base)) ?? auth.tokenFor(base));
+  // the videos of uuMediaStreamingService: its gateway answers only to the origin of plus4u (registryAuth.mjs)
+  allowStreamOrigin(session.defaultSession, ORIGIN);
   // debugging aid: STUDIO_FAKE_BOOKKIT=<file.mjs> exports { client(baseUri), status() }: a simulated uuBookKit instead of the real one
   const fake = process.env.STUDIO_FAKE_BOOKKIT ? await import(pathToFileURL(path.resolve(process.env.STUDIO_FAKE_BOOKKIT)).href) : null;
   // pages of PDF, slides and drawings of Word documents as pictures, for the agent to look at and take over (source_page_view); its
@@ -109,8 +112,8 @@ app.whenReady().then(async () => {
   closeMaterials = materialRender.close;
   const api = createApi({
     ...(fake ? { clientFor: fake.client } : {}),
-    // the sign-in asks for tokens of all linked books at once
-    auth: { ...auth, ...(fake?.status ? { status: fake.status } : {}), login: async () => auth.login({ audiences: (await listProjects()).map((p) => p.book?.baseUri).filter(Boolean) }) },
+    // the sign-in asks for tokens of all linked books and of the services of their videos at once
+    auth: { ...auth, ...(fake?.status ? { status: fake.status } : {}), login: async () => { const all = await listProjects(); return auth.login({ audiences: [...all.map((p) => p.book?.baseUri).filter(Boolean), ...(await videoServices(all.map((p) => p.dir)))] }); } },
     emit: (ch, payload) => win?.webContents.send(ch, payload),
     reveal: (p) => shell.openPath(p),
     trash: (p) => shell.trashItem(p),

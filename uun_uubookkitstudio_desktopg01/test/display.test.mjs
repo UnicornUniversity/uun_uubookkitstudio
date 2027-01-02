@@ -112,3 +112,13 @@ test("plainImages keep / plainImagesBack: an editor shows the older pictures and
   // another picture chosen, or a picture that never was an older one: stays as it is
   for (const s of ['<UU5.Bricks.Image src="https://x.cz/new.png" width="40%"/>', `<UU5.Bricks.Image src="${baseUri}/getBinaryData?code=x"/>`]) assert.equal(back(show(s)), s);
 });
+
+test("videos of uuMediaStreamingService: their services and the text without them", async () => {
+  const { streamServices, withoutStreams } = await import("../src/renderer/src/display.js");
+  const base = "https://uuapp.plus4u.net/uu-mediastreamingservice-maing01/27d93040d9444dd6a0a93a691eaf7abb";
+  const text = `<uu5string/><Uu5Bricks.Card><UuMss.Bricks.StreamDetail baseUri="${base}/" streamId="1"/><UuMss.Bricks.StreamDetail streamId="2" baseUri="${base}"></UuMss.Bricks.StreamDetail></Uu5Bricks.Card>`;
+  assert.deepEqual(streamServices(text), [base]);
+  assert.deepEqual(streamServices(`<X uu5string="<uu5string/><UuMss.Bricks.StreamDetail baseUri=\\"${base}/\\" streamId=\\"1\\"/>"/>`), [base]);
+  assert.deepEqual(streamServices("<uu5string/>text"), []);
+  assert.equal(withoutStreams(text, "en"), "<uu5string/><Uu5Bricks.Card><em>[Video]</em><em>[Video]</em></Uu5Bricks.Card>");
+});

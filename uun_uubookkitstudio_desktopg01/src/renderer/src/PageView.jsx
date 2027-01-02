@@ -4,13 +4,14 @@
 // Every change is saved into the project at once (undo ⌘Z); nothing goes to uuBookKit until Publikovat.
 import React from "react";
 import { useState, useEffect, useRef, useMemo, useCallback, Utils, BackgroundProvider, LevelProvider } from "uu5g05";
-import { call, lsiText } from "./api.js";
+import { call, on, lsiText } from "./api.js";
 import { Ico, useToast } from "@uun/uustudio-ui/ui.jsx";
 import { StateDot } from "@uun/uustudio-ui/states.jsx";
 import { RichEditor } from "@uun/uustudio-ui/RichEditor.jsx";
 import { t } from "@uun/uustudio-ui/i18n.js";
-import { forDisplay, plainImages } from "./display.js";
+import { forDisplay, plainImages, streamServices, withoutStreams } from "./display.js";
 import { markObjects } from "./sectionObjects.js";
+import { videoAccess } from "./videoAccess.js";
 import { useBookImages } from "./useBookImages.js";
 import { textParts, setPart, setPartRich, plainText, hasText } from "./textBlocks.js";
 import { emptySection, languagesOf, splitLsi, lsiGet, lsiSet } from "./lsi.js";
@@ -437,12 +438,55 @@ function SourceEditor({ original, content, onChange }) {
 
 /** A text of the book as uuBookKit shows it: its pictures loaded, captions and indexes as text (display.js). */
 /** `objects`: the pictures, diagrams, tables… wrapped for the review layer, which can comment on them (sectionObjects.js). */
-export function Shown({ text, img, lang, fallback, objects = false }) {
+export function Shown({ text, img, lang, fallback, objects = false, signIn = true }) {
   const { shown } = useBookImages(plainImages(text, img), img);
   const ctx = useBookRefs();
   const refs = ctx ? { pages: ctx.pages, captions: captionsIn(ctx, lang), types: ctx.types, lang, fallback: fallback ?? ctx.fallback } : null;
   const one = inLanguage(shown, lang, fallback);
-  return <Uu5 text={forDisplay(objects ? markObjects(one) : one, { lang, refs })} />;
+  const video = useVideoAccess(one, signIn);
+  const ready = video.ok ? one : withoutStreams(one, lang);
+  return <>{video.missing && <VideoSignIn base={video.missing} waiting={video.waiting} failed={video.error} />}<Uu5 text={forDisplay(objects ? markObjects(ready) : ready, { lang, refs })} /></>;
+}
+
+/** Whether the videos of uuMediaStreamingService in the text can be played: { ok, missing: the service without a token, waiting, error }. */
+function useVideoAccess(text, auto) {
+  const key = streamServices(text).join(" ");
+  const [state, setState] = useState({ key: "", missing: null });
+  useEffect(() => {
+    if (!key) return undefined;
+    let live = true;
+    const set = (s) => { if (live) setState({ key, ...s }); };
+    const look = async () => {
+      const r = await videoAccess(key.split(" "), call, { auto, onWait: (base) => set({ missing: base, waiting: true }) });
+      set({ missing: r?.base ?? null, error: r?.error ?? null });
+    };
+    look();
+    const off = on("account:changed", look); // signed in (here or elsewhere): the video appears by itself
+    return () => { live = false; off?.(); };
+  }, [key, auto]);
+  const known = state.key === key;
+  return { ok: !key || (known && !state.missing), missing: key && known ? state.missing : null, waiting: state.waiting, error: state.error };
+}
+
+/** The video needs a sign-in to its own service: the token of the book does not serve it. */
+function VideoSignIn({ base, waiting, failed }) {
+  const [clicked, setBusy] = useState(false);
+  const busy = clicked || waiting;
+  const [error, setError] = useState(null);
+  const signIn = async (e) => {
+    e.stopPropagation();
+    setBusy(true); setError(null);
+    try { await call("video:signIn", base); } catch (err) { setError(err.message); }
+    setBusy(false);
+  };
+  return (
+    <div className="bk-video-ask" role="status" onClick={(e) => e.stopPropagation()}>
+      <span>{busy
+        ? t("Video se načte, jakmile v prohlížeči projde přihlášení ke službě uuMediaStreaming.", "The video loads as soon as the sign-in to uuMediaStreaming passes in the browser.")
+        : t("Video se zobrazí po přihlášení ke službě uuMediaStreaming.", "The video shows after you sign in to uuMediaStreaming.")}{!busy && (error ?? failed) ? ` (${error ?? failed})` : ""}</span>
+      <button type="button" className="btn" disabled={busy} onClick={signIn}>{busy ? t("Čekám na přihlášení…", "Waiting for the sign-in…") : t("Přihlásit a zobrazit video", "Sign in and show the video")}</button>
+    </div>
+  );
 }
 
 /** The rich-text editor over a text of the book: its pictures shown, what it gives out with the addresses of uuBookKit. */

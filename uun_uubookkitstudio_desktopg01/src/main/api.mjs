@@ -54,6 +54,7 @@ import { addAssetFile, assetUrl, imageTag, readAsset, downloadImages, saveAsset 
 import * as imageGen from "@uun/uustudio-core/imageGen";
 import { readFile, rm, readFile as readText, writeFile as writeText, mkdir as mkdirp } from "node:fs/promises";
 import { checkEdit } from "./uu5String.mjs";
+import { streamBase } from "./registryAuth.mjs";
 import { listProjects, createProject, linkedBook, projectsRoot, setProjectOrder, removeProject } from "./projects.mjs";
 
 /**
@@ -420,6 +421,19 @@ export function createApi({ auth, emit = () => {}, reveal = () => {}, appInfo = 
     "account:status": () => auth.status(),
     "account:login": async () => { await auth.login(); return auth.status(); },
     "account:logout": () => auth.logout(),
+    /** Whether the app can call the service of a video (uuMediaStreamingService at `uri`): a kept or silently renewed token, never a sign-in. */
+    "video:access": async (uri) => {
+      const base = streamBase(uri);
+      if (!base) return false;
+      return Boolean((await auth.peekToken?.(base).catch(() => null)) ?? (await auth.tokenFor(base).catch(() => null)));
+    },
+    /** The sign-in for the service of a video (the token of the book does not serve it); the window starts it (videoAccess.js). */
+    "video:signIn": async (uri) => {
+      const base = streamBase(uri);
+      if (!base) throw new Error("This is not an address of uuMediaStreamingService.");
+      await tokenOf(base);
+      return true;
+    },
     "account:cancelLogin": () => auth.cancel?.() ?? false,
     "account:reopenLogin": () => auth.reopen?.() ?? false,
     "account:photo": () => auth.photo?.() ?? null,

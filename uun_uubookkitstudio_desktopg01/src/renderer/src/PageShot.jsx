@@ -41,8 +41,8 @@ export default function PageShot({ dir, page: code, lang: wanted }) {
         <div className="shot-screen">
           <article className="shot-page bk-paper">
             <h1 className="shot-title">{name}</h1>
-            {hasText(data.page.desc) && <div className="shot-perex"><Shown text={data.page.desc} img={img} lang={lang} fallback={fallback} /></div>}
-            {data.sections.map((s) => <div key={s.code} className="shot-sec" data-section={s.code}><Shown text={s.content ?? ""} img={img} lang={lang} fallback={fallback} /></div>)}
+            {hasText(data.page.desc) && <div className="shot-perex"><Shown signIn={false} text={data.page.desc} img={img} lang={lang} fallback={fallback} /></div>}
+            {data.sections.map((s) => <div key={s.code} className="shot-sec" data-section={s.code}><Shown signIn={false} text={s.content ?? ""} img={img} lang={lang} fallback={fallback} /></div>)}
           </article>
         </div>
       </BookRefsScope>
