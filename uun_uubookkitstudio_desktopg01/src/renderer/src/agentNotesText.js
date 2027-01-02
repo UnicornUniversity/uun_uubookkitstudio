@@ -1,7 +1,8 @@
 // What waits for the agent in the chat (the pure part; the hook is agentNotes.js), as in uuCourseKit Studio: the comments of the authors on pages and sections (bookNotes.js) and
 // the comments written over the text in the review (annotations) whose last word is a person's and which have not gone to the agent yet.
 // The chat shows them as a chip above the input and sends them with the next message; no "Agent" button is needed.
-import { t as tr, plural } from "@uun/uustudio-ui/i18n.js";
+import { t as tr, plural, uiLang } from "@uun/uustudio-ui/i18n.js";
+import { objectName } from "./sectionObjects.js";
 
 export const ANNOT = "annot/";
 const short = (s, n = 70) => { const v = String(s ?? "").replace(/\s+/g, " ").trim(); return v.length > n ? `${v.slice(0, n - 1)}…` : v; };
@@ -22,10 +23,22 @@ export function waitingAnnotations(items) {
 export function annotationNotes(items, pageName = (code) => code) {
   return waitingAnnotations(items).map((a) => ({
     key: `${ANNOT}${a.id}`,
-    label: `${tr("Komentář", "Comment")} ${a.target ? `${a.target.type} ${a.target.n}` : `„${short(a.anchor?.exact ?? a.lastAnchor?.exact ?? "", 50)}“`} · ${pageName(a.page)}`,
+    label: `${tr("Komentář", "Comment")} ${a.target ? objectName({ ...a.target, label: null }, uiLang) : `„${short(a.anchor?.exact ?? a.lastAnchor?.exact ?? "", 50)}“`} · ${pageName(a.page)}`,
     note: a.thread.at(-1).body,
     annotation: a,
   }));
+}
+
+/**
+ * What the chat shows for one annotation handed to the agent ("Předat agentovi", "@agent" in a reply): what it is over (the quoted text,
+ * or the name of the object: a comment over a diagram or a picture has no quote) and what it asks (the question typed with it, else the
+ * last word of a person in its thread).
+ */
+export function askDisplay(a, question, lang = uiLang) {
+  const quote = a.anchor?.exact ?? a.lastAnchor?.exact ?? "";
+  const over = a.target ? objectName(a.target, lang) : quote ? `„${short(quote, 81)}“` : "";
+  const ask = String(question ?? "").trim() || short(a.thread?.findLast((m) => !m.agent && String(m.body ?? "").trim())?.body ?? "", 200);
+  return ["@agent", over].filter(Boolean).join(" · ") + (ask ? ` — ${ask}` : "");
 }
 
 /** What the agent reads: the comments on pages and sections, then the comments in the text with what to do with them. */

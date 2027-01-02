@@ -21,6 +21,7 @@ import TranslationPanel from "./TranslationPanel.jsx";
 import BookReader from "./BookReader.jsx";
 import { BookRefsProvider } from "./BookRefsUi.jsx";
 import { useAnnotations, ReviewPanel, FactsCard, askText, isOpen } from "./Review.jsx";
+import { askDisplay } from "./agentNotesText.js";
 import { citationCheckRequest } from "./citationCheck.js";
 import { factCheckRequest, personaCheckRequest, factsRecordRequest, factsFixRequest } from "./reviewChecks.js";
 import BookOverview from "./BookOverview.jsx";
@@ -233,8 +234,7 @@ export default function BookScreen({ project, account, onAccountChange, onBack, 
   // an annotation for the agent: it answers in the thread (and may change the text)
   const askAgent = hasAgent ? (a, pageName, question) => {
     openChat();
-    const quote = a.anchor?.exact ?? a.lastAnchor?.exact ?? "";
-    setSendReq({ n: Date.now(), text: askText(a, pageName, question), display: `@agent · „${quote.slice(0, 80)}${quote.length > 80 ? "…" : ""}“${question ? ` — ${question}` : ""}` });
+    setSendReq({ n: Date.now(), text: askText(a, pageName, question), display: askDisplay(a, question) });
     call("annotations:update", dir, a.id, { sentAt: new Date().toISOString() }).catch(() => {}); // not offered in the chat chip again
   } : null;
   // "Předat agentovi všechny otevřené" in the review (as in uuCourseKit Studio): the agent resolves them and replies in their threads
